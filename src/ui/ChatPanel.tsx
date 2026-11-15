@@ -1,0 +1,271 @@
+import { useState } from 'react';
+import { createContextBuilder } from '../agent/context/builder';
+import { describePatch, type AgentEvent, type ApprovalDecision, type PendingAction, type PlanStep, type ToolCallView, type ToolResult } from '../agent/protocol';
+import { createMockRuntime } from '../agent/runtime/mock';
+import { createAgentSession, type AgentSession } from '../agent/session';
+import { createDefaultToolRegistry } from '../agent/tools/index';
+import type { CanvasStoreApi } from '../types/canvas';
+
+/**
+ * 一个自增 id。
+ *
+ * 放在模块作用域而不是 useRef，是因为它只用来给 React 列表当 key。
+ * 就算被 StrictMode 多调了几次（纯函数里不该有副作用，这里明知故犯），
+ * 结果也只是 id 中间跳号，不影响任何行为。
+ */
+let uid = 0;
+
+type Block =
+  | { kind: 'user'; id: number; text: string }
+  | { kind: 'agent'; id: number; text: string }
+  | { kind: 'error'; id: number; text: string }
+  | { kind: 'tools'; id: number; calls: ToolCallView[] };
+
+const STATUS_LABEL: Record<ToolCallView['status'], string> = {
+  pending_approval: '待确认',
+  running: '执行中',
+  succeeded: '成功',
+  failed: '失败',
+  rejected: '已拒绝',
+};
+
+const DONE_LABEL: Record<string, string> = {
+  complete: '完成',
+  aborted: '已中止',
+  max_steps: '达到步数上限',
+  awaiting_approval: '等你确认',
+};
+
+function appendAgentText(blocks: Block[], id: number, text: string): Block[] {
+  const last = blocks[blocks.length - 1];
+  if (last !== undefined && last.kind === 'agent') {
+    const copy = blocks.slice();
+    copy[copy.length - 1] = { ...last, text: last.text + text };
+    return copy;
+  }
+  return [...blocks, { kind: 'agent', id, text }];
+}
+
+function upsertCall(blocks: Block[], id: number, view: ToolCallView): Block[] {
+  const last = blocks[blocks.length - 1];
+  if (last !== undefined && last.kind === 'tools') {
+    const copy = blocks.slice();
+    copy[copy.length - 1] = { kind: 'tools', id: last.id, calls: [...last.calls, view] };
+    return copy;
+  }
+  return [...blocks, { kind: 'tools', id, calls: [view] }];
+}
+
+function patchCall(blocks: Block[], callId: string, result: ToolResult): Block[] {
+  let touched = false;
+  const next = blocks.map((block) => {
+    if (block.kind !== 'tools') return block;
+    const calls = block.calls.map((call) => {
+      if (call.callId !== callId) return call;
+      touched = true;
+      return { ...call, status: result.ok ? ('succeeded' as const) : ('failed' as const), result };
+    });
+    return touched ? { kind: 'tools' as const, id: block.id, calls } : block;
+  });
+  return touched ? next : blocks;
+}
+
+export function ChatPanel({ store }: { store: CanvasStoreApi }) {
+  const [session] = useState<AgentSession>(() =>
+    createAgentSession({
+      registry: createDefaultToolRegistry(),
+      store,
+      runtime: createMockRuntime(),
+      builder: createContextBuilder(),
+      // 默认「自动执行 + 可回滚」：说一句就动，不满意一键撤销。
+      // 高风险工具（delete_elements）自己带 requiresConfirmation，仍会停下来问。
+      mode: 'auto_with_rollback',
+    }),
+  );
+
+  const [blocks, setBlocks] = useState<Block[]>([]);
+  const [plan, setPlan] = useState<PlanStep[]>([]);
+  const [pending, setPending] = useState<PendingAction | null>(null);
+  const [status, setStatus] = useState<string>('idle');
+  const [busy, setBusy] = useState(false);
+  const [input, setInput] = useState('');
+  const [doneReason, setDoneReason] = useState<string | null>(null);
+
+  async function pump(stream: AsyncIterable<AgentEvent>): Promise<void> {
+    setBusy(true);
+    try {
+      for await (const event of stream) {
+        switch (event.type) {
+          case 'status':
+            setStatus(event.status);
+            break;
+          case 'plan':
+            setPlan(event.steps);
+            break;
+          case 'text_delta':
+            setBlocks((prev) => appendAgentText(prev, (uid += 1), event.text));
+            break;
+          case 'tool_call':
+            setBlocks((prev) => upsertCall(prev, (uid += 1), event.view));
+            break;
+          case 'tool_result':
+            setBlocks((prev) => patchCall(prev, event.callId, event.result));
+            break;
+          case 'pending_approval':
+            setPending(event.action);
+            break;
+          case 'approval_resolved':
+            setPending(null);
+            break;
+          case 'error':
+            setBlocks((prev) => [...prev, { kind: 'error', id: (uid += 1), text: event.error.message }]);
+            break;
+          case 'done':
+            setDoneReason(event.reason);
+            break;
+          case 'message':
+            break;
+        }
+      }
+    } finally {
+      setBusy(false);
+      setPending(session.getPendingAction());
+    }
+  }
+
+  function send(): void {
+    const text = input.trim();
+    if (text === '' || busy) return;
+    setInput('');
+    setPlan([]);
+    setDoneReason(null);
+    setBlocks((prev) => [...prev, { kind: 'user', id: (uid += 1), text }]);
+    void pump(session.send(text));
+  }
+
+  function respond(decision: ApprovalDecision): void {
+    if (pending === null) return;
+    setPending(null);
+    setDoneReason(null);
+    void pump(session.resolveApproval(decision));
+  }
+
+  // 每次 store 变化都会让这个组件重渲染，所以直接读就是最新的。
+  const history = store.getHistory().slice(-8).reverse();
+
+  return (
+    <section className="panel-section chat">
+      <h2>对话</h2>
+
+      <div className="chat-log">
+        {blocks.length === 0 && (
+          <p className="muted">
+            试试：<em>画一个登录流程图</em> / <em>加一条便签：记得改密码</em> / <em>这张画布上有什么</em>
+          </p>
+        )}
+
+        {blocks.map((block) => {
+          if (block.kind === 'tools') {
+            return (
+              <div className="tool-group" key={block.id}>
+                {block.calls.map((call) => (
+                  <div className={`tool-card is-${call.status}`} key={call.callId}>
+                    <div className="tool-card-head">
+                      <span className={`tool-status is-${call.status}`}>{STATUS_LABEL[call.status]}</span>
+                      <strong>{call.title}</strong>
+                    </div>
+                    {call.preview !== undefined && call.preview !== '' && (
+                      <div className="muted">{call.preview}</div>
+                    )}
+                    {call.result !== undefined && (
+                      <div className={call.result.ok ? 'tool-msg' : 'tool-msg is-error'}>
+                        {call.result.message}
+                      </div>
+                    )}
+                    {call.patch != null && <div className="muted">{describePatch(call.patch)}</div>}
+                  </div>
+                ))}
+              </div>
+            );
+          }
+          return (
+            <div className={`bubble is-${block.kind}`} key={block.id}>
+              {block.text}
+            </div>
+          );
+        })}
+
+        {plan.length > 0 && (
+          <ol className="plan">
+            {plan.map((step) => (
+              <li className={`plan-step is-${step.status}`} key={step.id}>
+                {step.text}
+              </li>
+            ))}
+          </ol>
+        )}
+
+        {pending !== null && (
+          <div className="approval-card">
+            <strong>需要你确认：{pending.tool.title}</strong>
+            <div className="muted">{pending.preview}</div>
+            <div className="muted">这条操作会影响 {pending.estimatedOps} 处，风险等级 {pending.tool.risk}。</div>
+            <div className="approval-actions">
+              <button type="button" onClick={() => respond({ kind: 'approve', actionId: pending.id })}>
+                批准
+              </button>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => respond({ kind: 'reject', actionId: pending.id, reason: '用户点了拒绝' })}
+              >
+                拒绝
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="chat-status">
+        {busy ? `运行中 · ${status}` : doneReason !== null ? DONE_LABEL[doneReason] ?? doneReason : '待命'}
+        {busy && (
+          <button type="button" className="ghost" onClick={() => session.abort()}>
+            停止
+          </button>
+        )}
+      </div>
+
+      <div className="chat-input">
+        <textarea
+          value={input}
+          placeholder="说一句你想让 Agent 做什么…"
+          rows={2}
+          onChange={(event) => setInput(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault();
+              send();
+            }
+          }}
+        />
+        <button type="button" onClick={send} disabled={busy || input.trim() === ''}>
+          发送
+        </button>
+      </div>
+
+      <h2 className="log-title">操作日志</h2>
+      {history.length === 0 ? (
+        <p className="muted">还没有改动</p>
+      ) : (
+        <ul className="log-list">
+          {history.map((patch) => (
+            <li key={patch.id}>
+              <span className={`log-source is-${patch.source}`}>{patch.source === 'agent' ? 'Agent' : '用户'}</span>
+              <span className="log-summary">{patch.summary}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

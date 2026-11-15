@@ -342,3 +342,53 @@ ELEMENT_SIZE_DEFAULTS = { text: 320×40, shape: 160×60, note: 200×120, connect
 > 这一轮有 3 个变异第一遍报「没抓住」，查下去发现是**脚本的查找字符串写错了**，变异根本没应用上。
 > 和 v1.3 那次一样：**「没抓住」先别改测试，先确认变异真的生效了。**
 
+### v1.5 · 2026-11-15 · 渲染层落地（React + 真实可交互画布）
+
+浏览器打开 `http://localhost:5173/` 就能用了。渲染层不碰数据层和 Agent 层，只消费 `CanvasStoreApi` + `AgentEvent`。
+
+| # | 改动 | 为什么 | 影响谁 |
+|---|---|---|---|
+| 16 | `CanvasStoreApi` 新增 `subscribe(listener) => () => void` 和 `getSnapshot(): CanvasSnapshot` | React 要用 `useSyncExternalStore` 订阅 store。**`getSelection()` 每次返回新数组**，直接当 `getSnapshot` 会无限重渲染白屏 | **A**：实现已完成；**B**：不需要；**C**：用 `src/ui/useCanvasState.ts` |
+| 17 | 新增 `export interface CanvasSnapshot { readonly doc; readonly selection; readonly actor }` | 快照要**缓存**，状态没变时必须返回同一引用 | 同上 |
+
+`subscribe` 的三条语义（`src/canvas/store.ts` 的 `refresh()`）：
+1. **同步通知，且在状态已经改完之后** —— 监听器里读到的必须已经是新值。
+2. **读方法一律不通知** —— 否则监听器里读一次状态就再触发一次，直接死循环。
+3. **某个监听器抛错只吞掉**，不影响写操作本身，也不影响别的监听器。状态早就改完了，通知只是善后；UI 的一个 bug 不该把 Agent 的写入（连同它的撤销记录）一起带走。
+
+**渲染层新增的文件**（都在 `src/canvas/` 和 `src/ui/`）：
+
+| 文件 | 干什么 |
+|---|---|
+| `src/canvas/viewport.ts` | 世界坐标 ↔ 屏幕坐标。**唯一**允许做这个换算的地方 |
+| `src/canvas/connector-path.ts` | 连线的 SVG `d` 属性（straight / orthogonal / curve） |
+| `src/ui/useCanvasState.ts` | `useSyncExternalStore` 包装 |
+| `src/ui/CanvasView.tsx` | 画布：平移 / 缩放 / 选中 / 拖拽 / 双击改字 |
+| `src/ui/ChatPanel.tsx` | 对话 + 工具卡片 + 审批卡片 + 操作日志 |
+| `src/ui/App.tsx` | 布局 + 工具栏 |
+
+**视口语义（新冻结）**：`screenX = (worldX - viewport.x) * zoom`。`viewport.x/y` 是**画布视口左上角对应的世界坐标**，`zoom` 是「一个世界单位画多少像素」。`MIN_ZOOM = 0.1`、`MAX_ZOOM = 8`。
+
+**渲染层的三个坑**（都踩过，都写进测试或注释了）：
+
+- **`getSnapshot` 的引用稳定性是硬要求**。每次现造一个对象 → `useSyncExternalStore` 认为状态一直在变 → 无限重渲染白屏。store 里缓存快照就是为了这个。
+- **滚轮缩放必须用原生 `addEventListener('wheel', …, { passive: false })`**。React 的 `onWheel` 是被动的，`preventDefault()` 不生效 —— 表现是「一边缩放一边页面还在滚」。
+- **拖动期间绝不能写 store**。每一像素写一次会把撤销栈灌满「移动了 1 像素」，用户按一次撤销只退回一格就再也退不回去了。正确做法：拖动时只改本地 state，**松手才落一次 `updateElements`** —— 一次拖动 = 一条撤销记录。一格没动就不产生 patch。
+
+另外两条：**新建元素落在视口正中间**（`screenToWorld(容器中心)` 再减半宽高），省得用户建完满画布找；**双击编辑时空文本不提交**（和工具层校验一致，否则用户能把元素擦成看不见的幽灵）。
+
+**已验证的端到端交互**（浏览器实测，不是单测）：
+- 点「便签」→ 画布 7 → 8 个元素，操作日志出现「用户 创建 1 个元素：1 个便签」。
+- 对话输入「画一个登录流程图」→ Agent 回两段文字 + 工具卡片「成功 / 创建元素 / 已创建 5 个元素 / 新增 5（Agent）」→ 画布 8 → 13，多出 3 个形状 + 2 条连线，日志出现「Agent 创建 5 个元素：3 个图形、2 个连线」。
+- 点一次「撤销」→ **13 → 8**。这正是 P0 要求的「可撤销最近一次 Agent 改写」，一次点击把 Agent 整批 5 个元素一起退回。
+
+**当前测试与检查状态**：`npm run verify` → **517 passed / 15 个文件**；`tsc` **exit 0**。
+分布：几何 18 / 契约 19 / **viewport 24** / **connector-path 15** / store 97 / registry 32 / tools-index 15 / create-elements 45 / update-elements 43 / delete-elements 28 / connect-elements 35 / arrange-elements 47 / builder 42 / mock 26 / session 31。
+
+**变异测试：订阅 10/10、连线 path 8/8，全抓住。**
+- 订阅：refresh 不重建快照 / getSnapshot 每次现造对象 / setDoc 不通知 / setSelection 不通知 / setActor 不通知 / 监听器抛错往上抛 / 退订变成清空全部 / 读操作也通知 / 先通知再改 doc / subscribe 返回空退订函数。
+- 连线 path：不做四舍五入 / 两端对齐仍画三段 / 拐弯方向判反 / 拐点用 y1 而不是中点 / 水平拐点用 x1 / 曲线控制点推 10% / 两个控制点交换 / 默认路由改成 orthogonal。
+
+**环境坑**：`vite@8` 与 `vitest@2.1.9` 的 peer（`vite@^5`）冲突，必须装 `vite@^5.4` + `@vitejs/plugin-react@^4`。
+**Vite 绑的是 IPv6 `::1`** —— 判断 dev server 活没活要用 `http://localhost:5173/`，用 `127.0.0.1` 会 connection refused（`curl` exit 7）。
+

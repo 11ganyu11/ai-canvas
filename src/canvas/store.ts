@@ -27,6 +27,7 @@ import {
   type CanvasDoc,
   type CanvasElement,
   type CanvasPatch,
+  type CanvasSnapshot,
   type CanvasStoreApi,
   type CanvasStoreErrorCode,
   type ConnectorElement,
@@ -125,9 +126,33 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
   let idSeq = 0;
   let patchSeq = 0;
 
+  const listeners = new Set<() => void>();
+  let snapshot: CanvasSnapshot = { doc, selection: [], actor };
+
+  /**
+   * 通知订阅者，并把快照换成新对象。
+   *
+   * 快照必须在这里【一次性重建并缓存】。要是 getSnapshot() 每次调用现造一个对象，
+   * useSyncExternalStore 会以为状态一直在变 → 无限重渲染 → 白屏。
+   *
+   * 监听器抛错只吞掉，不往上抛：调用方此时状态早就改完了，通知只是善后。
+   * UI 的一个 bug 不该把 Agent 的写入（及其撤销记录）一起带走。
+   */
+  function refresh(): void {
+    snapshot = { doc, selection: [...selection], actor };
+    for (const listener of [...listeners]) {
+      try {
+        listener();
+      } catch {
+        // 见上：通知失败不影响已经落地的状态改动。
+      }
+    }
+  }
+
   function setDoc(next: CanvasDoc): void {
     doc = next;
     index = new Map(next.elements.map((el) => [el.id, el]));
+    refresh();
   }
 
   function commitElements(elements: CanvasElement[]): void {
@@ -689,6 +714,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
       next.push(id);
     }
     selection = next;
+    refresh();
   }
 
   function setViewport(viewport: Viewport): void {
@@ -708,6 +734,8 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
   function setActor(next: ActorId): void {
     if (typeof next !== 'string' || next === '') fail('VALIDATION_FAILED', 'actor 必须是非空字符串');
     actor = next;
+    // actor 不在 doc 里，所以 setDoc 不会帮我们通知；但它进快照，得手动刷。
+    refresh();
   }
 
   /* -------------------------------------------------------------- 出口 ---- */
@@ -720,6 +748,15 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     queryElements,
     getSelection: () => [...selection],
     getHistory: () => [...history],
+
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        // Set.delete 是幂等的，所以退订两次不会把别人的订阅一起退掉。
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => snapshot,
 
     createElements,
     updateElements,

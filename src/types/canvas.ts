@@ -550,6 +550,19 @@ export interface ElementQuery {
  *    不产生 patch，不进撤销栈。撤销一次改动不会把选中态和视口一起倒回去
  *    （用户按 Cmd+Z 时预期只有画布内容回到过去）。
  */
+/**
+ * 一次性快照，给 React 的 useSyncExternalStore 用。
+ *
+ * ⚠️ 最关键的一条约束：状态没变时 getSnapshot() 必须返回【同一个引用】。
+ * 每次调用都新建对象的话，useSyncExternalStore 会认为状态一直在变 →
+ * 无限重渲染 → 白屏。所以 store 内部缓存快照，只在真正变化时才换新对象。
+ */
+export interface CanvasSnapshot {
+  readonly doc: CanvasDoc;
+  readonly selection: ElementId[];
+  readonly actor: ActorId;
+}
+
 export interface CanvasStoreApi {
   /* 读 */
   getDoc(): CanvasDoc;
@@ -558,6 +571,24 @@ export interface CanvasStoreApi {
   queryElements(query: ElementQuery): CanvasElement[];
   getSelection(): ElementId[];
   getHistory(): CanvasPatch[];
+
+  /* 订阅（给渲染层用） */
+  /**
+   * 订阅一切「值得重渲染」的变化：元素增删改、undo、applyPatch、
+   * 选中态、视口、actor。
+   *
+   * 同步调用监听器，并且在状态【已经改完】之后 —— 监听器里读到的必须是新值。
+   * 返回退订函数，可以安全地重复调用。
+   *
+   * 读方法（getDoc / listElements / …）一律【不通知】：
+   * 否则监听器里读一次状态就再触发一次，直接死循环。
+   *
+   * 某个监听器抛错不会影响写操作本身，也不会影响其它监听器：
+   * 状态早就改完了，通知只是善后，UI 的一个 bug 不该把 Agent 的写入一起带走。
+   */
+  subscribe(listener: () => void): () => void;
+  /** 当前快照。引用稳定，可直接交给 useSyncExternalStore。 */
+  getSnapshot(): CanvasSnapshot;
 
   /* 写 · 元素（返回可撤销 patch，记日志） */
   createElements(specs: CreateElementSpec[], source?: PatchSource, toolCallId?: string): CanvasPatch;

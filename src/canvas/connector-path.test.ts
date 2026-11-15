@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import { connectorPath } from './connector-path';
+
+const FROM = { x: 0, y: 0 };
+
+describe('connectorPath · straight', () => {
+  it('两点一线', () => {
+    expect(connectorPath({ x: 0, y: 0 }, { x: 100, y: 50 }, 'straight')).toBe('M 0 0 L 100 50');
+  });
+
+  it('不传 routing 时默认 straight', () => {
+    expect(connectorPath(FROM, { x: 10, y: 20 })).toBe('M 0 0 L 10 20');
+  });
+
+  it('小数四舍五入到 2 位（否则 path 里会出现 199.99999999999997）', () => {
+    expect(connectorPath({ x: 10.126, y: 0 }, { x: 20, y: 0 }, 'straight')).toBe('M 10.13 0 L 20 0');
+    expect(connectorPath({ x: 0.004, y: 0 }, { x: 20, y: 0 }, 'straight')).toBe('M 0 0 L 20 0');
+  });
+
+  it('负数坐标照常输出', () => {
+    expect(connectorPath({ x: -12, y: -8 }, { x: 0, y: 0 }, 'straight')).toBe('M -12 -8 L 0 0');
+  });
+});
+
+describe('connectorPath · orthogonal', () => {
+  it('两端 x 相同 → 退化成一条直线，不是三段重叠的线', () => {
+    expect(connectorPath({ x: 200, y: 200 }, { x: 200, y: 260 }, 'orthogonal')).toBe(
+      'M 200 200 L 200 260',
+    );
+  });
+
+  it('两端 y 相同 → 同样退化成一条直线', () => {
+    expect(connectorPath({ x: 0, y: 100 }, { x: 300, y: 100 }, 'orthogonal')).toBe(
+      'M 0 100 L 300 100',
+    );
+  });
+
+  it('竖着走得多 → 在 y 的中点拐弯', () => {
+    expect(connectorPath(FROM, { x: 20, y: 100 }, 'orthogonal')).toBe(
+      'M 0 0 L 0 50 L 20 50 L 20 100',
+    );
+  });
+
+  it('横着走得多 → 在 x 的中点拐弯', () => {
+    expect(connectorPath(FROM, { x: 100, y: 20 }, 'orthogonal')).toBe(
+      'M 0 0 L 50 0 L 50 20 L 100 20',
+    );
+  });
+
+  it('正好 45 度时按「竖着走」处理（|dy| >= |dx|）', () => {
+    expect(connectorPath(FROM, { x: 100, y: 100 }, 'orthogonal')).toBe(
+      'M 0 0 L 0 50 L 100 50 L 100 100',
+    );
+  });
+
+  it('往回走（to 在 from 左上）也能拐对', () => {
+    expect(connectorPath({ x: 100, y: 100 }, { x: 0, y: 0 }, 'orthogonal')).toBe(
+      'M 100 100 L 100 50 L 0 50 L 0 0',
+    );
+  });
+});
+
+describe('connectorPath · curve', () => {
+  it('竖着连 → 控制点沿 y 推 40%', () => {
+    expect(connectorPath(FROM, { x: 0, y: 100 }, 'curve')).toBe('M 0 0 C 0 40 0 60 0 100');
+  });
+
+  it('横着连 → 控制点沿 x 推 40%', () => {
+    expect(connectorPath(FROM, { x: 100, y: 0 }, 'curve')).toBe('M 0 0 C 40 0 60 0 100 0');
+  });
+
+  it('是三次贝塞尔（C），不是二次（Q）—— 三次才能做出 S 形', () => {
+    expect(connectorPath(FROM, { x: 40, y: 90 }, 'curve')).toContain(' C ');
+  });
+});
+
+describe('connectorPath · 共同性质', () => {
+  const ENDS: Array<[typeof FROM, typeof FROM]> = [
+    [{ x: 0, y: 0 }, { x: 100, y: 50 }],
+    [{ x: 200, y: 200 }, { x: 200, y: 260 }],
+    [{ x: 280, y: 300 }, { x: 400, y: 320 }],
+    [{ x: -30, y: 12 }, { x: 0, y: 0 }],
+  ];
+
+  it('无论哪种路由，都从 from 出发、到 to 结束', () => {
+    for (const routing of ['straight', 'orthogonal', 'curve'] as const) {
+      for (const [from, to] of ENDS) {
+        const d = connectorPath(from, to, routing);
+        expect(d.startsWith(`M ${from.x} ${from.y}`), `${routing} 的起点`).toBe(true);
+        expect(d.endsWith(`${to.x} ${to.y}`), `${routing} 的终点`).toBe(true);
+      }
+    }
+  });
+
+  it('不修改传入的两个点', () => {
+    const from = { x: 1, y: 2 };
+    const to = { x: 3, y: 4 };
+    connectorPath(from, to, 'orthogonal');
+    connectorPath(from, to, 'curve');
+    expect(from).toEqual({ x: 1, y: 2 });
+    expect(to).toEqual({ x: 3, y: 4 });
+  });
+});

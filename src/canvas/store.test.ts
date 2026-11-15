@@ -847,3 +847,184 @@ describe('读接口与不可变约定', () => {
     expect(store.getDoc().title).toBe('用户登录流程');
   });
 });
+
+describe('订阅（给 React 的 useSyncExternalStore 用）', () => {
+  it('写操作会通知订阅者', () => {
+    const store = createCanvasStore();
+    let calls = 0;
+    store.subscribe(() => {
+      calls += 1;
+    });
+
+    store.createElements([shapeSpec(0, 0)]);
+    expect(calls).toBe(1);
+
+    const id = store.listElements()[0]!.id;
+    store.updateElements([{ id, patch: { x: 50 } }]);
+    expect(calls).toBe(2);
+
+    store.deleteElements([id]);
+    expect(calls).toBe(3);
+  });
+
+  it('通知发出时状态已经改完 —— 监听器里读到的是新值', () => {
+    const store = createCanvasStore();
+    const seen: number[] = [];
+    store.subscribe(() => {
+      seen.push(store.listElements().length);
+    });
+
+    store.createElements([shapeSpec(0, 0), shapeSpec(100, 0)]);
+    expect(seen).toEqual([2]);
+  });
+
+  it('退订之后不再收到通知', () => {
+    const store = createCanvasStore();
+    let calls = 0;
+    const off = store.subscribe(() => {
+      calls += 1;
+    });
+
+    store.createElements([shapeSpec(0, 0)]);
+    off();
+    store.createElements([shapeSpec(100, 0)]);
+    expect(calls).toBe(1);
+  });
+
+  it('退订两次不会把别人一起退掉', () => {
+    const store = createCanvasStore();
+    let a = 0;
+    let b = 0;
+    const offA = store.subscribe(() => {
+      a += 1;
+    });
+    store.subscribe(() => {
+      b += 1;
+    });
+
+    offA();
+    offA();
+    store.createElements([shapeSpec(0, 0)]);
+    expect(a).toBe(0);
+    expect(b).toBe(1);
+  });
+
+  it('读操作一律不通知 —— 否则监听器里读一次状态就再触发一次，直接死循环', () => {
+    const store = seeded();
+    let calls = 0;
+    store.subscribe(() => {
+      calls += 1;
+    });
+
+    store.getDoc();
+    store.listElements();
+    store.getElement('s1');
+    store.queryElements({});
+    store.getSelection();
+    store.getHistory();
+    store.getSnapshot();
+    expect(calls).toBe(0);
+  });
+
+  it('undo 会通知 —— 撤销也要重画', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0)]);
+
+    let calls = 0;
+    store.subscribe(() => {
+      calls += 1;
+    });
+    store.undo();
+    expect(calls).toBe(1);
+    expect(store.listElements()).toHaveLength(0);
+  });
+
+  it('applyPatch 会通知', () => {
+    const store = createCanvasStore();
+    const patch = store.createElements([shapeSpec(0, 0)]);
+
+    let calls = 0;
+    store.subscribe(() => {
+      calls += 1;
+    });
+    store.undo(); // patch 里的元素已经没了
+    calls = 0;
+    store.applyPatch(patch);
+    expect(calls).toBe(1);
+    expect(store.listElements()).toHaveLength(1);
+  });
+
+  it('选中态 / 视口 / actor 变化也会通知 —— UI 得重画选中框', () => {
+    const store = seeded();
+    let calls = 0;
+    store.subscribe(() => {
+      calls += 1;
+    });
+
+    store.setSelection(['s1']);
+    store.setViewport({ x: 10, y: 20, zoom: 2 });
+    store.setActor('agent:x');
+    expect(calls).toBe(3);
+  });
+
+  it('没变化时 getSnapshot 返回同一引用 —— 这是 useSyncExternalStore 的硬要求，不满足会白屏', () => {
+    const store = seeded();
+    expect(store.getSnapshot()).toBe(store.getSnapshot());
+
+    // 读操作不该让快照换引用
+    store.listElements();
+    store.getDoc();
+    store.getSelection();
+    expect(store.getSnapshot()).toBe(store.getSnapshot());
+  });
+
+  it('每次变化后 getSnapshot 换新引用 —— 否则 React 根本不会重渲染', () => {
+    const store = createCanvasStore();
+    const before = store.getSnapshot();
+
+    store.createElements([shapeSpec(0, 0)]);
+    const after = store.getSnapshot();
+
+    expect(after).not.toBe(before);
+    expect(after.doc.elements).toHaveLength(1);
+  });
+
+  it('快照里能看到 doc / selection / actor 三样', () => {
+    const store = createCanvasStore({ actor: 'user:alice' });
+    store.createElements([shapeSpec(0, 0)]);
+    const id = store.listElements()[0]!.id;
+    store.setSelection([id]);
+
+    const snap = store.getSnapshot();
+    expect(snap.doc.elements.map((e) => e.id)).toEqual([id]);
+    expect(snap.selection).toEqual([id]);
+    expect(snap.actor).toBe('user:alice');
+  });
+
+  it('快照里的 selection 改不动内部状态', () => {
+    const store = seeded();
+    store.setSelection(['s1']);
+
+    store.getSnapshot().selection.push('s2');
+    expect(store.getSelection()).toEqual(['s1']);
+  });
+
+  it('一个监听器抛错，既不影响写操作成功，也不影响别的监听器', () => {
+    const store = createCanvasStore();
+    const seen: string[] = [];
+    store.subscribe(() => {
+      seen.push('第一个');
+    });
+    store.subscribe(() => {
+      throw new Error('这个监听器坏了');
+    });
+    store.subscribe(() => {
+      seen.push('第三个');
+    });
+
+    // 状态早就改完了，通知只是善后。UI 的一个 bug 不该把 Agent 的写入一起带走。
+    expect(() => store.createElements([shapeSpec(0, 0)])).not.toThrow();
+    expect(store.listElements()).toHaveLength(1);
+    expect(seen).toEqual(['第一个', '第三个']);
+  });
+});
