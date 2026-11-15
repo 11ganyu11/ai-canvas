@@ -1,0 +1,849 @@
+/* ============================================================================
+ * CanvasStore 行为测试
+ * ============================================================================
+ * 先写测试、看它失败、再写实现（TDD）。
+ * 所有断言都对着 docs/CONTRACT.md 里冻结的语义约定写。
+ * ========================================================================== */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import {
+  CanvasStoreError,
+  isGeometric,
+  type CanvasDoc,
+  type CanvasElement,
+  type ConnectorElement,
+  type CreateElementSpec,
+  type GeometricElement,
+  type ShapeElement,
+} from '../types/canvas';
+import { createCanvasStore } from './store';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(here, '../..');
+
+/** 收窄成几何元素。测试要断言 x / y / width / height / text，直接读联合类型会被 tsc 拦下。
+ *  这是测试里唯一允许的「断言」——它是运行时真检查，失败会带着实际类型报出来，
+ *  而不是 `as GeometricElement` 那样把错误吞掉。 */
+function asGeometric(el: CanvasElement | undefined): GeometricElement {
+  if (!el || !isGeometric(el)) {
+    throw new Error(`期望几何元素，实际是「${el ? el.type : '不存在'}」`);
+  }
+  return el;
+}
+
+/** 按索引取元素并收窄。 */
+function geoAt(store: { listElements(): CanvasElement[] }, i: number): GeometricElement {
+  return asGeometric(store.listElements()[i]);
+}
+
+/** 共享 ground truth：7 个元素的样例画布。三个人对着同一份数据调试。 */
+function loadFixture(): CanvasDoc {
+  return JSON.parse(readFileSync(resolve(repoRoot, 'fixtures/sample-canvas.json'), 'utf8')) as CanvasDoc;
+}
+
+function seeded() {
+  return createCanvasStore({ doc: loadFixture() });
+}
+
+const FIXTURE_IDS = ['t1', 'c1', 'c2', 's1', 's2', 's3', 'n1'];
+
+/** 断言抛的是 CanvasStoreError 且 code 正确 —— 顺带排除「抛了别的错」。 */
+function codeOf(fn: () => unknown): string {
+  try {
+    fn();
+  } catch (err) {
+    return err instanceof CanvasStoreError ? err.code : `NOT_STORE_ERROR:${String(err)}`;
+  }
+  return 'NO_THROW';
+}
+
+const shapeSpec = (x: number, y: number, extra: Partial<CreateElementSpec> = {}): CreateElementSpec => ({
+  type: 'shape',
+  shape: 'rect',
+  text: '节点',
+  x,
+  y,
+  ...extra,
+});
+
+/* ============================================================ 创建元素 ==== */
+
+describe('createElements', () => {
+  it('创建一个矩形并返回可撤销的 add patch', () => {
+    const store = createCanvasStore();
+    const patch = store.createElements([shapeSpec(120, 140, { text: '开始' })]);
+
+    expect(patch.ops).toHaveLength(1);
+    expect(patch.ops[0]!.kind).toBe('add');
+    expect(patch.source).toBe('user');
+    expect(patch.summary).toContain('创建');
+    expect(Number.isNaN(Date.parse(patch.createdAt))).toBe(false);
+
+    const el = store.listElements()[0]! as ShapeElement;
+    expect(el.type).toBe('shape');
+    expect(el.text).toBe('开始');
+    expect(el.x).toBe(120);
+    expect(el.y).toBe(140);
+  });
+
+  it('元素 id 由 store 生成，且不同元素 id 不重复', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0), shapeSpec(0, 100), shapeSpec(0, 200)]);
+    const ids = store.listElements().map((e) => e.id);
+    expect(new Set(ids).size).toBe(3);
+    expect(ids.every((id) => id.length > 0)).toBe(true);
+  });
+
+  it('省略 width / height 时用 ELEMENT_SIZE_DEFAULTS', () => {
+    const store = createCanvasStore();
+    store.createElements([
+      { type: 'shape', x: 0, y: 0 },
+      { type: 'text', x: 0, y: 0 },
+      { type: 'note', x: 0, y: 0 },
+    ]);
+    expect([geoAt(store, 0).width, geoAt(store, 0).height]).toEqual([160, 60]);
+    expect([geoAt(store, 1).width, geoAt(store, 1).height]).toEqual([320, 40]);
+    expect([geoAt(store, 2).width, geoAt(store, 2).height]).toEqual([200, 120]);
+  });
+
+  it('省略 x / y 时落在原点', () => {
+    const store = createCanvasStore();
+    store.createElements([{ type: 'shape' }]);
+    expect([geoAt(store, 0).x, geoAt(store, 0).y]).toEqual([0, 0]);
+  });
+
+  it('省略 z 时取「当前最大 z + 1」，空画布从 0 开始', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0), shapeSpec(0, 0)]);
+    expect(store.listElements().map((e) => e.z)).toEqual([0, 1]);
+
+    store.createElements([shapeSpec(0, 0)]);
+    expect(store.listElements().map((e) => e.z)).toEqual([0, 1, 2]);
+  });
+
+  it('显式 z 原样使用，并抬高后续自动分配的 z', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0, { z: 10 }), shapeSpec(0, 0, { z: 20 })]);
+    store.createElements([shapeSpec(0, 0)]);
+    expect(store.listElements().map((e) => e.z)).toEqual([10, 20, 21]);
+  });
+
+  it('doc.elements 不变量：按 z 升序存放，与创建顺序无关', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0, { z: 50 }), shapeSpec(0, 0, { z: 5 }), shapeSpec(0, 0, { z: 30 })]);
+    expect(store.listElements().map((e) => e.z)).toEqual([5, 30, 50]);
+  });
+
+  it('ref 只在批内有效，被解析成真实 id 而不是 ref 本身', () => {
+    const store = createCanvasStore();
+    store.createElements([
+      { ref: 'n1', type: 'shape', shape: 'rect', text: '开始', x: 100, y: 100 },
+      { ref: 'n2', type: 'shape', shape: 'rect', text: '结束', x: 100, y: 300 },
+      { type: 'connector', from: { ref: 'n1' }, to: { ref: 'n2' }, routing: 'orthogonal' },
+    ]);
+
+    const [a, b] = store.listElements();
+    const c = store.listElements()[2]! as ConnectorElement;
+    expect(a!.id).not.toBe('n1');
+    expect(c.from).toEqual({ kind: 'element', elementId: a!.id, anchor: 'auto' });
+    expect(c.to).toEqual({ kind: 'element', elementId: b!.id, anchor: 'auto' });
+  });
+
+  it('ref 解析失败 → UNRESOLVED_REF，且整批回滚不留半成品', () => {
+    const store = createCanvasStore();
+    const code = codeOf(() =>
+      store.createElements([
+        { ref: 'n1', type: 'shape', x: 0, y: 0 },
+        { type: 'connector', from: { ref: 'n1' }, to: { ref: '不存在的ref' } },
+      ]),
+    );
+    expect(code).toBe('UNRESOLVED_REF');
+    expect(store.listElements()).toHaveLength(0);
+    expect(store.getHistory()).toHaveLength(0);
+  });
+
+  it('同一批里 ref 重复 → DUPLICATE_ID', () => {
+    const store = createCanvasStore();
+    const code = codeOf(() =>
+      store.createElements([
+        { ref: 'n1', type: 'shape', x: 0, y: 0 },
+        { ref: 'n1', type: 'shape', x: 0, y: 100 },
+      ]),
+    );
+    expect(code).toBe('DUPLICATE_ID');
+    expect(store.listElements()).toHaveLength(0);
+  });
+
+  it('端点指向另一条连线 → CYCLE_DETECTED', () => {
+    const store = seeded();
+    const code = codeOf(() =>
+      store.createElements([{ type: 'connector', from: { id: 'c1' }, to: { id: 's1' } }]),
+    );
+    expect(code).toBe('CYCLE_DETECTED');
+    expect(store.listElements()).toHaveLength(7);
+  });
+
+  it('元素级的环 A→B→A 是合法的，不能误报 CYCLE_DETECTED', () => {
+    const store = createCanvasStore();
+    store.createElements([
+      { ref: 'a', type: 'shape', x: 0, y: 0 },
+      { ref: 'b', type: 'shape', x: 0, y: 200 },
+      { type: 'connector', from: { ref: 'a' }, to: { ref: 'b' } },
+      { type: 'connector', from: { ref: 'b' }, to: { ref: 'a' } },
+    ]);
+    expect(store.listElements()).toHaveLength(4);
+  });
+
+  it('端点指向不存在的元素 → ELEMENT_NOT_FOUND', () => {
+    const store = seeded();
+    expect(codeOf(() => store.createElements([{ type: 'connector', from: { id: 's1' }, to: { id: '幽灵' } }]))).toBe(
+      'ELEMENT_NOT_FOUND',
+    );
+  });
+
+  it('自由端点 { x, y } 原样写入', () => {
+    const store = createCanvasStore();
+    store.createElements([{ type: 'connector', from: { x: 10, y: 20 }, to: { x: 90, y: 120 } }]);
+    const c = store.listElements()[0]! as ConnectorElement;
+    expect(c.from).toEqual({ kind: 'point', x: 10, y: 20 });
+    expect(c.to).toEqual({ kind: 'point', x: 90, y: 120 });
+  });
+
+  it('连线端点的自由点只给 y 不给 x → VALIDATION_FAILED（模型经常少给一半）', () => {
+    const store = createCanvasStore();
+    // 模型吐出来的 JSON 形状不对是常态，这里故意绕开类型检查喂一个畸形端点。
+    const malformed = { y: 100 } as unknown as CreateElementSpec['to'];
+    expect(
+      codeOf(() => store.createElements([{ type: 'connector', from: { x: 0, y: 0 }, to: malformed }])),
+    ).toBe('VALIDATION_FAILED');
+    expect(store.listElements()).toHaveLength(0); // 整批回滚，不留半个元素
+  });
+
+  it('连线缺 from / to → VALIDATION_FAILED', () => {
+    const store = createCanvasStore();
+    expect(codeOf(() => store.createElements([{ type: 'connector', from: { x: 0, y: 0 } }]))).toBe('VALIDATION_FAILED');
+    expect(codeOf(() => store.createElements([{ type: 'connector' }]))).toBe('VALIDATION_FAILED');
+  });
+
+  it('未知 type → VALIDATION_FAILED', () => {
+    const store = createCanvasStore();
+    expect(codeOf(() => store.createElements([{ type: 'triangle' as never, x: 0, y: 0 }]))).toBe('VALIDATION_FAILED');
+  });
+
+  it('非有限坐标 → VALIDATION_FAILED', () => {
+    const store = createCanvasStore();
+    expect(codeOf(() => store.createElements([shapeSpec(Number.NaN, 0)]))).toBe('VALIDATION_FAILED');
+    expect(codeOf(() => store.createElements([shapeSpec(0, Number.POSITIVE_INFINITY)]))).toBe('VALIDATION_FAILED');
+  });
+
+  it('非正的宽高 → VALIDATION_FAILED（会破坏所有 bounds 运算）', () => {
+    const store = createCanvasStore();
+    expect(codeOf(() => store.createElements([shapeSpec(0, 0, { width: 0 })]))).toBe('VALIDATION_FAILED');
+    expect(codeOf(() => store.createElements([shapeSpec(0, 0, { height: -10 })]))).toBe('VALIDATION_FAILED');
+  });
+
+  it('空批次 → VALIDATION_FAILED', () => {
+    const store = createCanvasStore();
+    expect(codeOf(() => store.createElements([]))).toBe('VALIDATION_FAILED');
+  });
+
+  it('新元素的 meta 记录创建者与时间', () => {
+    const store = createCanvasStore({ actor: 'agent:test' });
+    store.createElements([shapeSpec(0, 0)], 'agent');
+    const el = store.listElements()[0]!;
+    expect(el.meta.createdBy).toBe('agent:test');
+    expect(Number.isNaN(Date.parse(el.meta.createdAt))).toBe(false);
+  });
+});
+
+/* ========================================================== 相对定位 ==== */
+
+describe('createElements · relativeTo', () => {
+  it('放在已有元素下方（水平居中对齐锚点）', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(120, 260, { width: 160, height: 80 })]);
+    const anchor = store.listElements()[0]!;
+
+    store.createElements([shapeSpec(999, 999, { width: 160, height: 60, relativeTo: { id: anchor.id } })]);
+    const placed = geoAt(store, 1);
+    expect([placed.x, placed.y]).toEqual([120, 380]);
+  });
+
+  it('给了 relativeTo 就以它为准，spec 里的 x / y 被忽略', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0, { width: 100, height: 100 })]);
+    const anchor = store.listElements()[0]!;
+    store.createElements([shapeSpec(5000, 5000, { width: 100, height: 50, relativeTo: { id: anchor.id } })]);
+    expect(geoAt(store, 1).x).toBe(0);
+    expect(geoAt(store, 1).x).not.toBe(5000);
+  });
+
+  it('relativeTo 可以指向同一批里刚创建的 ref', () => {
+    const store = createCanvasStore();
+    store.createElements([
+      { ref: 'a', type: 'shape', x: 0, y: 0, width: 100, height: 100 },
+      { ref: 'b', type: 'shape', relativeTo: { ref: 'a' }, direction: 'right', width: 50, height: 50 },
+    ]);
+    const a = geoAt(store, 0);
+    const b = geoAt(store, 1);
+    expect(b.x).toBe(a.x + 100 + 40);
+    expect(b.y).toBe(25);
+  });
+
+  it('五个方向都算得出来', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(100, 100, { width: 100, height: 100 })]);
+    const anchor = store.listElements()[0]!;
+    const dirs = ['below', 'above', 'right', 'left', 'inside'] as const;
+    store.createElements(
+      dirs.map((direction) => shapeSpec(0, 0, { width: 20, height: 20, relativeTo: { id: anchor.id }, direction })),
+    );
+    const placed = store.listElements().slice(1);
+    expect(placed.map((e) => [asGeometric(e).x, asGeometric(e).y])).toEqual([
+      [140, 240], // below: 100 + (100-20)/2, 100+100+40
+      [140, 40],  // above
+      [240, 140], // right
+      [40, 140],  // left
+      [140, 140], // inside
+    ]);
+  });
+
+  it('gap 可显式指定', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0, { width: 100, height: 100 })]);
+    const anchor = store.listElements()[0]!;
+    store.createElements([shapeSpec(0, 0, { width: 100, height: 50, relativeTo: { id: anchor.id }, gap: 0 })]);
+    expect(geoAt(store, 1).y).toBe(100);
+  });
+
+  it('relativeTo 指向连线 → VALIDATION_FAILED（连线位置是派生值，会静默算错）', () => {
+    const store = seeded();
+    expect(
+      codeOf(() => store.createElements([shapeSpec(0, 0, { relativeTo: { id: 'c1' } })])),
+    ).toBe('VALIDATION_FAILED');
+  });
+
+  it('relativeTo 指向不存在的元素 → ELEMENT_NOT_FOUND', () => {
+    const store = createCanvasStore();
+    expect(codeOf(() => store.createElements([shapeSpec(0, 0, { relativeTo: { id: '幽灵' } })]))).toBe(
+      'ELEMENT_NOT_FOUND',
+    );
+  });
+
+  it('未知 direction → VALIDATION_FAILED', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0)]);
+    const anchor = store.listElements()[0]!;
+    const code = codeOf(() =>
+      store.createElements([shapeSpec(0, 0, { relativeTo: { id: anchor.id }, direction: '斜上' as never })]),
+    );
+    expect(code).toBe('VALIDATION_FAILED');
+  });
+});
+
+/* ============================================================ 更新元素 ==== */
+
+describe('updateElements', () => {
+  it('改文本，patch 里存改前改后的全量快照', () => {
+    const store = seeded();
+    const patch = store.updateElements([{ id: 's1', patch: { text: '启动' } }]);
+
+    expect(patch.ops).toHaveLength(1);
+    const op = patch.ops[0]!;
+    expect(op.kind).toBe('update');
+    if (op.kind !== 'update') throw new Error('unreachable');
+    expect((op.before as ShapeElement).text).toBe('开始');
+    expect((op.after as ShapeElement).text).toBe('启动');
+    expect(op.before).not.toBe(op.after);
+    // 快照必须是完整元素，而不是只带改动的 diff
+    expect(op.before.id).toBe('s1');
+    expect(op.after.z).toBe(op.before.z);
+    expect(store.getElement('s1')!.type).toBe('shape');
+  });
+
+  it('未提到的字段一律保留', () => {
+    const store = seeded();
+    const before = store.getElement('s2')! as ShapeElement;
+    store.updateElements([{ id: 's2', patch: { text: '密码正确？' } }]);
+    const after = store.getElement('s2')! as ShapeElement;
+    expect([after.x, after.y, after.width, after.height, after.z]).toEqual([
+      before.x,
+      before.y,
+      before.width,
+      before.height,
+      before.z,
+    ]);
+    expect(after.shape).toBe('diamond');
+  });
+
+  it('可以拖动位置和缩放', () => {
+    const store = seeded();
+    store.updateElements([{ id: 's1', patch: { x: 400, y: 500, width: 200, height: 80 } }]);
+    const el = asGeometric(store.getElement('s1'));
+    expect([el.x, el.y, el.width, el.height]).toEqual([400, 500, 200, 80]);
+  });
+
+  it('更新 meta.updatedBy / updatedAt', () => {
+    const store = createCanvasStore({ actor: 'agent:test' });
+    store.createElements([shapeSpec(0, 0)], 'user');
+    const id = store.listElements()[0]!.id;
+    store.updateElements([{ id, patch: { text: '改过' } }], 'agent');
+    expect(store.getElement(id)!.meta.updatedBy).toBe('agent:test');
+  });
+
+  it('更新不存在的元素 → ELEMENT_NOT_FOUND', () => {
+    const store = seeded();
+    expect(codeOf(() => store.updateElements([{ id: '幽灵', patch: { text: 'x' } }]))).toBe('ELEMENT_NOT_FOUND');
+  });
+
+  it('把文本改成非字符串 → VALIDATION_FAILED', () => {
+    const store = seeded();
+    expect(codeOf(() => store.updateElements([{ id: 's1', patch: { text: 123 as never } }]))).toBe('VALIDATION_FAILED');
+  });
+
+  it('把宽高改成非正数 → VALIDATION_FAILED', () => {
+    const store = seeded();
+    expect(codeOf(() => store.updateElements([{ id: 's1', patch: { width: -5 } }]))).toBe('VALIDATION_FAILED');
+  });
+
+  it('把连线端点改到另一条连线上 → CYCLE_DETECTED', () => {
+    const store = seeded();
+    const code = codeOf(() =>
+      store.updateElements([{ id: 'c1', patch: { to: { kind: 'element', elementId: 'c2', anchor: 'auto' } } }]),
+    );
+    expect(code).toBe('CYCLE_DETECTED');
+  });
+
+  it('空批次 → VALIDATION_FAILED', () => {
+    const store = seeded();
+    expect(codeOf(() => store.updateElements([]))).toBe('VALIDATION_FAILED');
+  });
+
+  it('批量更新同一批里多个元素只产生一个 patch', () => {
+    const store = seeded();
+    const patch = store.updateElements([
+      { id: 's1', patch: { text: 'A' } },
+      { id: 's3', patch: { text: 'B' } },
+    ]);
+    expect(patch.ops).toHaveLength(2);
+    expect(store.getHistory()).toHaveLength(1);
+  });
+});
+
+/* ============================================================ 删除元素 ==== */
+
+describe('deleteElements', () => {
+  it('删除元素，patch 里带完整快照', () => {
+    const store = seeded();
+    const patch = store.deleteElements(['s2']);
+    expect(store.getElement('s2')).toBeUndefined();
+    const removedIds = patch.ops.filter((o) => o.kind === 'remove').map((o) => (o.kind === 'remove' ? o.element.id : ''));
+    expect(removedIds).toContain('s2');
+  });
+
+  it('级联删除挂在上面的连线（否则会留下指向虚空、静默画到原点的线）', () => {
+    const store = seeded();
+    store.deleteElements(['s2']);
+    // s2 是 c1 的 to、c2 的 from → 两条线一起走
+    expect(store.listElements().map((e) => e.id)).toEqual(['t1', 's1', 's3', 'n1']);
+  });
+
+  it('删连线不影响它两端的节点', () => {
+    const store = seeded();
+    store.deleteElements(['c1']);
+    expect(store.getElement('s1')).toBeDefined();
+    expect(store.getElement('s2')).toBeDefined();
+    expect(store.listElements()).toHaveLength(6);
+  });
+
+  it('删掉被选中的元素会把选中态里的它也去掉', () => {
+    const store = seeded();
+    store.setSelection(['s1', 's2']);
+    store.deleteElements(['s1']);
+    expect(store.getSelection()).toEqual(['s2']);
+  });
+
+  it('删除不存在的元素 → ELEMENT_NOT_FOUND', () => {
+    const store = seeded();
+    expect(codeOf(() => store.deleteElements(['幽灵']))).toBe('ELEMENT_NOT_FOUND');
+  });
+
+  it('空 ids → VALIDATION_FAILED', () => {
+    const store = seeded();
+    expect(codeOf(() => store.deleteElements([]))).toBe('VALIDATION_FAILED');
+  });
+
+  it('整批原子：有一个 id 不存在就一个都不删', () => {
+    const store = seeded();
+    expect(codeOf(() => store.deleteElements(['s1', '幽灵']))).toBe('ELEMENT_NOT_FOUND');
+    expect(store.listElements()).toHaveLength(7);
+  });
+});
+
+/* ================================================================ 撤销 ==== */
+
+describe('undo', () => {
+  it('撤销一次创建', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0)]);
+    const patch = store.undo();
+    expect(patch).not.toBeNull();
+    expect(patch!.summary).toContain('撤销');
+    expect(store.listElements()).toHaveLength(0);
+  });
+
+  it('撤销一次更新，回到改前的值', () => {
+    const store = seeded();
+    store.updateElements([{ id: 's1', patch: { text: '被改坏了' } }]);
+    store.undo();
+    expect((store.getElement('s1')! as ShapeElement).text).toBe('开始');
+  });
+
+  it('撤销一次删除，级联删掉的连线一起回来', () => {
+    const store = seeded();
+    store.deleteElements(['s2']);
+    expect(store.listElements()).toHaveLength(4);
+    store.undo();
+    expect(store.listElements().map((e) => e.id)).toEqual(FIXTURE_IDS);
+  });
+
+  it('没有历史时返回 null', () => {
+    const store = createCanvasStore();
+    expect(store.undo()).toBeNull();
+  });
+
+  it('连续撤销回到多步之前', () => {
+    const store = seeded();
+    store.createElements([shapeSpec(0, 0)]);
+    store.createElements([shapeSpec(0, 0)]);
+    store.undo();
+    expect(store.listElements()).toHaveLength(8);
+    store.undo();
+    expect(store.listElements()).toHaveLength(7);
+    store.undo();
+    // 再撤就把 fixture 的元素也撤掉了？不会 —— 种子 doc 不算一次改动
+    expect(store.listElements()).toHaveLength(7);
+    expect(store.undo()).toBeNull();
+  });
+
+  it('⭐️ undo 不会把自己推进撤销栈（否则无限循环）', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0)]); // A
+    store.createElements([shapeSpec(0, 0)]); // B
+    store.undo(); // 撤 B
+    store.undo(); // 撤 A
+    expect(store.listElements()).toHaveLength(0);
+    expect(store.undo()).toBeNull();
+    expect(store.getHistory()).toHaveLength(0);
+  });
+
+  it('撤销不会把选中态倒回去', () => {
+    const store = seeded();
+    store.createElements([shapeSpec(0, 0)]);
+    const createdId = store.listElements().at(-1)!.id;
+    store.setSelection([createdId]);
+    store.undo();
+    expect(store.getSelection()).toEqual([createdId]);
+  });
+
+  it('撤销不会把视口倒回去', () => {
+    const store = seeded();
+    store.createElements([shapeSpec(0, 0)]);
+    store.setViewport({ x: -100, y: -50, zoom: 2 });
+    store.undo();
+    expect(store.getDoc().viewport).toEqual({ x: -100, y: -50, zoom: 2 });
+  });
+
+  it('撤销后还能再改，历史继续正常工作', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0)]);
+    store.undo();
+    store.createElements([shapeSpec(50, 50)]);
+    expect(store.listElements()).toHaveLength(1);
+    store.undo();
+    expect(store.listElements()).toHaveLength(0);
+  });
+});
+
+/* ========================================================== applyPatch ==== */
+
+describe('applyPatch（底层原语）', () => {
+  it('应用 patch 但不记进历史', () => {
+    const store = createCanvasStore();
+    const created = store.createElements([shapeSpec(0, 0)]);
+    expect(store.getHistory()).toHaveLength(1);
+
+    const extra = {
+      ...(store.getElement(created.ops[0]!.kind === 'add' ? created.ops[0]!.element.id : '') as ShapeElement),
+      id: '手动加的元素',
+      meta: { createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+    };
+    store.applyPatch({
+      id: 'p-manual',
+      ops: [{ kind: 'add', element: extra }],
+      source: 'system',
+      summary: '手动',
+      createdAt: new Date().toISOString(),
+    });
+
+    expect(store.listElements()).toHaveLength(2);
+    expect(store.getHistory()).toHaveLength(1); // 没变
+
+    store.undo(); // 撤的是 createElements，不是 applyPatch
+    expect(store.listElements().map((e) => e.id)).toEqual(['手动加的元素']);
+  });
+
+  it('重复 add 同一个 id → DUPLICATE_ID', () => {
+    const store = seeded();
+    const existing = store.getElement('s1')!;
+    expect(
+      codeOf(() =>
+        store.applyPatch({
+          id: 'p-dup',
+          ops: [{ kind: 'add', element: existing }],
+          source: 'system',
+          summary: '重复',
+          createdAt: new Date().toISOString(),
+        }),
+      ),
+    ).toBe('DUPLICATE_ID');
+  });
+
+  it('update op 用 after 覆盖', () => {
+    const store = seeded();
+    const before = store.getElement('s1')!;
+    const after = { ...before, text: '直接覆盖' } as typeof before;
+    store.applyPatch({
+      id: 'p-upd',
+      ops: [{ kind: 'update', before, after }],
+      source: 'system',
+      summary: '覆盖',
+      createdAt: new Date().toISOString(),
+    });
+    expect(asGeometric(store.getElement('s1')).text).toBe('直接覆盖');
+  });
+
+  it('remove 一个已经不存在的元素是幂等的，不报错（撤销要能容错）', () => {
+    const store = seeded();
+    const existing = store.getElement('s1')!;
+    expect(() =>
+      store.applyPatch({
+        id: 'p-rm',
+        ops: [{ kind: 'remove', element: existing }],
+        source: 'system',
+        summary: '删两次',
+        createdAt: new Date().toISOString(),
+      }),
+    ).not.toThrow();
+  });
+
+  it('invertPatch 的结果可以直接喂回 applyPatch（撤销的数学基础）', () => {
+    const store = seeded();
+    const patch = store.updateElements([{ id: 's1', patch: { text: '临时' } }]);
+    const inverse = { ...patch, ops: [...patch.ops].reverse().map((op) =>
+      op.kind === 'add'
+        ? ({ kind: 'remove', element: op.element } as const)
+        : op.kind === 'remove'
+          ? ({ kind: 'add', element: op.element } as const)
+          : ({ kind: 'update', before: op.after, after: op.before } as const),
+    ) };
+    store.applyPatch(inverse);
+    expect(asGeometric(store.getElement('s1')).text).toBe('开始');
+  });
+});
+
+/* ================================================================ 查询 ==== */
+
+describe('queryElements（对着共享 fixture）', () => {
+  it('按类型筛选', () => {
+    const store = seeded();
+    expect(store.queryElements({ types: ['connector'] }).map((e) => e.id)).toEqual(['c1', 'c2']);
+    expect(store.queryElements({ types: ['text', 'note'] }).map((e) => e.id)).toEqual(['t1', 'n1']);
+  });
+
+  it('按 ids 筛选，返回顺序仍按 z 升序', () => {
+    const store = seeded();
+    expect(store.queryElements({ ids: ['s2', 't1'] }).map((e) => e.id)).toEqual(['t1', 's2']);
+  });
+
+  it('按关键词匹配 text / label', () => {
+    const store = seeded();
+    expect(store.queryElements({ keyword: '开始' }).map((e) => e.id)).toEqual(['s1']);
+    expect(store.queryElements({ keyword: '锁定' }).map((e) => e.id)).toEqual(['n1']);
+    expect(store.queryElements({ keyword: '是' }).map((e) => e.id)).toEqual(['c2']); // 连线 label
+  });
+
+  it('关键词大小写不敏感', () => {
+    const store = createCanvasStore();
+    store.createElements([{ type: 'text', text: 'Hello World', x: 0, y: 0 }]);
+    expect(store.queryElements({ keyword: 'hello' })).toHaveLength(1);
+    expect(store.queryElements({ keyword: 'WORLD' })).toHaveLength(1);
+  });
+
+  it('within 按视口裁剪（连线的 bounds 是派生的外接盒）', () => {
+    const store = seeded();
+    // 左上角 300×250：t1、c1(s1.bottom→s2.top)、s1 落在里面
+    expect(store.queryElements({ within: { x: 0, y: 0, width: 300, height: 250 } }).map((e) => e.id)).toEqual([
+      't1',
+      'c1',
+      's1',
+    ]);
+    // 整张画布的范围应该把所有元素都框住
+    expect(store.queryElements({ within: { x: 80, y: 40, width: 520, height: 420 } })).toHaveLength(7);
+  });
+
+  it('nearElementId 返回有连线关系的邻居', () => {
+    const store = seeded();
+    // s1 只通过 c1 连到 s2；没有元素与 s1 相交
+    expect(store.queryElements({ nearElementId: 's1' }).map((e) => e.id)).toEqual(['c1', 's2']);
+  });
+
+  it('nearElementId 也包含包围盒相交的元素', () => {
+    const store = createCanvasStore();
+    store.createElements([
+      { ref: 'a', type: 'shape', x: 0, y: 0, width: 100, height: 100 },
+      { ref: 'b', type: 'shape', x: 50, y: 50, width: 100, height: 100 }, // 与 a 相交
+      { ref: 'c', type: 'shape', x: 900, y: 900, width: 50, height: 50 }, // 远处
+    ]);
+    const ids = store.listElements().map((e) => e.id);
+    expect(store.queryElements({ nearElementId: ids[0]! }).map((e) => e.id)).toEqual([ids[1]]);
+  });
+
+  it('nearElementId 指向未知元素时返回空数组而不是抛错（查询不该炸界面）', () => {
+    const store = seeded();
+    expect(store.queryElements({ nearElementId: '幽灵' })).toEqual([]);
+  });
+
+  it('limit 截断', () => {
+    const store = seeded();
+    expect(store.queryElements({ limit: 3 }).map((e) => e.id)).toEqual(['t1', 'c1', 'c2']);
+    expect(store.queryElements({ limit: 0 })).toEqual([]);
+  });
+
+  it('多个条件是与关系', () => {
+    const store = seeded();
+    expect(store.queryElements({ types: ['shape'], keyword: '凭证' }).map((e) => e.id)).toEqual(['s2']);
+  });
+
+  it('空查询返回全部（按 z 升序）', () => {
+    const store = seeded();
+    expect(store.queryElements({}).map((e) => e.id)).toEqual(FIXTURE_IDS);
+  });
+});
+
+/* =============================================== UI 状态：选中 / 视口 ==== */
+
+describe('选中态 / 视口 / actor', () => {
+  it('setSelection 过滤掉不存在的 id 并去重', () => {
+    const store = seeded();
+    store.setSelection(['s1', 's1', '幽灵', 's2']);
+    expect(store.getSelection()).toEqual(['s1', 's2']);
+  });
+
+  it('setSelection 不产生 patch，也不进历史', () => {
+    const store = seeded();
+    store.setSelection(['s1']);
+    expect(store.getHistory()).toHaveLength(0);
+  });
+
+  it('setViewport 写进 doc 并可读回，且不产生 patch', () => {
+    const store = seeded();
+    store.setViewport({ x: 120, y: -40, zoom: 1.5 });
+    expect(store.getDoc().viewport).toEqual({ x: 120, y: -40, zoom: 1.5 });
+    expect(store.getHistory()).toHaveLength(0);
+  });
+
+  it('非法视口 → VALIDATION_FAILED', () => {
+    const store = seeded();
+    expect(codeOf(() => store.setViewport({ x: 0, y: 0, zoom: 0 }))).toBe('VALIDATION_FAILED');
+    expect(codeOf(() => store.setViewport({ x: Number.NaN, y: 0, zoom: 1 }))).toBe('VALIDATION_FAILED');
+  });
+
+  it('actor 默认存在，可读写，并写进 patch 和新元素的 meta', () => {
+    const store = createCanvasStore();
+    expect(typeof store.getActor()).toBe('string');
+    store.setActor('agent:mock');
+    expect(store.getActor()).toBe('agent:mock');
+
+    const patch = store.createElements([shapeSpec(0, 0)]);
+    expect(patch.actor).toBe('agent:mock');
+    expect(store.listElements()[0]!.meta.createdBy).toBe('agent:mock');
+  });
+
+  it('patch 带上 toolCallId，用于和对话消息串起来', () => {
+    const store = seeded();
+    const patch = store.updateElements([{ id: 's1', patch: { text: 'x' } }], 'agent', 'call-42');
+    expect(patch.toolCallId).toBe('call-42');
+    expect(patch.source).toBe('agent');
+  });
+});
+
+/* ==================================================== 读接口与不可变约定 ==== */
+
+describe('读接口与不可变约定', () => {
+  it('写操作产生新的 doc 对象，旧快照不被原地修改', () => {
+    const store = seeded();
+    const before = store.getDoc();
+    const beforeElements = before.elements;
+
+    store.createElements([shapeSpec(0, 0)]);
+
+    expect(store.getDoc()).not.toBe(before);
+    expect(before.elements).toBe(beforeElements);
+    expect(before.elements).toHaveLength(7);
+    expect(store.getDoc().elements).toHaveLength(8);
+  });
+
+  it('listElements / getSelection / getHistory 返回副本，外部改不动内部状态', () => {
+    const store = seeded();
+    store.setSelection(['s1']);
+    store.listElements().push(store.listElements()[0]!);
+    store.getSelection().push('s3');
+    store.getHistory().push(store.getHistory()[0]!);
+
+    expect(store.listElements()).toHaveLength(7);
+    expect(store.getSelection()).toEqual(['s1']);
+    expect(store.getHistory()).toHaveLength(0);
+  });
+
+  it('getElement 按 id 取，取不到返回 undefined', () => {
+    const store = seeded();
+    expect(store.getElement('s1')!.type).toBe('shape');
+    expect(store.getElement('幽灵')).toBeUndefined();
+  });
+
+  it('载入的 doc 会按 z 归一化排序，且不改动传进来的对象', () => {
+    const raw = loadFixture();
+    const shuffled = { ...raw, elements: [...raw.elements].reverse() };
+    const frozenCopy = [...shuffled.elements];
+    const store = createCanvasStore({ doc: shuffled });
+    expect(store.listElements().map((e) => e.id)).toEqual(FIXTURE_IDS);
+    expect(shuffled.elements).toEqual(frozenCopy); // 入参没被 re-sort 就地改掉
+  });
+
+  it('历史有上限，不会无限增长', () => {
+    const store = createCanvasStore({ maxHistory: 3 });
+    for (let i = 0; i < 5; i += 1) store.createElements([shapeSpec(i * 10, 0)]);
+    expect(store.getHistory()).toHaveLength(3);
+    store.undo();
+    store.undo();
+    store.undo();
+    expect(store.undo()).toBeNull();
+  });
+
+  it('doc.updatedAt 随写操作推进', () => {
+    const store = createCanvasStore();
+    const t0 = store.getDoc().updatedAt;
+    store.createElements([shapeSpec(0, 0)]);
+    expect(Number.isNaN(Date.parse(t0))).toBe(false);
+    expect(Number.isNaN(Date.parse(store.getDoc().updatedAt))).toBe(false);
+  });
+
+  it('schemaVersion 与标题保持', () => {
+    const store = seeded();
+    expect(store.getDoc().schemaVersion).toBe(1);
+    expect(store.getDoc().title).toBe('用户登录流程');
+  });
+});

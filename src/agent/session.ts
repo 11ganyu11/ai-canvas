@@ -1,0 +1,446 @@
+import type { ActorId, CanvasStoreApi } from '../types/canvas';
+import type {
+  AgentEvent,
+  AgentMessage,
+  AgentRunInput,
+  AgentRuntime,
+  ApprovalDecision,
+  CanvasContext,
+  ContextBuilder,
+  ExecutionMode,
+  ExecutionRecord,
+  PendingAction,
+  ToolCall,
+  ToolCallView,
+  ToolContext,
+  ToolRegistry,
+  ToolResult,
+} from './protocol';
+
+const DEFAULT_MAX_TOOL_STEPS = 8;
+
+type DoneReason = 'complete' | 'aborted' | 'max_steps' | 'awaiting_approval';
+
+/* ============================================================ 会话接口 ==== */
+
+export interface AgentSessionOptions {
+  registry: ToolRegistry;
+  store: CanvasStoreApi;
+  runtime: AgentRuntime;
+  builder: ContextBuilder;
+  /** 默认 auto_with_rollback —— 先能用起来，高风险再切 plan_then_execute。 */
+  mode?: ExecutionMode;
+  maxToolSteps?: number;
+  actor?: ActorId;
+  now?: () => Date;
+}
+
+/**
+ * Agent 会话：把 Runtime / ToolRegistry / CanvasStore / ContextBuilder 接成一个循环。
+ *
+ * 为什么需要它：`AgentRunInput` 里既没有 store 也没有 registry，而 `AgentEvent` 里
+ * 既有 tool_call 又有 tool_result —— 中间的「谁来执行」原本谁都不负责。
+ * session 就是那个缺掉的一环，界面只跟它打交道。
+ *
+ * 一轮的形状：构建上下文 → 跑 Runtime → 拿到 tool_call → 执行 → 把结果塞回消息 →
+ * 再跑 Runtime 看它怎么说。对上 maxToolSteps 就停。
+ */
+export interface AgentSession {
+  /** 发一句话，拿到事件流。可能停在审批点（done: awaiting_approval）。 */
+  send(text: string): AsyncIterable<AgentEvent>;
+  /** 回答上一个 pending_approval，继续跑。没有等待中的审批就返回空流。 */
+  resolveApproval(decision: ApprovalDecision): AsyncIterable<AgentEvent>;
+  /** 中止正在跑的这一轮。工具不会再被调用。 */
+  abort(): void;
+  /** 会话历史。下一轮会整段发给模型。 */
+  getMessages(): readonly AgentMessage[];
+  /** 执行历史。操作日志面板直接渲染。 */
+  getHistory(): readonly ExecutionRecord[];
+  /** 当前卡在审批点上的动作，没有就是 null（界面刷新后靠它还原那张确认卡片）。 */
+  getPendingAction(): PendingAction | null;
+}
+
+/* ============================================================ 内部状态 ==== */
+
+interface RunState {
+  text: string;
+  record: ExecutionRecord;
+  controller: AbortController;
+  mode: ExecutionMode;
+  maxToolSteps: number;
+  actor: ActorId;
+  /** 已经调用过几次工具（跨轮累计）。 */
+  steps: number;
+  /** 被用户拒掉的次数 / 真正执行掉的次数 —— 合起来决定这条记录算 done 还是 rejected。 */
+  rejected: number;
+  executed: number;
+  /** 本轮 Runtime 要求执行的调用，以及做到第几个了。 */
+  pendingCalls: ToolCall[];
+  pendingIndex: number;
+  stopReason: DoneReason | null;
+  lastStatus: 'thinking' | 'calling_tool' | 'streaming' | 'idle' | null;
+  awaiting: PendingAction | null;
+}
+
+interface RuntimeOutcome {
+  calls: ToolCall[];
+  done: DoneReason;
+  aborted: boolean;
+}
+
+async function* emptyEvents(): AsyncGenerator<AgentEvent> {
+  // 没有等待中的审批 —— 给个空流，调用方不用特判 undefined。
+}
+
+/* ============================================================== 工厂 ==== */
+
+export function createAgentSession(options: AgentSessionOptions): AgentSession {
+  const { registry, store, runtime, builder } = options;
+  const mode = options.mode ?? 'auto_with_rollback';
+  const maxToolSteps = Math.max(1, options.maxToolSteps ?? DEFAULT_MAX_TOOL_STEPS);
+  const actor = options.actor ?? 'agent:local';
+  const now = options.now ?? ((): Date => new Date());
+
+  const messages: AgentMessage[] = [];
+  const history: ExecutionRecord[] = [];
+
+  let activeController: AbortController | null = null;
+  let suspended: RunState | null = null;
+  let recordSeq = 0;
+  let actionSeq = 0;
+
+  /* ------------------------------------------------------------ 小工具 --- */
+
+  function viewOf(s: RunState, callId: string): ToolCallView | undefined {
+    return s.record.toolCalls.find((v) => v.callId === callId);
+  }
+
+  function needsApproval(s: RunState, call: ToolCall): boolean {
+    if (s.mode !== 'plan_then_execute') return false;
+    return registry.get(call.name)?.requiresConfirmation === true;
+  }
+
+  /** 人类可读的预览文案。尽量说「改几个东西」，而不是把 JSON 糊到用户脸上。 */
+  function describeCall(call: ToolCall): string {
+    const args = call.arguments;
+    if (args !== null && typeof args === 'object') {
+      if ('elements' in args) {
+        const els = args.elements;
+        if (Array.isArray(els)) return `新建 ${els.length} 个元素`;
+      }
+      if ('ids' in args) {
+        const ids = args.ids;
+        if (Array.isArray(ids)) return `影响 ${ids.length} 个元素`;
+      }
+    }
+    const def = registry.get(call.name);
+    return def === undefined ? `调用 ${call.name}` : `调用「${def.title}」`;
+  }
+
+  function makePendingAction(call: ToolCall): PendingAction {
+    actionSeq += 1;
+    const def = registry.get(call.name);
+    return {
+      id: `pending-${actionSeq}`,
+      call,
+      tool: {
+        name: call.name,
+        title: def?.title ?? call.name,
+        description: def?.description ?? '',
+        risk: def?.risk ?? 'medium',
+      },
+      preview: describeCall(call),
+      estimatedOps: 1,
+      createdAt: now().toISOString(),
+    };
+  }
+
+  /** 同一个 status 连着来两次就别发了，界面会闪。 */
+  async function* emitStatus(s: RunState, status: NonNullable<RunState['lastStatus']>): AsyncGenerator<AgentEvent> {
+    if (s.lastStatus === status) return;
+    s.lastStatus = status;
+    yield { type: 'status', status };
+  }
+
+  /* -------------------------------------------------------------- 收尾 --- */
+
+  async function* finish(s: RunState, reason: DoneReason): AsyncGenerator<AgentEvent> {
+    if (reason === 'awaiting_approval') {
+      // 没结束 —— 整轮挂着等用户点头，记录保持 running。
+      yield { type: 'done', reason };
+      return;
+    }
+
+    s.record.status =
+      reason === 'aborted' ? 'aborted' : s.rejected > 0 && s.executed === 0 ? 'rejected' : 'done';
+    s.record.finishedAt = now().toISOString();
+    s.awaiting = null;
+    if (suspended === s) suspended = null;
+    if (activeController === s.controller) activeController = null;
+    yield { type: 'done', reason };
+  }
+
+  /* ---------------------------------------------------------- 执行工具 --- */
+
+  async function* invokeCall(s: RunState, call: ToolCall): AsyncGenerator<AgentEvent> {
+    if (s.controller.signal.aborted) return;
+
+    yield* emitStatus(s, 'calling_tool');
+
+    const ctx: ToolContext = { canvas: store, actor: s.actor, signal: s.controller.signal, now };
+    const result = await registry.invoke(call, ctx);
+    s.steps += 1;
+
+    const view = viewOf(s, call.id);
+    if (result.ok) {
+      s.executed += 1;
+      if (result.patch !== null) {
+        // 工具自己填不了 toolCallId（ToolContext 里没有这个字段），由 session 补上 ——
+        // 操作日志要靠它把「哪次调用改了画布」连起来。
+        result.patch.toolCallId = call.id;
+        s.record.patches.push(result.patch);
+      }
+      if (view !== undefined) {
+        view.status = 'succeeded';
+        view.result = result;
+        if (result.patch !== null) view.patch = result.patch;
+      }
+    } else if (view !== undefined) {
+      view.status = 'failed';
+      view.result = result;
+    }
+
+    messages.push({ role: 'tool', callId: call.id, name: call.name, result });
+    yield { type: 'tool_result', callId: call.id, name: call.name, result, patch: result.patch };
+  }
+
+  /* -------------------------------------------------------- 跑一轮模型 --- */
+
+  async function* runRuntimeOnce(s: RunState): AsyncGenerator<AgentEvent, RuntimeOutcome> {
+    const context: CanvasContext = builder.build({ store, query: s.text });
+    const calls: ToolCall[] = [];
+    let done: DoneReason = 'complete';
+
+    const input: AgentRunInput = {
+      messages,
+      context,
+      tools: registry.toModelSpec(),
+      mode: s.mode,
+      maxToolSteps: Math.max(1, s.maxToolSteps - s.steps),
+      signal: s.controller.signal,
+    };
+
+    for await (const ev of runtime.run(input)) {
+      if (s.controller.signal.aborted) {
+        return { calls: [], done: 'aborted', aborted: true };
+      }
+
+      switch (ev.type) {
+        case 'done':
+          done = ev.reason;
+          break;
+        case 'tool_call':
+          calls.push(ev.call);
+          s.record.toolCalls.push(ev.view);
+          yield ev;
+          break;
+        case 'message':
+          messages.push(ev.message);
+          yield ev;
+          break;
+        case 'plan':
+          s.record.plan = ev.steps;
+          yield ev;
+          break;
+        case 'status':
+          yield* emitStatus(s, ev.status);
+          break;
+        default:
+          yield ev;
+      }
+    }
+
+    return { calls, done, aborted: false };
+  }
+
+  /* ------------------------------------------------------------ 主循环 --- */
+
+  async function* drive(s: RunState, resume: ApprovalDecision | null): AsyncGenerator<AgentEvent> {
+    try {
+      for (;;) {
+        /* 一、先把上一个审批决策消费掉 */
+        if (resume !== null) {
+          yield { type: 'approval_resolved', actionId: resume.actionId, decision: resume };
+
+          const call = s.pendingCalls[s.pendingIndex];
+          if (call !== undefined) {
+            if (resume.kind === 'reject') {
+              s.rejected += 1;
+              const message =
+                resume.reason === undefined
+                  ? '用户拒绝了这次调用，没有执行。'
+                  : `用户拒绝了这次调用：${resume.reason}`;
+              const result: ToolResult = {
+                ok: false,
+                error: { code: 'ABORTED', message },
+                patch: null,
+                message,
+              };
+              const view = viewOf(s, call.id);
+              if (view !== undefined) {
+                view.status = 'rejected';
+                view.result = result;
+              }
+              messages.push({ role: 'tool', callId: call.id, name: call.name, result });
+              yield { type: 'tool_result', callId: call.id, name: call.name, result, patch: null };
+            } else {
+              const effective: ToolCall =
+                resume.kind === 'modify' ? { id: call.id, name: call.name, arguments: resume.arguments } : call;
+              if (resume.kind === 'modify') {
+                const view = viewOf(s, call.id);
+                if (view !== undefined) view.arguments = resume.arguments;
+              }
+              yield* invokeCall(s, effective);
+            }
+            s.pendingIndex += 1;
+          }
+
+          s.awaiting = null;
+          resume = null;
+        }
+
+        /* 二、把这一批剩下的调用做完 */
+        while (s.pendingIndex < s.pendingCalls.length) {
+          if (s.controller.signal.aborted) break;
+          if (s.steps >= s.maxToolSteps) {
+            s.stopReason = 'max_steps';
+            break;
+          }
+
+          const call = s.pendingCalls[s.pendingIndex]!;
+
+          if (needsApproval(s, call)) {
+            const action = makePendingAction(call);
+            s.awaiting = action;
+            suspended = s;
+            yield { type: 'pending_approval', action };
+            yield* finish(s, 'awaiting_approval');
+            return;
+          }
+
+          yield* invokeCall(s, call);
+          s.pendingIndex += 1;
+        }
+
+        /* 三、该停了吗 */
+        if (s.controller.signal.aborted) {
+          yield* finish(s, 'aborted');
+          return;
+        }
+        if (s.stopReason !== null) {
+          yield* finish(s, s.stopReason);
+          return;
+        }
+
+        /* 四、再跑一轮，让 Agent 看着结果继续说 */
+        s.pendingCalls = [];
+        s.pendingIndex = 0;
+        const outcome = yield* runRuntimeOnce(s);
+        if (outcome.aborted) {
+          yield* finish(s, 'aborted');
+          return;
+        }
+        s.pendingCalls = outcome.calls;
+
+        /* 五、这轮没要求调工具 —— Agent 说完了 */
+        if (s.pendingCalls.length === 0) {
+          yield* finish(s, outcome.done);
+          return;
+        }
+      }
+    } catch (err) {
+      // Agent 崩了不能把画布一起带走：记一笔、告诉界面、正常收尾。
+      s.record.status = 'failed';
+      s.record.finishedAt = now().toISOString();
+      s.record.error = {
+        code: 'TOOL_ERROR',
+        message: err instanceof Error ? err.message : String(err),
+        recoverable: true,
+        cause: err,
+      };
+      s.awaiting = null;
+      if (suspended === s) suspended = null;
+      if (activeController === s.controller) activeController = null;
+      yield { type: 'error', error: s.record.error };
+      yield { type: 'done', reason: 'aborted' };
+    }
+  }
+
+  /* ------------------------------------------------------------ 对外 --- */
+
+  async function* send(text: string): AsyncGenerator<AgentEvent> {
+    const controller = new AbortController();
+    activeController = controller;
+    // 新的一轮开始 = 之前那条挂在审批点上的指令作废了。
+    suspended = null;
+
+    messages.push({ role: 'user', content: text });
+
+    recordSeq += 1;
+    const record: ExecutionRecord = {
+      id: `exec-${recordSeq}`,
+      instruction: text,
+      toolCalls: [],
+      patches: [],
+      status: 'running',
+      startedAt: now().toISOString(),
+    };
+    history.push(record);
+
+    const s: RunState = {
+      text,
+      record,
+      controller,
+      mode,
+      maxToolSteps,
+      actor,
+      steps: 0,
+      rejected: 0,
+      executed: 0,
+      pendingCalls: [],
+      pendingIndex: 0,
+      stopReason: null,
+      lastStatus: null,
+      awaiting: null,
+    };
+
+    yield* drive(s, null);
+  }
+
+  return {
+    send,
+
+    resolveApproval(decision: ApprovalDecision): AsyncIterable<AgentEvent> {
+      const s = suspended;
+      if (s === null) return emptyEvents();
+      suspended = null;
+      return drive(s, decision);
+    },
+
+    abort(): void {
+      activeController?.abort();
+    },
+
+    getMessages(): readonly AgentMessage[] {
+      return [...messages];
+    },
+
+    getHistory(): readonly ExecutionRecord[] {
+      return [...history];
+    },
+
+    getPendingAction(): PendingAction | null {
+      return suspended?.awaiting ?? null;
+    },
+  };
+}

@@ -1,0 +1,51 @@
+{
+  "_note": "sample-canvas.json 的派生事实（ground truth）。这些值没有实现自由度 —— 任何人算出来的都必须和这里一致。A 用它测渲染和 bounds，B 用它测上下文构建，C 用它测列表显示。改动 sample-canvas.json 必须同步改这里。",
+  "_docId": "doc-demo-login",
+
+  "bounds": {
+    "t1": { "x": 80, "y": 40, "width": 320, "height": 40 },
+    "s1": { "x": 120, "y": 140, "width": 160, "height": 60 },
+    "s2": { "x": 120, "y": 260, "width": 160, "height": 80 },
+    "s3": { "x": 120, "y": 400, "width": 160, "height": 60 },
+    "n1": { "x": 400, "y": 260, "width": 200, "height": 120 },
+    "c1": { "x": 200, "y": 200, "width": 0, "height": 60 },
+    "c2": { "x": 200, "y": 340, "width": 0, "height": 60 }
+  },
+
+  "_boundsNote": "c1/c2 的 bounds 由端点算出：s1.bottom 中点 = (200, 200)，s2.top 中点 = (200, 260)；c2 同理。宽为 0 是正常的（垂直连线）。",
+
+  "degree": {
+    "s1": 1,
+    "s2": 2,
+    "s3": 1,
+    "t1": 0,
+    "n1": 0
+  },
+
+  "_degreeNote": "degree = 有多少条连线接在这个元素上（进 + 出）。连线自身不计入。",
+
+  "isolatedElementIds": ["t1", "n1"],
+
+  "_isolatedNote": "孤立元素 = 非连线 且 degree === 0 且 没有被任何元素包含。这是 P1「Agent 主动发现画布问题」的第一个可测用例。这里 t1 是标题所以不算问题，n1 才是真正的孤立便签 —— 判定逻辑只负责找出候选，是否算问题交给 Agent 判断。",
+
+  "countsByType": { "text": 1, "shape": 3, "note": 1, "connector": 2 },
+
+  "contentBounds": { "x": 80, "y": 40, "width": 520, "height": 420 },
+
+  "_contentBoundsNote": "所有元素 bounds 的并集：(80,40) 到 (600,460)。",
+
+  "connectivity": [
+    { "connector": "c1", "from": "s1", "to": "s2", "label": "" },
+    { "connector": "c2", "from": "s2", "to": "s3", "label": "是" }
+  ],
+
+  "suggestedTestCases": [
+    "把 s1/s2/s3 设为选中，断言 SelectedElements.ids === ['s1','s2','s3']（顺序按 z）",
+    "把 s1/s2/s3 设为选中，断言 internalConnectors 含 c1 与 c2 两条",
+    "断言 getElementBounds(c1) 等于上面 bounds.c1 —— 这是最容易写错的一个",
+    "断言孤立元素检索返回 ['t1','n1']",
+    "对 keyword='登录' 检索，断言命中 t1（标题含「登录」）与 s3（文本「进入首页」不含「登录」，不应命中）",
+    "预算裁剪测试：把 maxElements 设为 3 并选中 s2，断言 s2 必在、且 droppedCount === 4",
+    "撤销测试：删除 n1 后 undo，断言元素表与原始 JSON 逐字段相等"
+  ]
+}

@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "id": "doc-demo-login",
+  "title": "用户登录流程",
+  "updatedAt": "2026-11-15T06:00:00.000Z",
+  "viewport": { "x": 0, "y": 0, "zoom": 1 },
+  "elements": [
+    {
+      "id": "t1",
+      "type": "text",
+      "z": 0,
+      "x": 80,
+      "y": 40,
+      "width": 320,
+      "height": 40,
+      "rotation": 0,
+      "text": "用户登录流程",
+      "style": { "color": "#111827", "fontSize": 24, "fontWeight": "bold", "textAlign": "left" },
+      "meta": { "createdAt": "2026-11-15T06:00:00.000Z", "updatedAt": "2026-11-15T06:00:00.000Z", "createdBy": "user:demo" }
+    },
+    {
+      "id": "c1",
+      "type": "connector",
+      "z": 1,
+      "from": { "kind": "element", "elementId": "s1", "anchor": "bottom" },
+      "to": { "kind": "element", "elementId": "s2", "anchor": "top" },
+      "routing": "orthogonal",
+      "label": "",
+      "style": { "stroke": "#64748B", "strokeWidth": 2, "arrowEnd": true, "strokeStyle": "solid" },
+      "meta": { "createdAt": "2026-11-15T06:00:00.000Z", "updatedAt": "2026-11-15T06:00:00.000Z", "createdBy": "user:demo" }
+    },
+    {
+      "id": "c2",
+      "type": "connector",
+      "z": 2,
+      "from": { "kind": "element", "elementId": "s2", "anchor": "bottom" },
+      "to": { "kind": "element", "elementId": "s3", "anchor": "top" },
+      "routing": "orthogonal",
+      "label": "是",
+      "style": { "stroke": "#64748B", "strokeWidth": 2, "arrowEnd": true, "strokeStyle": "solid" },
+      "meta": { "createdAt": "2026-11-15T06:00:00.000Z", "updatedAt": "2026-11-15T06:00:00.000Z", "createdBy": "user:demo" }
+    },
+    {
+      "id": "s1",
+      "type": "shape",
+      "shape": "rect",
+      "z": 10,
+      "x": 120,
+      "y": 140,
+      "width": 160,
+      "height": 60,
+      "rotation": 0,
+      "text": "开始",
+      "style": { "fill": "#DCFCE7", "stroke": "#16A34A", "strokeWidth": 2, "color": "#14532D", "fontSize": 16, "textAlign": "center", "cornerRadius": 8 },
+      "meta": { "createdAt": "2026-11-15T06:00:00.000Z", "updatedAt": "2026-11-15T06:00:00.000Z", "createdBy": "user:demo" }
+    },
+    {
+      "id": "s2",
+      "type": "shape",
+      "shape": "diamond",
+      "z": 11,
+      "x": 120,
+      "y": 260,
+      "width": 160,
+      "height": 80,
+      "rotation": 0,
+      "text": "凭证有效？",
+      "style": { "fill": "#FEF9C3", "stroke": "#CA8A04", "strokeWidth": 2, "color": "#713F12", "fontSize": 16, "textAlign": "center" },
+      "meta": { "createdAt": "2026-11-15T06:00:00.000Z", "updatedAt": "2026-11-15T06:00:00.000Z", "createdBy": "user:demo" }
+    },
+    {
+      "id": "s3",
+      "type": "shape",
+      "shape": "rect",
+      "z": 12,
+      "x": 120,
+      "y": 400,
+      "width": 160,
+      "height": 60,
+      "rotation": 0,
+      "text": "进入首页",
+      "style": { "fill": "#DBEAFE", "stroke": "#2563EB", "strokeWidth": 2, "color": "#1E3A8A", "fontSize": 16, "textAlign": "center", "cornerRadius": 8 },
+      "meta": { "createdAt": "2026-11-15T06:00:00.000Z", "updatedAt": "2026-11-15T06:00:00.000Z", "createdBy": "user:demo" }
+    },
+    {
+      "id": "n1",
+      "type": "note",
+      "z": 20,
+      "x": 400,
+      "y": 260,
+      "width": 200,
+      "height": 120,
+      "rotation": 0,
+      "text": "连续失败 3 次锁定账号 15 分钟",
+      "style": { "fill": "#FEE2E2", "stroke": "#DC2626", "strokeWidth": 2, "color": "#7F1D1D", "fontSize": 14, "textAlign": "left", "cornerRadius": 4 },
+      "meta": { "createdAt": "2026-11-15T06:00:00.000Z", "updatedAt": "2026-11-15T06:00:00.000Z", "createdBy": "user:demo" }
+    }
+  ]
+}

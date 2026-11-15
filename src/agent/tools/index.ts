@@ -1,0 +1,46 @@
+/**
+ * 工具装配点 —— 把这一批工具装到一起，给 app 和测试用同一个入口。
+ *
+ * `createToolRegistry()` 刻意**不硬编码任何工具**（新增工具不该去改 registry），
+ * 所以「我们到底有哪些工具」这件事需要一个明确的家。这个文件就是那个家：
+ * app 只 import 它，测试只 import 它，文档里说的「5 个工具」也是它。
+ */
+import type { ToolDefinition, ToolRegistry } from '../protocol';
+import { arrangeElementsTool } from './arrange-elements';
+import { connectElementsTool } from './connect-elements';
+import { createElementsTool } from './create-elements';
+import { deleteElementsTool } from './delete-elements';
+import { createToolRegistry } from './registry';
+import { updateElementsTool } from './update-elements';
+
+/**
+ * 全部工具，按「先建、再改、后连、再整、最后删」的顺序排。
+ * 顺序不影响模型怎么选（它看的是 description），但方便人读。
+ */
+export const ALL_TOOLS: readonly ToolDefinition<never, never>[] = [
+  createElementsTool,
+  updateElementsTool,
+  connectElementsTool,
+  arrangeElementsTool,
+  deleteElementsTool,
+] as unknown as readonly ToolDefinition<never, never>[];
+
+/** 工具名清单。文档、测试、UI 的「能做什么」都从这里取。 */
+export const TOOL_NAMES: readonly string[] = ALL_TOOLS.map((t) => t.name);
+
+/** 建一个装好全部工具的注册表。每次调用都是独立的一份。 */
+export function createDefaultToolRegistry(): ToolRegistry {
+  const registry = createToolRegistry();
+  for (const tool of ALL_TOOLS) {
+    // register<A, R> 是泛型方法，这里工具的真实 A/R 已经被擦掉了 —— 擦除点只此一处。
+    registry.register(tool as unknown as ToolDefinition);
+  }
+  return registry;
+}
+
+export { arrangeElementsTool } from './arrange-elements';
+export { connectElementsTool } from './connect-elements';
+export { createElementsTool } from './create-elements';
+export { deleteElementsTool } from './delete-elements';
+export { createToolRegistry } from './registry';
+export { updateElementsTool } from './update-elements';

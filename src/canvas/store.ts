@@ -1,0 +1,735 @@
+/* ============================================================================
+ * CanvasStore —— 画布状态机的内存实现
+ * ============================================================================
+ * 契约见 src/types/canvas.ts 的 CanvasStoreApi。这个文件只做三件事：
+ *   1. 结构校验（业务校验归工具层，见 docs/CONTRACT.md §2-③）
+ *   2. 维护 doc 的不可变更新 + z 升序不变量
+ *   3. 维护撤销栈 / 操作日志
+ *
+ * ⚠️ 两条必须守住的规矩：
+ *   - 绝不原地修改 doc 或元素对象。每次写都是新对象 —— 旧快照必须一直有效，
+ *     否则「撤销」和 React 的引用比较都会失效。
+ *   - undo() 通过 applyPatch 回放，而 applyPatch 不记日志。
+ *     它要是记了，undo 会把自己推回撤销栈 → 无限循环。
+ * ========================================================================== */
+import {
+  CanvasStoreError,
+  DEFAULT_RELATIVE_GAP,
+  ELEMENT_SIZE_DEFAULTS,
+  boundsIntersect,
+  createEmptyDoc,
+  getElementBounds,
+  invertPatch,
+  isConnector,
+  resolveRelativePosition,
+  type ActorId,
+  type AnchorSide,
+  type CanvasDoc,
+  type CanvasElement,
+  type CanvasPatch,
+  type CanvasStoreApi,
+  type CanvasStoreErrorCode,
+  type ConnectorElement,
+  type ConnectorEndpoint,
+  type CreateElementSpec,
+  type ElementId,
+  type ElementPatch,
+  type ElementQuery,
+  type ElementRefSpec,
+  type ElementStyle,
+  type ElementType,
+  type EndpointSpec,
+  type PatchOp,
+  type PatchSource,
+  type RelativeDirection,
+  type ShapeElement,
+  type UpdateElementSpec,
+  type Viewport,
+} from '../types/canvas';
+
+/* ------------------------------------------------------------ 常量 ---- */
+
+const DEFAULT_MAX_HISTORY = 200;
+
+/** 单次创建的硬上限 —— 这是安全网，不是业务规则。业务上限（50）归工具层。 */
+const MAX_BATCH = 200;
+
+const KNOWN_TYPES: ReadonlySet<string> = new Set<ElementType>(['text', 'shape', 'note', 'connector']);
+const KNOWN_SHAPES: ReadonlySet<string> = new Set(['rect', 'ellipse', 'diamond']);
+const KNOWN_ROUTING: ReadonlySet<string> = new Set(['straight', 'orthogonal', 'curve']);
+const KNOWN_ANCHORS: ReadonlySet<string> = new Set<AnchorSide>(['auto', 'top', 'right', 'bottom', 'left']);
+const KNOWN_DIRECTIONS: ReadonlySet<string> = new Set<RelativeDirection>([
+  'below',
+  'above',
+  'right',
+  'left',
+  'inside',
+]);
+
+const ID_PREFIX: Record<ElementType, string> = { text: 't', shape: 's', note: 'n', connector: 'c' };
+const TYPE_CN: Record<ElementType, string> = { text: '文本', shape: '图形', note: '便签', connector: '连线' };
+
+/* ------------------------------------------------------------ 小工具 ---- */
+
+function isFiniteNumber(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function fail(code: CanvasStoreErrorCode, message: string, details?: unknown): never {
+  throw new CanvasStoreError(code, message, details);
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+const byZ = (a: CanvasElement, b: CanvasElement): number => a.z - b.z;
+
+/** 归一化：确保 elements 有序、viewport 存在，且不动传进来的对象。 */
+function normalizeDoc(input: CanvasDoc): CanvasDoc {
+  return {
+    ...input,
+    elements: Array.isArray(input.elements) ? [...input.elements].sort(byZ) : [],
+    viewport: isPlainObject(input.viewport)
+      ? { x: input.viewport.x as number, y: input.viewport.y as number, zoom: input.viewport.zoom as number }
+      : { x: 0, y: 0, zoom: 1 },
+  };
+}
+
+function describeTypes(elements: CanvasElement[]): string {
+  const counts = new Map<ElementType, number>();
+  for (const el of elements) counts.set(el.type, (counts.get(el.type) ?? 0) + 1);
+  return [...counts.entries()].map(([type, n]) => `${n} 个${TYPE_CN[type]}`).join('、');
+}
+
+/* -------------------------------------------------------------- 工厂 ---- */
+
+export interface CanvasStoreOptions {
+  /** 初始文档。会浅克隆 + 按 z 归一化排序，不会改动传进来的对象。 */
+  doc?: CanvasDoc;
+  /** 初始操作者，默认 'user:local'。 */
+  actor?: ActorId;
+  /** 撤销栈上限，超出丢最旧的。默认 200。 */
+  maxHistory?: number;
+}
+
+export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStoreApi {
+  const now = (): string => new Date().toISOString();
+
+  let doc: CanvasDoc = normalizeDoc(options.doc ?? createEmptyDoc());
+  let index = new Map<ElementId, CanvasElement>(doc.elements.map((el) => [el.id, el]));
+  let selection: ElementId[] = [];
+  let actor: ActorId = options.actor ?? 'user:local';
+  const history: CanvasPatch[] = [];
+  const maxHistory = Math.max(1, options.maxHistory ?? DEFAULT_MAX_HISTORY);
+  let idSeq = 0;
+  let patchSeq = 0;
+
+  function setDoc(next: CanvasDoc): void {
+    doc = next;
+    index = new Map(next.elements.map((el) => [el.id, el]));
+  }
+
+  function commitElements(elements: CanvasElement[]): void {
+    setDoc({ ...doc, elements, updatedAt: now() });
+  }
+
+  function maxZ(): number {
+    return doc.elements.reduce((m, el) => Math.max(m, el.z), -1);
+  }
+
+  function nextId(type: ElementType, taken: Set<string>): ElementId {
+    for (let guard = 0; guard < 1_000_000; guard += 1) {
+      idSeq += 1;
+      const id = `${ID_PREFIX[type]}-${idSeq}`;
+      if (!index.has(id) && !taken.has(id)) return id;
+    }
+    return fail('DUPLICATE_ID', '无法生成不重复的元素 id');
+  }
+
+  function makePatch(
+    ops: PatchOp[],
+    source: PatchSource,
+    toolCallId: string | undefined,
+    summary: string,
+  ): CanvasPatch {
+    patchSeq += 1;
+    return { id: `patch-${patchSeq}`, ops, source, actor, toolCallId, summary, createdAt: now() };
+  }
+
+  function record(patch: CanvasPatch): void {
+    history.push(patch);
+    if (history.length > maxHistory) history.splice(0, history.length - maxHistory);
+  }
+
+  /** 只校验、不改写调用处的类型。
+   *
+   *  `isPlainObject` 是类型谓词（`v is Record<string, unknown>`），会把 `T` 收窄成
+   *  `T & Record<string, unknown>`。对联合类型（EndpointSpec / ElementQuery）来说，
+   *  这会让 `'x' in spec` 这类收窄退化成 `Record<'x', unknown>` 的交叉，
+   *  属性推断全糊 —— tsc 因此报了 6 个错。需要「只校验、别动类型」的地方用这个。
+   */
+  function assertPlainObject(v: unknown, what: string): void {
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) {
+      fail('VALIDATION_FAILED', `${what} 必须是对象`);
+    }
+  }
+
+  function normalizeStyle(style: unknown): ElementStyle {
+    if (style === undefined || style === null) return {};
+    if (!isPlainObject(style)) fail('VALIDATION_FAILED', 'style 必须是对象');
+    return { ...(style as ElementStyle) };
+  }
+
+  /* ------------------------------------------------ 端点 / 引用解析 ---- */
+
+  type ElementLookup = (id: ElementId) => CanvasElement | undefined;
+
+  /** 把 { ref } | { id } 解析成一个真实存在的元素。 */
+  function resolveRefSpec(
+    spec: ElementRefSpec,
+    refs: Map<string, ElementId>,
+    lookup: ElementLookup,
+    field: string,
+  ): CanvasElement {
+    if (!isPlainObject(spec)) fail('VALIDATION_FAILED', `${field} 必须是 { id } 或 { ref }`);
+    let elementId: ElementId;
+    if ('ref' in spec) {
+      if (typeof spec.ref !== 'string' || spec.ref === '') {
+        fail('VALIDATION_FAILED', `${field}.ref 必须是非空字符串`);
+      }
+      const resolved = refs.get(spec.ref);
+      if (resolved === undefined) {
+        fail('UNRESOLVED_REF', `${field} 引用了本批不存在的 ref「${spec.ref}」`, { ref: spec.ref });
+      }
+      elementId = resolved;
+    } else {
+      if (typeof spec.id !== 'string' || spec.id === '') fail('VALIDATION_FAILED', `${field} 缺少 id`);
+      elementId = spec.id;
+    }
+    const el = lookup(elementId);
+    if (!el) fail('ELEMENT_NOT_FOUND', `${field} 指向的元素不存在：${elementId}`, { elementId });
+    return el;
+  }
+
+  /** 解析 createElements 里的连线端点。 */
+  function resolveNewEndpoint(
+    spec: EndpointSpec | undefined,
+    field: 'from' | 'to',
+    refs: Map<string, ElementId>,
+    lookup: ElementLookup,
+  ): ConnectorEndpoint {
+    if (spec === undefined) fail('VALIDATION_FAILED', `连线必须有 ${field} 端点`);
+    assertPlainObject(spec, `${field} 端点`);
+    // 用 `in` 收窄时只能查一个字段：TS 对 `'x' in spec || 'y' in spec` 会把不含该属性的
+    // 联合成员补成 `Record<'y', unknown>`，之后 spec.x 就不再被认成 number。
+    if ('x' in spec) {
+      if (!isFiniteNumber(spec.x) || !isFiniteNumber(spec.y)) {
+        fail('VALIDATION_FAILED', `${field} 的自由端点需要有限的 x / y`, { spec });
+      }
+      return { kind: 'point', x: spec.x, y: spec.y };
+    }
+    if ('y' in spec) {
+      // 只给 y 不给 x：形状不对。给一句说人话的错，别掉到「必须有 id 或 ref」上去。
+      fail('VALIDATION_FAILED', `${field} 的自由端点必须同时给 x 和 y`, { spec });
+    }
+    const anchor = (spec.anchor ?? 'auto') as AnchorSide;
+    if (!KNOWN_ANCHORS.has(anchor)) {
+      fail('VALIDATION_FAILED', `${field}.anchor 不认识：${JSON.stringify(spec.anchor)}`);
+    }
+    let elementId: ElementId;
+    // 给模型看的称呼。模型只知道它发过来的 ref，不认识我们生成的 c-1；
+    // 错误信息里直接写「c-1」它接不上话，所以 ref 情况下把两个都报出来。
+    let label: string;
+    if ('ref' in spec) {
+      if (typeof spec.ref !== 'string' || spec.ref === '') {
+        fail('VALIDATION_FAILED', `${field}.ref 必须是非空字符串`);
+      }
+      const resolved = refs.get(spec.ref);
+      if (resolved === undefined) {
+        fail('UNRESOLVED_REF', `${field} 引用了本批不存在的 ref「${spec.ref}」`, { ref: spec.ref });
+      }
+      elementId = resolved;
+      label = `${spec.ref}（本批新建，真实 id ${resolved}）`;
+    } else {
+      if (typeof spec.id !== 'string' || spec.id === '') fail('VALIDATION_FAILED', `${field} 缺少 id`);
+      elementId = spec.id;
+      label = elementId;
+    }
+    const target = lookup(elementId);
+    if (!target) fail('ELEMENT_NOT_FOUND', `${field} 指向的元素不存在：${label}`, { elementId });
+    if (isConnector(target)) {
+      fail('CYCLE_DETECTED', `${field} 指向了连线「${label}」—— 连线不能连到另一条连线上`, { elementId });
+    }
+    return { kind: 'element', elementId, anchor };
+  }
+
+  /** 校验 updateElements 传进来的端点值（已经是 ConnectorEndpoint 形状）。 */
+  function validateEndpointValue(ep: unknown, field: string, selfId: ElementId): ConnectorEndpoint {
+    if (!isPlainObject(ep)) fail('VALIDATION_FAILED', `${field} 必须是端点对象`);
+    if (ep.kind === 'point') {
+      if (!isFiniteNumber(ep.x) || !isFiniteNumber(ep.y)) {
+        fail('VALIDATION_FAILED', `${field} 的自由端点需要有限的 x / y`);
+      }
+      return { kind: 'point', x: ep.x, y: ep.y };
+    }
+    if (ep.kind !== 'element') {
+      fail('VALIDATION_FAILED', `${field}.kind 必须是 'element' 或 'point'`);
+    }
+    if (typeof ep.elementId !== 'string' || ep.elementId === '') {
+      fail('VALIDATION_FAILED', `${field}.elementId 必须是非空字符串`);
+    }
+    if (ep.elementId === selfId) fail('VALIDATION_FAILED', `${field} 不能指向连线自己`);
+    const anchor = (ep.anchor ?? 'auto') as AnchorSide;
+    if (!KNOWN_ANCHORS.has(anchor)) {
+      fail('VALIDATION_FAILED', `${field}.anchor 不认识：${JSON.stringify(ep.anchor)}`);
+    }
+    const target = index.get(ep.elementId);
+    if (!target) fail('ELEMENT_NOT_FOUND', `${field} 指向的元素不存在：${ep.elementId}`);
+    if (isConnector(target)) {
+      fail('CYCLE_DETECTED', `${field} 指向了连线「${ep.elementId}」—— 连线不能连到另一条连线上`);
+    }
+    return { kind: 'element', elementId: ep.elementId, anchor };
+  }
+
+  /* ---------------------------------------------------------- 创建 ---- */
+
+  function createElements(
+    specs: CreateElementSpec[],
+    source: PatchSource = 'user',
+    toolCallId?: string,
+  ): CanvasPatch {
+    if (!Array.isArray(specs) || specs.length === 0) {
+      fail('VALIDATION_FAILED', 'createElements 需要至少一个元素 spec');
+    }
+    if (specs.length > MAX_BATCH) {
+      fail('VALIDATION_FAILED', `一次最多创建 ${MAX_BATCH} 个元素，收到 ${specs.length} 个（业务上限 50 由工具层把关）`);
+    }
+
+    const ts = now();
+    const taken = new Set<string>();
+    const refs = new Map<string, ElementId>();
+    const created: CanvasElement[] = [];
+    let nextZ = maxZ() + 1;
+
+    const lookup: ElementLookup = (id) => index.get(id) ?? created.find((el) => el.id === id);
+
+    for (const spec of specs) {
+      if (!isPlainObject(spec)) fail('VALIDATION_FAILED', '元素 spec 必须是对象');
+      const rawType = spec.type;
+      if (typeof rawType !== 'string' || !KNOWN_TYPES.has(rawType)) {
+        fail('VALIDATION_FAILED', `未知元素类型：${JSON.stringify(rawType)}`, { spec });
+      }
+      const type = rawType as ElementType;
+
+      if (spec.ref !== undefined) {
+        if (typeof spec.ref !== 'string' || spec.ref === '') fail('VALIDATION_FAILED', 'ref 必须是非空字符串');
+        if (refs.has(spec.ref)) fail('DUPLICATE_ID', `同一批里 ref 重复：「${spec.ref}」`, { ref: spec.ref });
+      }
+
+      const id = nextId(type, taken);
+      taken.add(id);
+      if (spec.ref !== undefined) refs.set(spec.ref, id);
+
+      let z: number;
+      if (spec.z === undefined) {
+        z = nextZ;
+        nextZ += 1;
+      } else {
+        if (!isFiniteNumber(spec.z)) fail('VALIDATION_FAILED', `z 必须是有限数，收到 ${String(spec.z)}`);
+        z = spec.z;
+        nextZ = Math.max(nextZ, z + 1);
+      }
+
+      const meta = { createdAt: ts, updatedAt: ts, createdBy: actor, updatedBy: actor };
+      const style = normalizeStyle(spec.style);
+
+      if (type === 'connector') {
+        const from = resolveNewEndpoint(spec.from, 'from', refs, lookup);
+        const to = resolveNewEndpoint(spec.to, 'to', refs, lookup);
+        const routing = (spec.routing ?? 'straight') as ConnectorElement['routing'];
+        if (!KNOWN_ROUTING.has(routing)) {
+          fail('VALIDATION_FAILED', `未知 routing：${JSON.stringify(spec.routing)}`);
+        }
+        const label = spec.label ?? '';
+        if (typeof label !== 'string') fail('VALIDATION_FAILED', 'label 必须是字符串');
+        created.push({ id, type: 'connector', z, style, meta, from, to, routing, label });
+        continue;
+      }
+
+      /* ---- 有几何的元素 ---- */
+      const defaults = ELEMENT_SIZE_DEFAULTS[type];
+      const width = spec.width ?? defaults.width;
+      const height = spec.height ?? defaults.height;
+      if (!isFiniteNumber(width) || width <= 0) {
+        fail('VALIDATION_FAILED', `width 必须是正数，收到 ${String(spec.width)}`, { spec });
+      }
+      if (!isFiniteNumber(height) || height <= 0) {
+        fail('VALIDATION_FAILED', `height 必须是正数，收到 ${String(spec.height)}`, { spec });
+      }
+      const rotation = spec.rotation ?? 0;
+      if (!isFiniteNumber(rotation)) fail('VALIDATION_FAILED', `rotation 必须是有限数，收到 ${String(spec.rotation)}`);
+
+      let x = spec.x ?? 0;
+      let y = spec.y ?? 0;
+
+      if (spec.relativeTo !== undefined) {
+        // 给了 relativeTo 就以它为准，spec 里的 x / y 被忽略。
+        const anchorEl = resolveRefSpec(spec.relativeTo, refs, lookup, 'relativeTo');
+        if (isConnector(anchorEl)) {
+          fail('VALIDATION_FAILED', 'relativeTo 不能指向连线 —— 连线的位置是派生值，请指向它两端的节点', {
+            id: anchorEl.id,
+          });
+        }
+        const direction = (spec.direction ?? 'below') as RelativeDirection;
+        if (!KNOWN_DIRECTIONS.has(direction)) {
+          fail('VALIDATION_FAILED', `未知 direction：${JSON.stringify(spec.direction)}`);
+        }
+        const gap = spec.gap ?? DEFAULT_RELATIVE_GAP;
+        if (!isFiniteNumber(gap) || gap < 0) {
+          fail('VALIDATION_FAILED', `gap 必须是非负数，收到 ${String(spec.gap)}`);
+        }
+        // 布局算法住在契约层（canvas.ts 的纯函数），store 只负责编排。
+        const pos = resolveRelativePosition(getElementBounds(anchorEl), { width, height }, direction, gap);
+        x = pos.x;
+        y = pos.y;
+      } else {
+        if (!isFiniteNumber(x)) fail('VALIDATION_FAILED', `x 必须是有限数，收到 ${String(spec.x)}`, { spec });
+        if (!isFiniteNumber(y)) fail('VALIDATION_FAILED', `y 必须是有限数，收到 ${String(spec.y)}`, { spec });
+      }
+
+      const text = spec.text ?? '';
+      if (typeof text !== 'string') fail('VALIDATION_FAILED', 'text 必须是字符串');
+
+      if (type === 'shape') {
+        const shape = (spec.shape ?? 'rect') as ShapeElement['shape'];
+        if (!KNOWN_SHAPES.has(shape)) fail('VALIDATION_FAILED', `未知 shape：${JSON.stringify(spec.shape)}`);
+        created.push({ id, type: 'shape', z, style, meta, shape, x, y, width, height, rotation, text });
+      } else if (type === 'text') {
+        created.push({ id, type: 'text', z, style, meta, x, y, width, height, rotation, text });
+      } else {
+        created.push({ id, type: 'note', z, style, meta, x, y, width, height, rotation, text });
+      }
+    }
+
+    // 全部校验通过，才一次性提交 —— 失败就整批回滚，不留半成品。
+    const ops: PatchOp[] = created.map((element) => ({ kind: 'add', element }));
+    commitElements([...doc.elements, ...created].sort(byZ));
+    const patch = makePatch(ops, source, toolCallId, `创建 ${created.length} 个元素：${describeTypes(created)}`);
+    record(patch);
+    return patch;
+  }
+
+  /* ---------------------------------------------------------- 更新 ---- */
+
+  function applyPatchToElement(before: CanvasElement, rawPatch: ElementPatch): CanvasElement {
+    if (!isPlainObject(rawPatch)) fail('VALIDATION_FAILED', 'update 的 patch 必须是对象');
+    const p = rawPatch;
+    const meta = { ...before.meta, updatedAt: now(), updatedBy: actor };
+
+    if (before.type === 'connector') {
+      const next: ConnectorElement = { ...before, meta };
+      // 几何字段对连线毫无意义 —— 显式传了就拒绝，不静默忽略。
+      for (const key of ['x', 'y', 'width', 'height', 'rotation', 'text', 'shape']) {
+        if (p[key] !== undefined) fail('VALIDATION_FAILED', `连线没有 ${key} 字段`);
+      }
+      if (p.from !== undefined) next.from = validateEndpointValue(p.from, 'from', before.id);
+      if (p.to !== undefined) next.to = validateEndpointValue(p.to, 'to', before.id);
+      if (p.routing !== undefined) {
+        if (typeof p.routing !== 'string' || !KNOWN_ROUTING.has(p.routing)) {
+          fail('VALIDATION_FAILED', `未知 routing：${JSON.stringify(p.routing)}`);
+        }
+        next.routing = p.routing as ConnectorElement['routing'];
+      }
+      if (p.label !== undefined) {
+        if (typeof p.label !== 'string') fail('VALIDATION_FAILED', 'label 必须是字符串');
+        next.label = p.label;
+      }
+      if (p.z !== undefined) {
+        if (!isFiniteNumber(p.z)) fail('VALIDATION_FAILED', 'z 必须是有限数');
+        next.z = p.z;
+      }
+      if (p.style !== undefined) next.style = normalizeStyle(p.style);
+      return next;
+    }
+
+    /* ---- 有几何的元素 ---- */
+    for (const key of ['from', 'to', 'routing', 'label']) {
+      if (p[key] !== undefined) fail('VALIDATION_FAILED', `几何元素没有 ${key} 字段`);
+    }
+
+    const geom = { x: before.x, y: before.y, width: before.width, height: before.height, rotation: before.rotation };
+    let text = before.text;
+    let z = before.z;
+    let style = before.style;
+    let shape: ShapeElement['shape'] | undefined = before.type === 'shape' ? before.shape : undefined;
+
+    for (const key of ['x', 'y', 'rotation'] as const) {
+      const v = p[key];
+      if (v === undefined) continue;
+      if (!isFiniteNumber(v)) fail('VALIDATION_FAILED', `${key} 必须是有限数，收到 ${String(v)}`);
+      geom[key] = v;
+    }
+    for (const key of ['width', 'height'] as const) {
+      const v = p[key];
+      if (v === undefined) continue;
+      if (!isFiniteNumber(v) || v <= 0) fail('VALIDATION_FAILED', `${key} 必须是正数，收到 ${String(v)}`);
+      geom[key] = v;
+    }
+    if (p.text !== undefined) {
+      if (typeof p.text !== 'string') fail('VALIDATION_FAILED', 'text 必须是字符串');
+      text = p.text;
+    }
+    if (p.z !== undefined) {
+      if (!isFiniteNumber(p.z)) fail('VALIDATION_FAILED', 'z 必须是有限数');
+      z = p.z;
+    }
+    if (p.style !== undefined) style = normalizeStyle(p.style);
+    if (p.shape !== undefined) {
+      if (before.type !== 'shape') fail('VALIDATION_FAILED', '只有 shape 元素有 shape 字段');
+      if (typeof p.shape !== 'string' || !KNOWN_SHAPES.has(p.shape)) {
+        fail('VALIDATION_FAILED', `未知 shape：${JSON.stringify(p.shape)}`);
+      }
+      shape = p.shape as ShapeElement['shape'];
+    }
+
+    const base = { id: before.id, z, style, meta, ...geom, text };
+    if (before.type === 'shape') return { ...base, type: 'shape', shape: shape ?? 'rect' };
+    if (before.type === 'text') return { ...base, type: 'text' };
+    return { ...base, type: 'note' };
+  }
+
+  function updateElements(
+    specs: UpdateElementSpec[],
+    source: PatchSource = 'user',
+    toolCallId?: string,
+  ): CanvasPatch {
+    if (!Array.isArray(specs) || specs.length === 0) {
+      fail('VALIDATION_FAILED', 'updateElements 需要至少一个 spec');
+    }
+    if (specs.length > MAX_BATCH) {
+      fail('VALIDATION_FAILED', `一次最多更新 ${MAX_BATCH} 个元素，收到 ${specs.length} 个`);
+    }
+
+    const ops: PatchOp[] = [];
+    const next: CanvasElement[] = [];
+    const touched = new Set<ElementId>();
+
+    for (const spec of specs) {
+      if (!isPlainObject(spec)) fail('VALIDATION_FAILED', 'update spec 必须是对象');
+      if (typeof spec.id !== 'string' || spec.id === '') fail('VALIDATION_FAILED', 'update spec 缺少 id');
+      const before = index.get(spec.id);
+      if (!before) fail('ELEMENT_NOT_FOUND', `要更新的元素不存在：${spec.id}`, { id: spec.id });
+      if (touched.has(spec.id)) fail('DUPLICATE_ID', `同一个元素在批里被更新了两次：${spec.id}`);
+      touched.add(spec.id);
+
+      const after = applyPatchToElement(before, spec.patch);
+      ops.push({ kind: 'update', before, after });
+      next.push(after);
+    }
+
+    const replaced = new Map(next.map((el) => [el.id, el]));
+    commitElements(doc.elements.map((el) => replaced.get(el.id) ?? el));
+    const patch = makePatch(ops, source, toolCallId, `更新 ${next.length} 个元素：${describeTypes(next)}`);
+    record(patch);
+    return patch;
+  }
+
+  /* ---------------------------------------------------------- 删除 ---- */
+
+  function deleteElements(ids: ElementId[], source: PatchSource = 'user', toolCallId?: string): CanvasPatch {
+    if (!Array.isArray(ids) || ids.length === 0) fail('VALIDATION_FAILED', 'deleteElements 需要至少一个 id');
+
+    const targets = new Set<ElementId>();
+    for (const id of ids) {
+      if (typeof id !== 'string' || id === '') fail('VALIDATION_FAILED', 'id 必须是非空字符串');
+      if (!index.has(id)) fail('ELEMENT_NOT_FOUND', `要删除的元素不存在：${id}`, { id });
+      targets.add(id);
+    }
+
+    // 级联：挂在这些元素上的连线一起删。
+    // 否则会留下指向虚空的线 —— endpointPoint() 对找不到的目标静默返回 (0,0)，
+    // 画面上就是一条飞到左上角、还不报错的鬼影线。
+    const doomed = new Set(targets);
+    for (const el of doc.elements) {
+      if (!isConnector(el)) continue;
+      const a = el.from.kind === 'element' ? el.from.elementId : undefined;
+      const b = el.to.kind === 'element' ? el.to.elementId : undefined;
+      if ((a !== undefined && targets.has(a)) || (b !== undefined && targets.has(b))) doomed.add(el.id);
+    }
+
+    const removed = doc.elements.filter((el) => doomed.has(el.id));
+    const ops: PatchOp[] = removed.map((element) => ({ kind: 'remove', element }));
+    commitElements(doc.elements.filter((el) => !doomed.has(el.id)));
+    // 被删掉的元素不该还留在选中态里。
+    selection = selection.filter((id) => !doomed.has(id));
+
+    const cascaded = removed.length - targets.size;
+    const suffix = cascaded > 0 ? `（含 ${cascaded} 个级联删除的连线）` : '';
+    const patch = makePatch(ops, source, toolCallId, `删除 ${removed.length} 个元素：${describeTypes(removed)}${suffix}`);
+    record(patch);
+    return patch;
+  }
+
+  /* -------------------------------------------------- 原语：应用 patch ---- */
+
+  function applyOps(ops: PatchOp[]): void {
+    let elements = doc.elements;
+    let changed = false;
+
+    for (const op of ops) {
+      if (op.kind === 'add') {
+        if (elements.some((el) => el.id === op.element.id)) {
+          fail('DUPLICATE_ID', `要添加的元素 id 已存在：${op.element.id}`, { id: op.element.id });
+        }
+        elements = [...elements, op.element].sort(byZ);
+        changed = true;
+      } else if (op.kind === 'remove') {
+        // 幂等：删一个已经不在的元素不算错 —— 撤销要能容错。
+        const next = elements.filter((el) => el.id !== op.element.id);
+        if (next.length !== elements.length) {
+          elements = next;
+          changed = true;
+        }
+      } else {
+        if (!elements.some((el) => el.id === op.after.id)) {
+          fail('ELEMENT_NOT_FOUND', `要更新的元素不存在：${op.after.id}`, { id: op.after.id });
+        }
+        elements = elements.map((el) => (el.id === op.after.id ? op.after : el)).sort(byZ);
+        changed = true;
+      }
+    }
+
+    if (changed) commitElements(elements);
+  }
+
+  function applyPatch(patch: CanvasPatch): void {
+    if (!isPlainObject(patch) || !Array.isArray(patch.ops)) {
+      fail('VALIDATION_FAILED', 'applyPatch 需要一个带 ops 数组的 patch', { patch });
+    }
+    applyOps(patch.ops);
+  }
+
+  function undo(): CanvasPatch | null {
+    const last = history.pop();
+    if (!last) return null;
+    const inverse = invertPatch(last);
+    // 注意：走 applyOps 而不是 applyPatch 的公开语义 —— 这次回放【不记日志】。
+    applyOps(inverse.ops);
+    return inverse;
+  }
+
+  /* ------------------------------------------------------------ 查询 ---- */
+
+  function queryElements(query: ElementQuery): CanvasElement[] {
+    assertPlainObject(query, 'query');
+    const lookup: ElementLookup = (id) => index.get(id);
+    let out = doc.elements;
+
+    if (query.ids) {
+      const set = new Set(query.ids);
+      out = out.filter((el) => set.has(el.id));
+    }
+    if (query.types) {
+      const set = new Set<ElementType>(query.types);
+      out = out.filter((el) => set.has(el.type));
+    }
+    if (typeof query.keyword === 'string' && query.keyword !== '') {
+      // 关键词检索是 P0 的检索入口：大小写不敏感的子串匹配，匹配 text / label / id。
+      const needle = query.keyword.toLowerCase();
+      out = out.filter((el) => {
+        const haystack = [el.id, isConnector(el) ? el.label : el.text];
+        return haystack.some((t) => typeof t === 'string' && t.toLowerCase().includes(needle));
+      });
+    }
+    if (query.within) {
+      const box = query.within;
+      out = out.filter((el) => boundsIntersect(getElementBounds(el, lookup), box));
+    }
+    if (query.nearElementId !== undefined) {
+      const anchorId = query.nearElementId;
+      const anchor = index.get(anchorId);
+      if (!anchor) return []; // 查询不该炸界面：锚点没了就返回空
+      const anchorBounds = getElementBounds(anchor, lookup);
+      const linked = new Set<ElementId>();
+      for (const el of doc.elements) {
+        if (!isConnector(el)) continue;
+        const a = el.from.kind === 'element' ? el.from.elementId : undefined;
+        const b = el.to.kind === 'element' ? el.to.elementId : undefined;
+        if (a === anchorId) {
+          linked.add(el.id);
+          if (b !== undefined) linked.add(b);
+        }
+        if (b === anchorId) {
+          linked.add(el.id);
+          if (a !== undefined) linked.add(a);
+        }
+      }
+      out = out.filter(
+        (el) =>
+          el.id !== anchorId && (linked.has(el.id) || boundsIntersect(getElementBounds(el, lookup), anchorBounds)),
+      );
+    }
+    if (query.limit !== undefined) {
+      const n = isFiniteNumber(query.limit) ? Math.max(0, Math.floor(query.limit)) : 0;
+      out = out.slice(0, n);
+    }
+
+    return out;
+  }
+
+  /* -------------------------------------------------------- UI 与环境 ---- */
+
+  function setSelection(ids: ElementId[]): void {
+    if (!Array.isArray(ids)) fail('VALIDATION_FAILED', 'setSelection 需要数组');
+    const next: ElementId[] = [];
+    for (const id of ids) {
+      // 选中态是 UI 状态，不因为传了过期 id 就炸 —— 界面在删除后可能还拿着旧引用。
+      if (typeof id !== 'string' || !index.has(id) || next.includes(id)) continue;
+      next.push(id);
+    }
+    selection = next;
+  }
+
+  function setViewport(viewport: Viewport): void {
+    if (!isPlainObject(viewport)) fail('VALIDATION_FAILED', 'setViewport 需要 Viewport 对象');
+    if (
+      !isFiniteNumber(viewport.x) ||
+      !isFiniteNumber(viewport.y) ||
+      !isFiniteNumber(viewport.zoom) ||
+      viewport.zoom <= 0
+    ) {
+      fail('VALIDATION_FAILED', 'viewport 需要有限的 x / y 和正的 zoom', { viewport });
+    }
+    // 视口属于 doc（要持久化），但不产生 patch、不进撤销栈。
+    setDoc({ ...doc, viewport: { x: viewport.x, y: viewport.y, zoom: viewport.zoom }, updatedAt: now() });
+  }
+
+  function setActor(next: ActorId): void {
+    if (typeof next !== 'string' || next === '') fail('VALIDATION_FAILED', 'actor 必须是非空字符串');
+    actor = next;
+  }
+
+  /* -------------------------------------------------------------- 出口 ---- */
+
+  return {
+    getDoc: () => doc,
+    getElement: (id) => index.get(id),
+    // 一律返回副本，外部改不动内部状态。
+    listElements: () => [...doc.elements],
+    queryElements,
+    getSelection: () => [...selection],
+    getHistory: () => [...history],
+
+    createElements,
+    updateElements,
+    deleteElements,
+    setSelection,
+    setViewport,
+    setActor,
+    getActor: () => actor,
+
+    undo,
+    applyPatch,
+  };
+}

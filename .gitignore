@@ -1,0 +1,16 @@
+node_modules/
+dist/
+build/
+coverage/
+*.log
+.env
+.env.local
+.DS_Store
+.vscode/
+.idea/
+*.tsbuildinfo
+
+# 变异测试脚本的临时备份 —— 只是工具产物，不是源码。
+# 放进来是因为它看起来像源码、很容易被误当成"备份"还原回去，从而悄悄退掉修复。
+*.bak
+.tmp-*

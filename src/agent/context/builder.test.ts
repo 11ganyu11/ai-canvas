@@ -1,0 +1,524 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { describe, expect, it } from 'vitest';
+
+import { createCanvasStore } from '../../canvas/store';
+import { CANVAS_SCHEMA_VERSION } from '../../types/canvas';
+import type { CanvasDoc, CanvasElement, ShapeElement } from '../../types/canvas';
+import type { ElementTreeNode } from '../protocol';
+import { createContextBuilder } from './builder';
+
+/* ============================================================ 测试基建 ==== */
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(here, '../../..');
+const TS = '2026-01-01T00:00:00.000Z';
+
+function loadFixture(): CanvasDoc {
+  return JSON.parse(readFileSync(resolve(repoRoot, 'fixtures/sample-canvas.json'), 'utf8')) as CanvasDoc;
+}
+
+/** 样例画布（7 个元素，viewport 是 {0,0,1}）。 */
+function fixtureStore() {
+  return createCanvasStore({ doc: loadFixture() });
+}
+
+/** 造一张可控的小画布，viewport 固定成 {0,0,1}。 */
+function docWith(elements: CanvasElement[]): CanvasDoc {
+  return {
+    schemaVersion: CANVAS_SCHEMA_VERSION,
+    id: 'doc-b',
+    title: '预算测试',
+    elements,
+    viewport: { x: 0, y: 0, zoom: 1 },
+    updatedAt: TS,
+  };
+}
+
+function shapeEl(
+  id: string,
+  z: number,
+  x: number,
+  y: number,
+  text = '',
+  width = 160,
+  height = 60,
+): ShapeElement {
+  return {
+    id,
+    type: 'shape',
+    shape: 'rect',
+    x,
+    y,
+    width,
+    height,
+    rotation: 0,
+    text,
+    z,
+    style: {},
+    meta: { createdAt: TS, updatedAt: TS },
+  };
+}
+
+function storeWith(elements: CanvasElement[]) {
+  return createCanvasStore({ doc: docWith(elements) });
+}
+
+/** 把树里所有节点的 id 摊平，用来断言「谁被放进去了」「有没有重复出现」。 */
+function collectIds(nodes: ElementTreeNode[]): string[] {
+  return nodes.flatMap((n) => [n.element.id, ...collectIds(n.children)]);
+}
+
+/* ============================================================== summary ==== */
+
+describe('createContextBuilder · summary', () => {
+  it('汇总整张画布的规模、类型分布与标题', () => {
+    const b = createContextBuilder().build({ store: fixtureStore() });
+
+    expect(b.summary.canvasId).toBe('doc-demo-login');
+    expect(b.summary.title).toBe('用户登录流程');
+    expect(b.summary.elementCount).toBe(7);
+    expect(b.summary.countsByType).toEqual({ text: 1, shape: 3, note: 1, connector: 2 });
+  });
+
+  it('countsByType 四个键永远都在，哪怕该类型一个元素都没有', () => {
+    const b = createContextBuilder().build({ store: storeWith([shapeEl('s1', 1, 0, 0)]) });
+
+    expect(b.summary.countsByType).toEqual({ text: 0, shape: 1, note: 0, connector: 0 });
+  });
+
+  it('contentBounds 走 unionBounds，连线端点不会被算成 (0,0)', () => {
+    const b = createContextBuilder().build({ store: fixtureStore() });
+
+    expect(b.summary.contentBounds).toEqual({ x: 80, y: 40, width: 520, height: 420 });
+  });
+
+  it('空画布的 contentBounds 是 null（不是 {0,0,0,0}）', () => {
+    const b = createContextBuilder().build({ store: storeWith([]) });
+
+    expect(b.summary.contentBounds).toBeNull();
+    expect(b.summary.elementCount).toBe(0);
+  });
+
+  it('textDigest 是各元素文本的极简摘要，连线取 label', () => {
+    const b = createContextBuilder().build({ store: fixtureStore() });
+
+    expect(b.summary.textDigest).toContain('用户登录流程');
+    expect(b.summary.textDigest).toContain('凭证有效？');
+    expect(b.summary.textDigest).toContain('锁定');
+    expect(b.summary.textDigest).toContain('是');
+  });
+
+  it('把当前 viewport 原样带给模型', () => {
+    const b = createContextBuilder().build({ store: fixtureStore() });
+
+    expect(b.summary.viewport).toEqual({ x: 0, y: 0, zoom: 1 });
+  });
+
+  it('没选中任何元素时 selectedCount 是 0', () => {
+    expect(createContextBuilder().build({ store: fixtureStore() }).summary.selectedCount).toBe(0);
+  });
+
+  it('选中 2 个时 selectedCount 是 2', () => {
+    const store = fixtureStore();
+    store.setSelection(['s1', 's2']);
+
+    expect(createContextBuilder().build({ store }).summary.selectedCount).toBe(2);
+  });
+});
+
+/* ============================================================= selected ==== */
+
+describe('createContextBuilder · selected', () => {
+  it('没有选中时三段都是空的', () => {
+    const b = createContextBuilder().build({ store: fixtureStore() });
+
+    expect(b.selected.ids).toEqual([]);
+    expect(b.selected.elements).toEqual([]);
+    expect(b.selected.internalConnectors).toEqual([]);
+  });
+
+  it('选中 s1、s2 时 c1 出现在 internalConnectors 里', () => {
+    const store = fixtureStore();
+    store.setSelection(['s1', 's2']);
+
+    const b = createContextBuilder().build({ store });
+
+    expect(b.selected.internalConnectors).toEqual([{ id: 'c1', from: 's1', to: 's2', label: '' }]);
+  });
+
+  it('只选 s1 时 internalConnectors 是空的（c1 另一头 s2 没选中）', () => {
+    const store = fixtureStore();
+    store.setSelection(['s1']);
+
+    expect(createContextBuilder().build({ store }).selected.internalConnectors).toEqual([]);
+  });
+
+  it('选中元素带完整 digest（bounds 是真几何，不是零）', () => {
+    const store = fixtureStore();
+    store.setSelection(['s2']);
+
+    const digest = createContextBuilder().build({ store }).selected.elements[0]!;
+
+    expect(digest.id).toBe('s2');
+    expect(digest.type).toBe('shape');
+    expect(digest.shape).toBe('diamond');
+    expect(digest.bounds).toEqual({ x: 120, y: 260, width: 160, height: 80 });
+  });
+
+  it('选中元素的 degree 反映它连了几条线', () => {
+    const store = fixtureStore();
+    store.setSelection(['s2']);
+
+    // s2 上有 c1 进、c2 出
+    expect(createContextBuilder().build({ store }).selected.elements[0]!.degree).toBe(2);
+  });
+});
+
+/* =============================================================== nearby ==== */
+
+describe('createContextBuilder · nearby', () => {
+  it('没选中就没有 anchor，也不瞎猜邻居', () => {
+    const b = createContextBuilder().build({ store: fixtureStore() });
+
+    expect(b.nearby.anchorIds).toEqual([]);
+    expect(b.nearby.items).toEqual([]);
+  });
+
+  it('选中 s1：连着的 s2 排在更近的 t1 前面', () => {
+    const store = fixtureStore();
+    store.setSelection(['s1']);
+
+    const b = createContextBuilder().build({ store });
+
+    expect(b.nearby.anchorIds).toEqual(['s1']);
+    expect(b.nearby.items.map((i) => i.element.id)).toEqual(['s2', 't1', 'n1', 's3']);
+    expect(b.nearby.items[0]!.relation).toBe('connected');
+    expect(b.nearby.items[0]!.distance).toBe(60);
+  });
+
+  it('邻居的距离是包围盒间距（贴着是 0，不是中心点距离）', () => {
+    const store = fixtureStore();
+    store.setSelection(['s1']);
+
+    const byId = new Map(createContextBuilder().build({ store }).nearby.items.map((i) => [i.element.id, i]));
+
+    expect(byId.get('s2')!.distance).toBe(60); // s1 底 200 → s2 顶 260
+    expect(byId.get('t1')!.distance).toBe(60); // s1 顶 140 → t1 底 80
+    expect(byId.get('s3')!.distance).toBe(200);
+  });
+
+  it('连线本身不进邻居列表（连线是关系，不是邻居）', () => {
+    const store = fixtureStore();
+    store.setSelection(['s1']);
+
+    const items = createContextBuilder().build({ store }).nearby.items;
+
+    expect(items.every((i) => i.element.type !== 'connector')).toBe(true);
+  });
+
+  it('被选中的元素不出现在自己的邻居列表里', () => {
+    const store = fixtureStore();
+    store.setSelection(['s1', 's2']);
+
+    const ids = createContextBuilder().build({ store }).nearby.items.map((i) => i.element.id);
+
+    expect(ids).not.toContain('s1');
+    expect(ids).not.toContain('s2');
+  });
+
+  it('距离取「到最近那个锚点」，且与锚点给入顺序无关', () => {
+    // n1(400,260,200,120) 到 s1(120,140,160,60) 是 √18000≈134.164；
+    // 到 s3(120,400,160,60) 是 √14800≈121.655 —— s3 更近，所以取 121.655。
+    const expected = Math.sqrt(14800);
+
+    const a = fixtureStore();
+    a.setSelection(['s1', 's3']);
+    const b = fixtureStore();
+    b.setSelection(['s3', 's1']);
+
+    const findN1 = (store: typeof a) =>
+      createContextBuilder().build({ store }).nearby.items.find((i) => i.element.id === 'n1')!;
+
+    expect(findN1(a).distance).toBeCloseTo(expected, 2);
+    expect(findN1(b).distance).toBeCloseTo(expected, 2);
+  });
+
+  it('完全包在锚点里的元素 relation 是 contained', () => {
+    const store = storeWith([
+      shapeEl('big', 1, 0, 0, '', 400, 400),
+      shapeEl('small', 2, 50, 50, '', 100, 100),
+    ]);
+    store.setSelection(['big']);
+
+    const item = createContextBuilder().build({ store }).nearby.items.find((i) => i.element.id === 'small')!;
+
+    expect(item.relation).toBe('contained');
+    expect(item.distance).toBe(0);
+  });
+
+  it('太远的元素不进邻居列表，400px 之外就不叫附近了', () => {
+    const store = storeWith([shapeEl('a', 1, 0, 0), shapeEl('far', 2, 0, 5000)]);
+    store.setSelection(['a']);
+
+    expect(createContextBuilder().build({ store }).nearby.items).toEqual([]);
+  });
+
+  it('邻居最多 12 个，超了按距离截断', () => {
+    const elements = [shapeEl('anchor', 0, 0, 0, '', 100, 100)];
+    for (let i = 0; i < 20; i += 1) elements.push(shapeEl(`n${i}`, i + 1, 0, 200 + i * 10, '', 100, 100));
+    const store = storeWith(elements);
+    store.setSelection(['anchor']);
+
+    const items = createContextBuilder().build({ store }).nearby.items;
+
+    expect(items).toHaveLength(12);
+    expect(items[0]!.element.id).toBe('n0');
+  });
+});
+
+/* ================================================================= tree ==== */
+
+describe('createContextBuilder · tree', () => {
+  it('没有连线的画布，每个元素都是根', () => {
+    const store = storeWith([shapeEl('a', 1, 0, 0), shapeEl('b', 2, 0, 100)]);
+
+    const b = createContextBuilder().build({ store });
+
+    expect(collectIds(b.tree.roots).sort()).toEqual(['a', 'b']);
+    expect(b.tree.roots.every((r) => r.relation === 'root')).toBe(true);
+  });
+
+  it('s1 → s2 → s3 连成一条链，t1 和 n1 是独立根', () => {
+    const b = createContextBuilder().build({ store: fixtureStore() });
+
+    expect(b.tree.roots.map((r) => r.element.id)).toEqual(['t1', 's1', 'n1']);
+
+    const s1 = b.tree.roots.find((r) => r.element.id === 's1')!;
+    expect(s1.children.map((c) => c.element.id)).toEqual(['s2']);
+    expect(s1.children[0]!.relation).toBe('connector');
+    expect(s1.children[0]!.children[0]!.element.id).toBe('s3');
+    expect(s1.children[0]!.children[0]!.children).toEqual([]);
+  });
+
+  it('连线自己不占树节点，只表达父子关系', () => {
+    const b = createContextBuilder().build({ store: fixtureStore() });
+
+    expect(collectIds(b.tree.roots)).not.toContain('c1');
+    expect(collectIds(b.tree.roots)).not.toContain('c2');
+  });
+
+  it('无环画布 hasCycle 是 false', () => {
+    expect(createContextBuilder().build({ store: fixtureStore() }).tree.hasCycle).toBe(false);
+  });
+
+  it('s3 连回 s1 时 hasCycle 变 true，且每个元素只出现一次', () => {
+    const store = fixtureStore();
+    store.createElements([
+      {
+        type: 'connector',
+        from: { id: 's3', anchor: 'bottom' },
+        to: { id: 's1', anchor: 'top' },
+        routing: 'orthogonal',
+      },
+    ]);
+
+    const b = createContextBuilder().build({ store });
+    const ids = collectIds(b.tree.roots);
+
+    expect(b.tree.hasCycle).toBe(true);
+    expect(ids.filter((id) => id === 's1')).toHaveLength(1);
+    expect(ids.filter((id) => id === 's2')).toHaveLength(1);
+    expect(ids.filter((id) => id === 's3')).toHaveLength(1);
+  });
+
+  it('包含关系也进树，relation 是 containment', () => {
+    const store = storeWith([
+      shapeEl('big', 1, 0, 0, '', 400, 400),
+      shapeEl('small', 2, 50, 50, '', 100, 100),
+    ]);
+
+    const b = createContextBuilder().build({ store });
+    const big = b.tree.roots.find((r) => r.element.id === 'big')!;
+
+    expect(big.children.map((c) => c.element.id)).toEqual(['small']);
+    expect(big.children[0]!.relation).toBe('containment');
+  });
+
+  it('有连线时以连线为准，containment 让位', () => {
+    const store = storeWith([
+      shapeEl('big', 1, 0, 0, '', 400, 400),
+      shapeEl('small', 2, 50, 50, '', 100, 100),
+      shapeEl('other', 3, 900, 0, '', 100, 100),
+    ]);
+    store.createElements([
+      { type: 'connector', from: { id: 'other', anchor: 'auto' }, to: { id: 'small', anchor: 'auto' } },
+    ]);
+
+    const b = createContextBuilder().build({ store });
+    const big = b.tree.roots.find((r) => r.element.id === 'big')!;
+    const other = b.tree.roots.find((r) => r.element.id === 'other')!;
+
+    expect(big.children).toEqual([]);
+    expect(other.children[0]!.element.id).toBe('small');
+    expect(other.children[0]!.relation).toBe('connector');
+  });
+});
+
+/* =============================================================== budget ==== */
+
+describe('createContextBuilder · budget 与裁剪', () => {
+  it('默认预算装得下就不裁剪', () => {
+    const b = createContextBuilder().build({ store: fixtureStore() });
+
+    expect(b.budget.usedElements).toBe(7);
+    expect(b.budget.droppedElements).toBe(0);
+    expect(b.summary.truncated).toBe(false);
+    expect(b.summary.droppedCount).toBe(0);
+  });
+
+  it('默认策略就是五档优先级', () => {
+    const b = createContextBuilder().build({ store: fixtureStore() });
+
+    expect(b.budget.strategy).toEqual(['selected', 'connected', 'viewport', 'keyword', 'rest']);
+  });
+
+  it('maxElements 卡住时 truncated / droppedCount 会告诉模型「你看少了」', () => {
+    const store = fixtureStore();
+    store.setSelection(['s1']);
+
+    const b = createContextBuilder().build({ store, budget: { maxElements: 3 } });
+
+    expect(b.budget.usedElements).toBe(3);
+    expect(b.budget.droppedElements).toBe(4);
+    expect(b.summary.truncated).toBe(true);
+    expect(b.summary.droppedCount).toBe(4);
+  });
+
+  it('选中的元素永远不被裁掉，用户指过的东西最优先', () => {
+    const store = storeWith([shapeEl('a', 1, 0, 0), shapeEl('b', 2, 0, 100), shapeEl('c', 3, 0, 200)]);
+    store.setSelection(['a', 'b', 'c']);
+
+    const b = createContextBuilder().build({ store, budget: { maxElements: 1 } });
+
+    expect(b.selected.ids).toEqual(store.getSelection());
+    expect(b.selected.elements).toHaveLength(3);
+    // 关键：它们不只是被记在 selected 里，而是真的被注入了（tree 只装 includedSet 里的元素）。
+    expect(collectIds(b.tree.roots).sort()).toEqual(['a', 'b', 'c']);
+    expect(b.budget.usedElements).toBe(3);
+    expect(b.budget.droppedElements).toBe(0);
+    expect(b.summary.truncated).toBe(false);
+  });
+
+  it('视口内的元素优先于「其余」', () => {
+    const store = storeWith([
+      shapeEl('e1', 1, 0, 20000),
+      shapeEl('e2', 2, 0, 20100),
+      shapeEl('e3', 3, 0, 0),
+      shapeEl('e4', 4, 0, 100),
+    ]);
+
+    const b = createContextBuilder().build({ store, budget: { maxElements: 2 } });
+
+    expect(b.tree.roots.map((r) => r.element.id)).toEqual(['e3', 'e4']);
+  });
+
+  it('显式给 strategy 就按给的来，只留 rest 时退化成按 z 顺序取', () => {
+    const store = storeWith([
+      shapeEl('e1', 1, 0, 20000),
+      shapeEl('e2', 2, 0, 20100),
+      shapeEl('e3', 3, 0, 0),
+      shapeEl('e4', 4, 0, 100),
+    ]);
+
+    const b = createContextBuilder().build({ store, budget: { maxElements: 2, strategy: ['rest'] } });
+
+    expect(b.budget.strategy).toEqual(['rest']);
+    expect(b.tree.roots.map((r) => r.element.id)).toEqual(['e1', 'e2']);
+  });
+
+  it('关键词命中的元素优先于「其余」，哪怕它在视口外、z 又大', () => {
+    const store = storeWith([
+      shapeEl('e1', 1, 0, 20000, '普通节点'),
+      shapeEl('e2', 2, 0, 20100, '普通节点'),
+      shapeEl('e5', 5, 0, 20400, '锁定账号'),
+    ]);
+
+    const b = createContextBuilder().build({ store, query: '锁定', budget: { maxElements: 1 } });
+
+    expect(b.tree.roots.map((r) => r.element.id)).toEqual(['e5']);
+  });
+
+  it('maxChars 也会卡住，usedChars 从不超过上限', () => {
+    const store = storeWith([
+      shapeEl('e1', 1, 0, 20000, '节点一'),
+      shapeEl('e2', 2, 0, 20100, '节点二'),
+      shapeEl('e3', 3, 0, 20200, '节点三'),
+      shapeEl('e4', 4, 0, 20300, '节点四'),
+      shapeEl('e5', 5, 0, 20400, '节点五'),
+      shapeEl('e6', 6, 0, 20500, '节点六'),
+    ]);
+
+    const b = createContextBuilder().build({ store, budget: { maxChars: 500 } });
+
+    expect(b.budget.usedChars).toBeLessThanOrEqual(500);
+    expect(b.budget.usedElements).toBeGreaterThan(0);
+    expect(b.budget.usedElements).toBeLessThan(6);
+    expect(b.budget.droppedElements).toBe(6 - b.budget.usedElements);
+  });
+
+  it('裁掉的东西不会从 nearby / tree / textDigest 漏出来', () => {
+    const store = fixtureStore();
+    store.setSelection(['s1']);
+
+    const b = createContextBuilder().build({ store, budget: { maxElements: 1, strategy: ['selected'] } });
+
+    expect(collectIds(b.tree.roots)).toEqual(['s1']);
+    expect(b.nearby.items).toEqual([]);
+    expect(b.summary.textDigest).toContain('开始');
+    expect(b.summary.textDigest).not.toContain('凭证有效');
+  });
+});
+
+/* ========================================================== 纯函数约定 ==== */
+
+describe('createContextBuilder · 纯函数与快照', () => {
+  it('build 不改动 store 的任何状态', () => {
+    const store = fixtureStore();
+    store.setSelection(['s1']);
+    const docBefore = JSON.stringify(store.getDoc());
+    const historyBefore = store.getHistory().length;
+
+    createContextBuilder().build({ store, query: '锁定' });
+
+    expect(JSON.stringify(store.getDoc())).toBe(docBefore);
+    expect(store.getHistory()).toHaveLength(historyBefore);
+    expect(store.getSelection()).toEqual(['s1']);
+  });
+
+  it('同一个 store 连调两次结果一样', () => {
+    const builder = createContextBuilder();
+    const store = fixtureStore();
+    store.setSelection(['s1']);
+
+    expect(JSON.stringify(builder.build({ store }))).toBe(JSON.stringify(builder.build({ store })));
+  });
+
+  it('拿到手的 context 是快照，之后改画布不会改它', () => {
+    const store = fixtureStore();
+    const b = createContextBuilder().build({ store });
+    const before = JSON.stringify(b.summary);
+
+    store.createElements([{ type: 'note', x: 0, y: 0, text: '新节点' }]);
+
+    expect(JSON.stringify(b.summary)).toBe(before);
+  });
+
+  it('build 返回值严格满足 CanvasContext 的五个字段', () => {
+    const b = createContextBuilder().build({ store: fixtureStore() });
+
+    expect(Object.keys(b).sort()).toEqual(['budget', 'nearby', 'selected', 'summary', 'tree']);
+  });
+});

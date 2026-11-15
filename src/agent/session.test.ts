@@ -1,0 +1,681 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+import { createCanvasStore } from '../canvas/store';
+import type { CanvasDoc, CanvasElement, CanvasStoreApi, ElementId, GeometricElement } from '../types/canvas';
+import { createContextBuilder } from './context/builder';
+import type {
+  AgentEvent,
+  AgentRuntime,
+  ApprovalDecision,
+  CanvasPatch,
+  ExecutionMode,
+  ToolDefinition,
+  ToolRegistry,
+} from './protocol';
+import { createMockRuntime, defaultMockRules, type MockRule, type MockRuntimeOptions } from './runtime/mock';
+import { createElementsTool } from './tools/create-elements';
+import { createToolRegistry } from './tools/registry';
+import { createAgentSession, type AgentSession } from './session';
+
+/* ============================================================== 基建 ==== */
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(here, '../..');
+
+function fixtureDoc(): CanvasDoc {
+  return JSON.parse(readFileSync(resolve(repoRoot, 'fixtures/sample-canvas.json'), 'utf8')) as CanvasDoc;
+}
+
+function fixtureStore(): CanvasStoreApi {
+  return createCanvasStore({ doc: fixtureDoc() });
+}
+
+interface HarnessOptions {
+  rules?: MockRule[];
+  /** 注册测试专属工具。写成回调是为了不用 any —— register 是泛型的。 */
+  tools?: (registry: ToolRegistry) => void;
+  mode?: ExecutionMode;
+  maxToolSteps?: number;
+  runtimeOptions?: MockRuntimeOptions;
+  /** 换一个完全自定义的 runtime —— 用来演「runtime 不听话」这类情况。 */
+  runtime?: AgentRuntime;
+  store?: CanvasStoreApi;
+}
+
+interface Harness {
+  session: AgentSession;
+  store: CanvasStoreApi;
+}
+
+function harness(options: HarnessOptions = {}): Harness {
+  const store = options.store ?? fixtureStore();
+  const registry = createToolRegistry();
+  registry.register(createElementsTool);
+  options.tools?.(registry);
+
+  const session = createAgentSession({
+    registry,
+    store,
+    builder: createContextBuilder(),
+    runtime:
+      options.runtime ??
+      createMockRuntime({ rules: options.rules ?? defaultMockRules(), ...options.runtimeOptions }),
+    ...(options.mode === undefined ? {} : { mode: options.mode }),
+    ...(options.maxToolSteps === undefined ? {} : { maxToolSteps: options.maxToolSteps }),
+  });
+
+  return { session, store };
+}
+
+/**
+ * 让测试用的工具在「执行途中」够到 session —— 模拟执行期间用户按了停止。
+ * 生产代码里工具够不到 session（ToolContext 里没这个字段），这是测试专用后门。
+ */
+let sessionRef: AgentSession | undefined;
+
+/* ---------------------------------------------------------- 事件收集 ---- */
+
+async function collect(session: AgentSession, text: string): Promise<AgentEvent[]> {
+  const events: AgentEvent[] = [];
+  for await (const ev of session.send(text)) events.push(ev);
+  return events;
+}
+
+/**
+ * 看到 pending_approval 就按预设顺序答复 —— 模拟用户在 UI 上点按钮。
+ *
+ * 审批是「真的停下来」：send() 发完 done(awaiting_approval) 就结束了，
+ * resolveApproval() 才开下一段。所以这里要跨段收集，不能只 for-await 一次。
+ */
+async function collectApproving(
+  session: AgentSession,
+  text: string,
+  decisions: ApprovalDecision[],
+): Promise<AgentEvent[]> {
+  const events: AgentEvent[] = [];
+  const queue = [...decisions];
+  let stream: AsyncIterable<AgentEvent> = session.send(text);
+
+  for (;;) {
+    let decision: ApprovalDecision | undefined;
+    for await (const ev of stream) {
+      events.push(ev);
+      if (ev.type === 'pending_approval') decision = queue.shift();
+    }
+    if (decision === undefined) return events;
+    stream = session.resolveApproval(decision);
+  }
+}
+
+function typesOf(events: readonly AgentEvent[]): string[] {
+  return events.map((e) => e.type);
+}
+
+function lastOf(events: readonly AgentEvent[]): AgentEvent {
+  const last = events[events.length - 1];
+  if (last === undefined) throw new Error('一个事件都没有');
+  return last;
+}
+
+function resultsOf(events: readonly AgentEvent[]) {
+  return events.flatMap((e) => (e.type === 'tool_result' ? [e] : []));
+}
+
+function callsOf(events: readonly AgentEvent[]) {
+  return events.flatMap((e) => (e.type === 'tool_call' ? [e] : []));
+}
+
+function patchesOf(events: readonly AgentEvent[]): CanvasPatch[] {
+  return resultsOf(events).flatMap((e) => (e.patch === null ? [] : [e.patch]));
+}
+
+/* ------------------------------------------------------------ 元素名 --- */
+
+function textOf(el: CanvasElement): string {
+  return el.type === 'connector' ? el.label : el.text;
+}
+
+function geo(el: CanvasElement | undefined): GeometricElement {
+  if (el === undefined) throw new Error('找不到这个元素');
+  if (el.type === 'connector') throw new Error('这是连线，没有几何');
+  return el;
+}
+
+/* ------------------------------------------------------- 测试专属工具 --- */
+
+/** 高风险 + 必须确认 —— 用来验证「先确认后执行」。 */
+function makeWipeTool(): ToolDefinition<{ ids: string[] }, { deleted: number }> {
+  return {
+    name: 'wipe_elements',
+    title: '清空指定元素',
+    description: '删除一批元素。专供审批流程测试的高风险工具。',
+    parameters: {
+      type: 'object',
+      properties: {
+        ids: { type: 'array', items: { type: 'string' }, description: '要删除的元素 id' },
+      },
+      required: ['ids'],
+    },
+    risk: 'high',
+    requiresConfirmation: true,
+    validate: (args) => {
+      const a = args as { ids?: unknown } | null;
+      if (a === null || typeof a !== 'object' || !Array.isArray(a.ids)) {
+        return {
+          ok: false,
+          errors: [{ path: 'ids', message: '必须是字符串数组', code: 'VALIDATION_FAILED' as const }],
+        };
+      }
+      return { ok: true, value: { ids: a.ids as string[] } };
+    },
+    execute: async (args, ctx) => {
+      const patch = ctx.canvas.deleteElements(args.ids as ElementId[], 'agent');
+      return {
+        ok: true,
+        data: { deleted: patch.ops.length },
+        patch,
+        message: `删掉了 ${patch.ops.length} 个元素`,
+      };
+    },
+  };
+}
+
+function wipeRule(ids: string[] = ['n1']): MockRule {
+  return {
+    name: 'wipe',
+    match: /清空|删掉/,
+    reply: `好，我来处理 ${ids.join('、')}。`,
+    calls: (ctx) => [{ id: ctx.nextCallId(), name: 'wipe_elements', arguments: { ids } }],
+  };
+}
+
+/** 故意给出会被工具层拒绝的参数（text 元素却没给 text）。 */
+function badArgsRule(): MockRule {
+  return {
+    name: 'bad-args',
+    match: /弄坏/,
+    reply: '那我试一下。',
+    calls: (ctx) => [
+      {
+        id: ctx.nextCallId(),
+        name: 'create_elements',
+        arguments: { elements: [{ type: 'text', x: 10, y: 10 }] },
+      },
+    ],
+  };
+}
+
+/** 一轮里发三个调用，用来压 maxToolSteps。 */
+function threeCallRule(): MockRule {
+  return {
+    name: 'three',
+    match: /三连/,
+    reply: '好，连着做三次。',
+    calls: (ctx) =>
+      [1, 2, 3].map((i) => ({
+        id: ctx.nextCallId(),
+        name: 'create_elements',
+        arguments: { elements: [{ type: 'note', text: `第 ${i} 张`, x: i * 300, y: 800 }] },
+      })),
+  };
+}
+
+/* ============================================================ 端到端 ==== */
+
+describe('端到端：一句话 → 画布真的变', () => {
+  it('「画个流程图」之后画布上真的多了 5 个元素', async () => {
+    const { session, store } = harness();
+    expect(store.listElements()).toHaveLength(7);
+
+    const events = await collect(session, '帮我画个流程图');
+
+    expect(store.listElements()).toHaveLength(12);
+    expect(patchesOf(events)).toHaveLength(1);
+    expect(patchesOf(events)[0]!.source).toBe('agent');
+  });
+
+  it('新增形状的坐标是 relativeTo 算出来的，不是模型瞎猜的', async () => {
+    const { session, store } = harness();
+    const events = await collect(session, '帮我画个流程图');
+
+    // 从 patch 里取这次真正新建的元素。不能按文本全画布找 ——
+    // fixture 里本来就有一个叫「开始」的节点，会找死。
+    const added = patchesOf(events)[0]!.ops.flatMap((op) => (op.kind === 'add' ? [op.element] : []));
+    const byText = (t: string): CanvasElement => {
+      const found = added.find((el) => textOf(el) === t);
+      if (found === undefined) throw new Error(`这次新建里没有「${t}」`);
+      return found;
+    };
+
+    const start = geo(byText('开始'));
+    const check = geo(byText('条件满足？'));
+    const end = geo(byText('结束'));
+
+    // 起点贴在原内容正下方居中：x = 80 + (520-160)/2，y = 40 + 420 + 40
+    expect({ x: start.x, y: start.y }).toEqual({ x: 260, y: 500 });
+    // 条件框在起点下方 60 + 40
+    expect({ x: check.x, y: check.y }).toEqual({ x: 260, y: 600 });
+    // 结束框在条件框（高 80）下方 80 + 40
+    expect({ x: end.x, y: end.y }).toEqual({ x: 260, y: 720 });
+
+    // 而且平移到画布上真的落住了，不是只在 patch 里
+    expect(store.listElements()).toHaveLength(12);
+  });
+
+  it('每个 tool_call 后面都跟着一个成功的 tool_result', async () => {
+    const { session } = harness();
+    const events = await collect(session, '帮我画个流程图');
+
+    const calls = callsOf(events);
+    const results = resultsOf(events);
+    expect(calls).toHaveLength(1);
+    expect(results).toHaveLength(1);
+    expect(results[0]!.callId).toBe(calls[0]!.call.id);
+    expect(results[0]!.result.ok).toBe(true);
+    expect(typesOf(events).indexOf('tool_call')).toBeLessThan(typesOf(events).indexOf('tool_result'));
+  });
+
+  it('一整轮只发一个 done', async () => {
+    const { session } = harness();
+    const events = await collect(session, '帮我画个流程图');
+
+    expect(events.filter((e) => e.type === 'done')).toHaveLength(1);
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'complete' });
+  });
+
+  it('跑完之后消息里留下了 assistant 和 tool，下一轮模型看得见', async () => {
+    const { session } = harness();
+    await collect(session, '帮我画个流程图');
+
+    expect(session.getMessages().map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
+  });
+
+  it('一次 patch，一键撤销 —— Agent 改完还能原样退回去', async () => {
+    const { session, store } = harness();
+    await collect(session, '帮我画个流程图');
+    expect(store.listElements()).toHaveLength(12);
+
+    store.undo();
+
+    expect(store.listElements()).toHaveLength(7);
+    expect(store.listElements().map((e) => e.id).sort()).toEqual(['c1', 'c2', 'n1', 's1', 's2', 's3', 't1']);
+  });
+});
+
+/* ====================================================== 工具失败兜底 ==== */
+
+describe('工具失败不拖垮画布', () => {
+  it('参数不合法时 tool_result 是 ok:false，画布一个元素都没多', async () => {
+    const { session, store } = harness({ rules: [badArgsRule()] });
+
+    const events = await collect(session, '弄坏它');
+
+    const result = resultsOf(events)[0]!;
+    expect(result.result.ok).toBe(false);
+    expect(store.listElements()).toHaveLength(7);
+    expect(patchesOf(events)).toHaveLength(0);
+  });
+
+  it('工具失败后 Agent 照常结束，画布还能用', async () => {
+    const { session, store } = harness({ rules: [badArgsRule()] });
+
+    const events = await collect(session, '弄坏它');
+
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'complete' });
+    expect(store.listElements()).toHaveLength(7);
+    // 画布还能继续接活
+    expect(() => store.createElements([{ type: 'shape', x: 0, y: 0 }])).not.toThrow();
+  });
+
+  it('失败信息是给模型看的人话，带着可纠正的 code', async () => {
+    const { session } = harness({ rules: [badArgsRule()] });
+
+    const events = await collect(session, '弄坏它');
+
+    const result = resultsOf(events)[0]!;
+    if (result.result.ok) throw new Error('本该失败');
+    expect(result.result.error.code).toBe('EMPTY_TEXT');
+    expect(result.result.error.message).toContain('elements[0]');
+  });
+});
+
+/* ====================================================== 先确认后执行 ==== */
+
+describe('先确认后执行（plan_then_execute）', () => {
+  const planMode: HarnessOptions = { mode: 'plan_then_execute', rules: [wipeRule()], tools: (r) => r.register(makeWipeTool()) };
+
+  it('高风险工具会停下来等用户点头', async () => {
+    const { session } = harness(planMode);
+
+    const events = await collectApproving(session, '清空它', []);
+    const pending = events.find((e) => e.type === 'pending_approval');
+
+    expect(pending).toBeDefined();
+    if (pending?.type !== 'pending_approval') throw new Error('没有停下来');
+    expect(pending.action.tool.name).toBe('wipe_elements');
+    expect(pending.action.tool.risk).toBe('high');
+    expect(pending.action.call.arguments).toEqual({ ids: ['n1'] });
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'awaiting_approval' });
+  });
+
+  it('approve 之后工具真的执行了', async () => {
+    const { session, store } = harness(planMode);
+    const actionId = 'pending-1';
+
+    const events = await collectApproving(session, '清空它', [{ kind: 'approve', actionId }]);
+
+    expect(store.getElement('n1')).toBeUndefined();
+    expect(resultsOf(events)[0]!.result.ok).toBe(true);
+    const resolved = events.find((e) => e.type === 'approval_resolved');
+    expect(resolved).toEqual({ type: 'approval_resolved', actionId, decision: { kind: 'approve', actionId } });
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'complete' });
+  });
+
+  it('reject 之后工具一次都没跑，画布没变', async () => {
+    const { session, store } = harness(planMode);
+
+    const events = await collectApproving(session, '清空它', [
+      { kind: 'reject', actionId: 'pending-1', reason: '别删' },
+    ]);
+
+    expect(store.getElement('n1')).toBeDefined();
+    expect(store.listElements()).toHaveLength(7);
+    const result = resultsOf(events)[0]!;
+    expect(result.result.ok).toBe(false);
+    if (result.result.ok) throw new Error('本该被拒');
+    expect(result.result.error.code).toBe('ABORTED');
+    expect(result.result.error.message).toContain('别删');
+  });
+
+  it('modify 用用户改过的参数执行', async () => {
+    const { session, store } = harness(planMode);
+
+    await collectApproving(session, '清空它', [
+      { kind: 'modify', actionId: 'pending-1', arguments: { ids: ['t1'] } },
+    ]);
+
+    expect(store.getElement('t1')).toBeUndefined();
+    expect(store.getElement('n1')).toBeDefined();
+  });
+
+  it('等确认之前先把自己打算做什么说出来了', async () => {
+    const { session } = harness(planMode);
+
+    const events = await collectApproving(session, '清空它', []);
+    const types = typesOf(events);
+
+    expect(types.indexOf('text_delta')).toBeLessThan(types.indexOf('pending_approval'));
+  });
+
+  it('auto_with_rollback 下高风险工具不问，直接跑（靠一键撤销兜底）', async () => {
+    const { session, store } = harness({
+      mode: 'auto_with_rollback',
+      rules: [wipeRule()],
+      tools: (r) => r.register(makeWipeTool()),
+    });
+
+    const events = await collect(session, '清空它');
+
+    expect(typesOf(events)).not.toContain('pending_approval');
+    expect(store.getElement('n1')).toBeUndefined();
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'complete' });
+  });
+});
+
+/* ==================================================== 中止与步数上限 ==== */
+
+describe('中止与步数上限', () => {
+  it('abort() 之后 done 是 aborted，画布没被碰过', async () => {
+    const { session, store } = harness();
+    const events: AgentEvent[] = [];
+
+    for await (const ev of session.send('帮我画个流程图')) {
+      events.push(ev);
+      if (ev.type === 'status' && ev.status === 'thinking') session.abort();
+    }
+
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'aborted' });
+    expect(store.listElements()).toHaveLength(7);
+  });
+
+  it('abort() 之后不再执行任何工具', async () => {
+    const { session, store } = harness({ rules: [wipeRule()], tools: (r) => r.register(makeWipeTool()) });
+    const events: AgentEvent[] = [];
+
+    for await (const ev of session.send('清空它')) {
+      events.push(ev);
+      if (ev.type === 'tool_call') session.abort();
+    }
+
+    expect(store.getElement('n1')).toBeDefined();
+    expect(resultsOf(events)).toHaveLength(0);
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'aborted' });
+  });
+
+  it('Runtime 不听话地继续推事件时，session 自己停止消费', async () => {
+    // 真实模型是流式返回的，用户点了停止它不会立刻闭嘴。
+    // session 不能指望 runtime 乖 —— 它必须在自己的循环里检查中止。
+    let pulled = 0;
+    const stubborn: AgentRuntime = {
+      id: 'test:stubborn',
+      kind: 'mock',
+      displayName: '不听话的运行时',
+      capabilities: { streaming: true, toolCalling: true },
+      async *run(): AsyncGenerator<AgentEvent> {
+        yield { type: 'status', status: 'thinking' };
+        sessionRef?.abort();
+        for (let i = 0; i < 5; i += 1) {
+          pulled += 1;
+          yield { type: 'text_delta', text: `第 ${i + 1} 段` };
+        }
+        yield { type: 'done', reason: 'complete' };
+      },
+    };
+
+    const { session, store } = harness({ runtime: stubborn });
+    sessionRef = session;
+
+    const events = await collect(session, '随便说点什么');
+
+    // for-await 是惰性的：第一段已经被拉出来了，但检查完就不该再拉第二段。
+    expect(pulled).toBe(1);
+    expect(typesOf(events)).toEqual(['status', 'done']);
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'aborted' });
+    expect(store.listElements()).toHaveLength(7);
+  });
+
+  it('一轮里第一个工具还在执行时按了停止，后面那个就不许再跑', async () => {
+    let ran = 0;
+    const stopper: ToolDefinition<Record<string, never>, { shots: number }> = {
+      name: 'fire_one',
+      title: '打一枪',
+      description: '测试用：第一次执行时顺手把这一轮停掉。',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      risk: 'low',
+      requiresConfirmation: false,
+      validate: () => ({ ok: true, value: {} }),
+      execute: async () => {
+        ran += 1;
+        sessionRef?.abort();
+        return { ok: true, data: { shots: ran }, patch: null, message: `第 ${ran} 枪` };
+      },
+    };
+
+    const twoShots: MockRule = {
+      name: 'two-shots',
+      match: /连开两枪/,
+      reply: '好，连开两枪。',
+      calls: (ctx) => [
+        { id: ctx.nextCallId(), name: 'fire_one', arguments: {} },
+        { id: ctx.nextCallId(), name: 'fire_one', arguments: {} },
+      ],
+    };
+
+    const { session, store } = harness({ rules: [twoShots], tools: (r) => r.register(stopper) });
+    sessionRef = session;
+
+    const events = await collect(session, '连开两枪');
+
+    expect(ran).toBe(1); // 第二枪没打出去
+    expect(callsOf(events)).toHaveLength(2); // 模型确实要了两次
+    expect(resultsOf(events)).toHaveLength(1);
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'aborted' });
+    expect(store.listElements()).toHaveLength(7);
+  });
+
+  it('审批卡片还挂着的时候按了停止 → 事后再点批准也不执行', async () => {
+    // 这条走的是「恢复审批」那条路径，它自己没有中止检查，
+    // 全靠 invokeCall 开头那一行兜住。删掉那行，这里会把 n1 删掉。
+    const { session, store } = harness({
+      mode: 'plan_then_execute',
+      rules: [wipeRule()],
+      tools: (r) => r.register(makeWipeTool()),
+    });
+
+    const first = await collect(session, '清空它');
+    expect(lastOf(first)).toEqual({ type: 'done', reason: 'awaiting_approval' });
+    expect(session.getPendingAction()).not.toBeNull();
+
+    // 用户等得不耐烦，按了停止。
+    session.abort();
+
+    // 然后（手滑，或者界面晚了一帧）批准按钮的回调才到。
+    const second: AgentEvent[] = [];
+    for await (const ev of session.resolveApproval({ kind: 'approve', actionId: 'pending-1' })) {
+      second.push(ev);
+    }
+
+    expect(store.getElement('n1')).toBeDefined(); // 画布没被动过
+    expect(resultsOf(second)).toHaveLength(0);
+    expect(lastOf(second)).toEqual({ type: 'done', reason: 'aborted' });
+  });
+
+  it('maxToolSteps 到了就停，并说清是步数上限', async () => {
+    const { session, store } = harness({ rules: [threeCallRule()], maxToolSteps: 2 });
+
+    const events = await collect(session, '三连');
+
+    expect(resultsOf(events)).toHaveLength(2);
+    expect(store.listElements()).toHaveLength(9);
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'max_steps' });
+  });
+
+  it('没超上限时步数不影响正常收尾', async () => {
+    const { session } = harness({ rules: [threeCallRule()], maxToolSteps: 8 });
+
+    const events = await collect(session, '三连');
+
+    expect(resultsOf(events)).toHaveLength(3);
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'complete' });
+  });
+});
+
+/* ========================================================== 执行历史 ==== */
+
+describe('执行历史', () => {
+  it('历史里有一条 record，指令/工具调用/patch/状态都在', async () => {
+    const { session } = harness();
+    await collect(session, '帮我画个流程图');
+
+    const history = session.getHistory();
+    expect(history).toHaveLength(1);
+
+    const record = history[0]!;
+    expect(record.instruction).toBe('帮我画个流程图');
+    expect(record.status).toBe('done');
+    expect(record.toolCalls).toHaveLength(1);
+    expect(record.toolCalls[0]!.name).toBe('create_elements');
+    expect(record.toolCalls[0]!.status).toBe('succeeded');
+    expect(record.patches).toHaveLength(1);
+    // 时间戳是 ISO 字符串不是 Date —— 要能 JSON 序列化后原样恢复（操作日志要落盘）
+    expect(typeof record.startedAt).toBe('string');
+    expect(typeof record.finishedAt).toBe('string');
+    expect(Number.isNaN(Date.parse(record.startedAt))).toBe(false);
+    expect(Number.isNaN(Date.parse(record.finishedAt!))).toBe(false);
+  });
+
+  it('patch 上带着是哪次工具调用改的（UI 才连得起来）', async () => {
+    const { session } = harness();
+    const events = await collect(session, '帮我画个流程图');
+
+    const call = callsOf(events)[0]!;
+    expect(patchesOf(events)[0]!.toolCallId).toBe(call.call.id);
+  });
+
+  it('plan 模式下计划步骤也进了历史', async () => {
+    const { session } = harness({ mode: 'plan_then_execute' });
+    await collect(session, '帮我画个流程图');
+
+    const plan = session.getHistory()[0]!.plan;
+    expect(plan).toBeDefined();
+    expect(plan!.map((s) => s.text)).toEqual(['搭主干：开始 / 判断 / 结束', '用连线串起来', '把判断分支标上']);
+  });
+
+  it('两次 send 的历史累积成两条，消息也接着往后长', async () => {
+    const { session } = harness();
+
+    await collect(session, '帮我画个流程图');
+    await collect(session, '画布上有什么？');
+
+    expect(session.getHistory()).toHaveLength(2);
+    expect(session.getMessages()[0]).toEqual({ role: 'user', content: '帮我画个流程图' });
+  });
+
+  it('整轮被用户拒掉时记录状态是 rejected', async () => {
+    const { session } = harness({
+      mode: 'plan_then_execute',
+      rules: [wipeRule()],
+      tools: (r) => r.register(makeWipeTool()),
+    });
+
+    await collectApproving(session, '清空它', [{ kind: 'reject', actionId: 'pending-1' }]);
+
+    expect(session.getHistory()[0]!.status).toBe('rejected');
+  });
+
+  it('中止的那一轮也在历史里，状态是 aborted', async () => {
+    const { session } = harness();
+
+    for await (const ev of session.send('帮我画个流程图')) {
+      if (ev.type === 'status' && ev.status === 'thinking') session.abort();
+    }
+
+    expect(session.getHistory()[0]!.status).toBe('aborted');
+  });
+});
+
+/* ========================================================== 事件顺序 ==== */
+
+describe('事件顺序', () => {
+  it('thinking → 工具 → 结果 → done', async () => {
+    const { session } = harness();
+    const events = await collect(session, '帮我画个流程图');
+
+    const types = typesOf(events);
+    expect(types[0]).toBe('status');
+    expect(types.indexOf('tool_result')).toBeLessThan(types.lastIndexOf('text_delta'));
+    expect(types[types.length - 1]).toBe('done');
+  });
+
+  it('calling_tool 状态不会连着出两次', async () => {
+    const { session } = harness();
+    const events = await collect(session, '帮我画个流程图');
+
+    const statuses = events.flatMap((e) => (e.type === 'status' ? [e.status] : []));
+    for (let i = 1; i < statuses.length; i += 1) {
+      expect(statuses[i] === 'calling_tool' && statuses[i - 1] === 'calling_tool').toBe(false);
+    }
+  });
+
+  it('第二轮真的重新看了画布（上下文里有刚建的元素）', async () => {
+    const { session } = harness();
+    const events = await collect(session, '帮我画个流程图');
+
+    // 收尾那句是读了真实工具结果之后说的
+    const text = events.flatMap((e) => (e.type === 'text_delta' ? [e.text] : [])).join('');
+    expect(text).toContain('已创建 5 个元素');
+  });
+});

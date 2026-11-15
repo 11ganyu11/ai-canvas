@@ -1,0 +1,344 @@
+# 契约文档 · v1（冻结）
+
+> 这份文档和 `src/types/canvas.ts`、`src/agent/protocol.ts` 一起构成三条并行线的唯一约定。
+> **改任何一个字段，都要同步改这三个地方 + 群里说一句。**
+
+---
+
+## 1. 依赖方向
+
+```
+protocol.ts  ──>  canvas.ts  ──>  (无)
+```
+
+- `canvas.ts` 不许 import `protocol.ts`，不许 import React / fetch / store 实现。
+- 谁都不许 import 别人未导出的内部文件。
+- 三条线的代码只能通过这两个文件定义的接口互相看见。
+
+---
+
+## 2. 语义约定（这是防翻车的核心）
+
+> ①～⑤ 是 v1 冻结时就有的。**⑥～⑨ 是 v1.1 增补**（同一天补的）——
+> 每一条都是「不写下来，三个人一定会做出三个版本」的那种坑。
+> 变更记录见文末 §8。
+
+### ① 坐标：`x / y` 是包围盒左上角，世界坐标
+
+```
+screen = (world + viewport.xy) * viewport.zoom
+```
+
+- 存进 doc 的永远是**世界坐标**，屏幕换算只发生在渲染层。
+- 旋转元素绕**中心**，`rotation` 单位是度，顺时针。
+- 连线没有 `x/y/width/height` —— 几何由 `from` / `to` 两个端点决定。
+  需要它的位置时调 `getElementBounds(connector, lookup)`，**不要自己算**。
+
+> **翻车场景**：`arrange_elements` 按中心点算，渲染层按左上角画 → 全部偏移半个宽高。
+
+### ② ID：只有 CanvasStore 能生成最终 ID
+
+- 工具不生成 ID。批量创建时用批内临时引用：
+
+```jsonc
+// create_elements 的入参
+[
+  { "ref": "n1", "type": "shape", "shape": "rect", "text": "开始", "x": 100, "y": 100, "width": 160, "height": 60 },
+  { "ref": "n2", "type": "shape", "shape": "rect", "text": "结束", "x": 100, "y": 300, "width": 160, "height": 60 },
+  { "type": "connector", "from": { "ref": "n1" }, "to": { "ref": "n2" }, "routing": "orthogonal" }
+]
+```
+
+- `ref` 只在**同一批**内有效。跨批引用必须用真实 `id`。
+- store 解析 `ref` 失败 → 抛 `UNRESOLVED_REF`，整批回滚，不留半成品。
+
+> **翻车场景**：工具自己 `crypto.randomUUID()`，和 store 生成的 ID 冲突 → 元素重复。
+
+### ③ 校验：两层都要有，谁都不许假设对方拦住了
+
+| 层 | 负责什么 | 例子 |
+|---|---|---|
+| **工具层**（B） | 业务校验 | 文本非空、数量 ≤ 50、坐标在 ±100000 内 |
+| **Store 层**（A） | 结构校验 | ID 不重复、ref 能解析、type 合法、数值是有限数 |
+
+- 工具层失败 → 返回 `{ ok: false, error }`，错误信息**回给模型**让它自己改。
+- Store 层失败 → 抛 `CanvasStoreError`，工具层必须 catch 并转成失败的 `ToolResult`。
+- **任何异常都不许冒泡到界面。**
+
+### ④ 状态：只有 store 能改状态
+
+```
+工具.execute()  ──调用──>  store.createElements()  ──返回──>  CanvasPatch
+```
+
+- 工具**不许**直接改 doc、不许改元素对象、不许维护自己的撤销栈。
+- 撤销栈、操作日志、`patch.source` 由 store 统一负责。
+- 工具拿到 patch 后原样放进 `ToolResult.patch` 返回，不做二次加工。
+
+> **翻车场景**：A 的 store 和 B 的工具各维护一套历史 → 撤销只能撤用户操作，撤不掉 Agent 的。
+
+### ⑤ 时序：一切改动都是 patch，并发以 store 调用顺序为准
+
+- 所有写方法返回 `CanvasPatch`，里面是**可逆的**原子操作。
+- `add` / `remove` 都带完整元素快照，`update` 存改前改后整元素 → 撤销 = 倒序取反，不需要额外信息。
+- 界面渲染的是 patch，不是「重新读一遍全量」。
+- Agent 改到一半用户拖了元素：不锁，后写的赢，两条 patch 都进日志。
+
+---
+
+### ⑥ 布局算法住在契约层，store 只负责编排（v1.1）
+
+大模型算不准绝对像素坐标 —— 这是 tldraw / excalidraw-agent 共同踩过的坑。
+所以 `CreateElementSpec` 支持**相对定位**：
+
+```jsonc
+{ "ref": "n2", "type": "shape", "text": "记住我", "relativeTo": { "ref": "n1" }, "direction": "below" }
+```
+
+- 给了 `relativeTo` 就**以它为准，同一条 spec 里的 `x` / `y` 被忽略**。
+  不要让「两个都给了」变成一个要靠猜的歧义。
+- `direction`：`below`（默认）/ `above` / `right` / `left` / `inside`。
+  `below`/`above` **水平居中**对齐锚点，`right`/`left` **垂直居中** —— 上下排的节点按左边缘对齐会显得歪。
+- `gap` 省略时用 `DEFAULT_RELATIVE_GAP = 40`；`inside` 忽略 gap。
+- 坐标由 `resolveRelativePosition(anchorBounds, size, direction, gap)` 这个**纯函数**算，
+  它在 `canvas.ts` 里，和 `endpointPoint` 同构。
+- **store 不持有布局规则**：它只负责「把 `relativeTo` 解析成锚点 bounds，然后调那个纯函数」。
+  这样布局算法可单测（输入 bounds 断言坐标），store 也不会越来越胖。
+
+> **翻车场景**：B 在 `arrange_elements` 里自己实现一套「放下方」，A 在 store 里实现另一套 →
+> 同一句指令在两条路径上落点不一样。
+
+**顺带冻结的判定**：`boundsIntersect(a, b)` 是**闭区间** —— 边正好相切算相交。
+理由是它必须和 `boundsDistance()` 对齐（相切返回 0），否则「查视口内的元素」和「算间距」
+会在边界上给出矛盾答案。`queryElements({ within })` 和 P1「发现重叠元素」都只认这一个函数。
+
+### ⑦ 写方法分三类，`applyPatch` 不记日志（v1.1）
+
+原契约写「所有写方法都必须返回 `CanvasPatch` 并记进撤销栈」，但 `applyPatch` 返回 `void` —— **自相矛盾**。冻结成：
+
+| 类别 | 方法 | 返回 patch？ | 进撤销栈 / 日志？ |
+|---|---|---|---|
+| **元素写** | `createElements` / `updateElements` / `deleteElements` | ✅ | ✅ |
+| **底层原语** | `applyPatch` | ❌ | ❌ |
+| **UI 状态与环境** | `setSelection` / `setViewport`(新) / `setActor`(新) | ❌ | ❌ |
+
+- `undo()` 内部就是 `applyPatch(invertPatch(最后一条))`。
+  **它要是也记日志，undo 会把自己推回撤销栈 → 无限循环。**
+- 用户按 `Cmd+Z` 时，预期只有画布**内容**回到过去，不该把选中态和视口一起倒回去。
+- `setViewport` 是**原契约漏掉的**：`doc.viewport` 有字段却没有任何方法能写它，
+  而视口属于 doc、要持久化 —— A 第一天做平移画布就会撞上这个洞。
+
+### ⑧ 尺寸默认值冻结，文本高度不由 store 算（v1.1）
+
+```ts
+ELEMENT_SIZE_DEFAULTS = { text: 320×40, shape: 160×60, note: 200×120, connector: 0×0 }
+```
+
+- 模型经常只说「加一个开始节点」而不给 `width` / `height`。不冻结的话，
+  A 的 store 和 B 的工具会各给一套默认值 → 同一张画布上出现两种尺寸的同类元素。
+- **`text` 的 height 不是 store 算的。** 真实高度要靠字体度量（DOM / Canvas `measureText`），
+  而 store 是纯数据层，不该为了量文字去依赖 jsdom。约定：
+  1. 创建时调用方给 height，省略用 `ELEMENT_SIZE_DEFAULTS.text`；
+  2. 渲染层测出真实高度后，通过 `updateElements()` 回写 ——
+     所以「文字换行把框撑高」也是一次**可撤销**的 patch。
+- `z` 省略时 store 取「当前最大 z + 1」。**不要拿数组下标当 z** ——
+  fixture 里的 z 是 `0,1,2,10,11,12,20`，留间隔就是为了删元素时别的元素层级不跟着变。
+
+### ⑨ `CYCLE_DETECTED` 到底禁的是什么（v1.1）
+
+**禁止：连线的端点指向另一条连线。**
+
+因为连线的几何是**派生的** —— `endpointPoint()` 需要一个有真实 `x/y` 的目标。
+指向连线会让它走到 `if (!target || isConnector(target)) return { x: 0, y: 0 }`，
+也就是**静默产出 (0,0) 的错误几何**：线飞到左上角，而且不报任何错。与其渲染出鬼影，不如写入前拒掉。
+
+⚠️ **别误报：元素级的环是合法的。** `A→B→A`、`A→B→C→A` 都是正常画法 ——
+流程图的重试回边、状态机的循环就该这样画。`CYCLE_DETECTED` **只管「端点是不是连线」**。
+
+---
+
+## 3. 三条线的边界
+
+| | A · 画布工程 | B · Agent 工程 | C · 产品与安全 |
+|---|---|---|---|
+| **能写** | `src/canvas/**` | `src/agent/runtime/**`<br>`src/agent/tools/**`<br>`src/agent/context/**` | `src/ui/**`<br>`docs/**` |
+| **只能读** | `protocol.ts` | `canvas.ts`（类型） | 两个契约文件 |
+| **不许碰** | Agent 内部实现 | store 内部实现 | Runtime / store 内部 |
+| **实现** | `CanvasStoreApi` | `AgentRuntime`<br>`ToolRegistry`<br>`ContextBuilder` | 消费 `AgentEvent` + `CanvasPatch` |
+
+**C 的界面只认两个东西：`AgentEvent` 流 和 `CanvasPatch`。** 不认识 OpenAI，也不认识 Zustand。
+
+---
+
+## 4. 集成节奏
+
+| 时间 | 做什么 |
+|---|---|
+| **第 1 周周五** | **端到端跑通**：点「让 Agent 加个矩形」→ Mock 返回 tool call → 画布真的多一个矩形 |
+| 每 2 天 | 推一次 main。谁弄坏谁当场修，不许留过夜 |
+| 每周五 | 按验收标准走一遍：创建 → 提问 → 改画布 → 撤销 |
+| 第 3 周起 | Mock 换真实模型。链路已通，只换适配器，不重构 |
+
+> 这个项目最常见的死法是「三个人各写各的，第三周硬拼」。
+> 上面这张表就是防它的。
+
+---
+
+## 5. 共享测试数据
+
+| 文件 | 用途 |
+|---|---|
+| `fixtures/sample-canvas.json` | 7 个元素的样例画布（3 图形 + 2 连线 + 1 标题 + 1 便签） |
+| `fixtures/expected-digests.json` | 上面那份画布的派生事实：bounds、degree、孤立元素、并集范围 |
+
+**三个人对着同一份数据调试。** 第二周之前，所有语义分歧都会在这里暴露。
+
+`expected-digests.json` 里还有 7 条建议测试用例，直接抄进你们各自的测试文件。
+
+---
+
+## 6. 已冻结 / 待定
+
+**已冻结（v1）**
+- 元素类型：`text` / `shape` / `note` / `connector`
+- 坐标语义、ID 生成权、校验分层、状态归属、patch 可逆性
+- 工具协议形状（`ToolDefinition` / `ToolCall` / `ToolResult` / `ToolError`）
+- 事件流形状（`AgentEvent`）
+
+**已冻结（v1.1 · 2026-11-15 增补）**
+- `CreateElementSpec.relativeTo` / `direction` / `gap` + `resolveRelativePosition()`
+- `boundsIntersect()`（闭区间语义）
+- `ELEMENT_SIZE_DEFAULTS`
+- `CanvasStoreApi.setViewport()` / `setActor()` / `getActor()`
+- `CanvasPatch.actor?`
+- `CanvasStoreErrorCode`（独立导出）+ `CYCLE_DETECTED` 的精确定义
+- 写方法三类划分（元素写 / `applyPatch` 原语 / UI 状态）
+
+**待定（v2 再讨论，先按现在写）**
+- `image` 元素类型 —— 接口已留好，加一个成员即可，但需要先定资源存储方案
+- 多人协作（P1）—— `meta.createdBy` / `patch.actor` 已经预留，缺的是后端
+- 语义检索 —— `ElementRetriever` 接口已留，P0 先用 `keyword`
+
+---
+
+## 7. 给三个人的第一件事
+
+| | 任务 | 验证方式 |
+|---|---|---|
+| **A** | 实现 `CanvasStoreApi`（先内存版，不接 IndexedDB） | 跑通 `expected-digests.json` 里的撤销测试 | ✅ **已完成**（`src/canvas/store.ts` + 84 个测试） |
+| **B** | 实现 `ToolRegistry` + `MockRuntime` + 第一个工具 `create_elements` | Mock 返回 tool call → patch 真的改了 store | ✅ **已完成**（含 `ContextBuilder` 与 `AgentSession`，见 §8 v1.3） |
+| **C** | 用 `sample-canvas.json` 静态渲染出元素列表和对话面板（不接逻辑） | 页面能看到 7 个元素的名称和类型 |
+
+**三个人的验收点都在 `fixtures/expected-digests.json` 里有对应用例。** 这就是「共享 ground truth」的意思。
+
+---
+
+## 8. 变更记录
+
+> 规则：接口文件改一行就要在群里说一句，并且在这里留一条。
+> 格式：`日期 · 改了什么 · 为什么 · 影响谁`。
+
+### v1.1 · 2026-11-15
+
+| # | 改动 | 为什么 | 影响谁 |
+|---|---|---|---|
+| 1 | `CreateElementSpec` 加 `relativeTo` / `direction` / `gap`；新增 `RelativeDirection` / `DEFAULT_RELATIVE_GAP` / `resolveRelativePosition()` | 模型算不准绝对坐标，要能说「放在 s2 下方」 | **B**：`arrange_elements` 和 `create_elements` 多一条相对定位路径 |
+| 2 | 新增 `boundsIntersect()` | 重叠判定原来没有，A 的视口查询和 P1 的重复内容检测都会各写一版 | **A**：`queryElements({ within })` 用它；**B**：P1 检测也用 |
+| 3 | `CanvasStoreApi` 加 `setViewport()` / `setActor()` / `getActor()` | 原契约漏了写 `doc.viewport` 的方法，A 第一天就会撞上 | **A**：要实现；**C**：平移画布后调它持久化 |
+| 4 | `CanvasPatch` 加 `actor?: ActorId` | P1「区分用户与 Agent」要的是「哪个用户」，`source` 只有三档太粗 | **A**：写 patch 时顺手填；**C**：日志面板按它分组 |
+| 5 | 写方法拆成三类，明确 **`applyPatch` 不记日志** | 原注释说「所有写方法都返回 patch 并记日志」，但 `applyPatch` 返回 void —— 自相矛盾。而且它若记日志，`undo()` 会无限循环 | **A**：实现时严格照此；**B**：工具只用三个元素写方法 |
+| 6 | 新增 `ELEMENT_SIZE_DEFAULTS` | store 和工具各给一套默认尺寸 → 同类元素两种大小 | **A** + **B** 都读它，不许自己定 |
+| 7 | 修正 `TextElement.height` 注释 | 原文写「store 可自动撑高」是错的，会诱导 A 在 store 里做 DOM 文本测量 | **A**：store **不**量文字；**C**：渲染层测完回写 |
+| 8 | 抽出 `CanvasStoreErrorCode`，逐码注释，明确 `CYCLE_DETECTED` = 端点指向连线 | `endpointPoint()` 遇到连线目标会**静默返回 (0,0)**，画出飞到左上角的鬼影线 | **A**：写入前拒绝；**B**：catch 后转成给模型的纠正建议 |
+| 9 | 冻结 `z` 分配策略（省略 = 最大 z + 1） | 有人会拿数组下标当 z，删元素时层级全乱 | **A** + **B** |
+
+**已补测试**：`src/types/canvas.geometry.test.ts`（18 个）。
+覆盖五个方向 + 显式/零 gap + `inside` 忽略 gap + 纯函数性质（不改参数、结果与锚点不相交）+ `boundsIntersect` 的相切/包含/分离/对称。
+
+**当前测试与检查状态**：`npx vitest run` → **37 passed**（契约 19 + 几何 18）；`npx tsc --noEmit` → **exit 0**。
+
+### v1.2 · 2026-11-15
+
+| # | 改动 | 为什么 | 影响谁 |
+|---|---|---|---|
+| 10 | 新增 `npm run verify` = `typecheck && test` | **教训**：`vitest` 用 esbuild 只剥类型、不做类型检查 —— 83 个测试全绿的同时 `tsc` 报了 **41 个类型错误**。两个都必须跑 | **全员**：PR 前跑 `npm run verify`，别只跑 `npm test` |
+| 11 | `store.ts` 里 `isPlainObject` 不再当类型谓词用，新增 `assertPlainObject()` | 它的签名是 `v is Record<string, unknown>`，会把 `EndpointSpec` / `ElementQuery` 收窄成 `T & Record<string, unknown>`；于是 `'x' in spec` 的收窄退化成 `Record<'y', unknown>` 的交叉，属性推断全糊 —— 6 个类型错误由此而来。另外 `if ('x' in s \|\| 'y' in s)` 这种写法同样会糊，只能查一个字段 | **A** + **B**：写校验代码时注意 |
+
+**新增实现**：`src/canvas/store.ts` —— `createCanvasStore(options?)`，内存版，未接 IndexedDB。含 CRUD、选中态、视口、actor、撤销栈、操作日志、`queryElements`、`applyPatch`。
+**新增测试 84 个**（`src/canvas/store.test.ts`）：createElements（含 relativeTo 一批）/ updateElements / deleteElements（含级联删连线）/ undo / applyPatch / queryElements（对着共享 fixture）/ 选中态·视口·actor / 读接口与不可变约定。
+
+**当前测试与检查状态**：`npm run verify` → **121 passed**（契约 19 + 几何 18 + store 84）；`tsc` **exit 0**。
+
+**这一轮抓到的三个真 bug**（都是变异测试和类型检查抓的，不是看代码看出来的）：
+
+1. **`boundsIntersect` 的相切测试是半个假的。** 它内部四个比较各管一个方向，原测试只覆盖了「b 在右下」，所以把 ①`a.x <= b.x + b.width` 和 ③`a.y <= b.y + b.height` 改成开区间（`<`）测试照样全绿 —— 左上相切会静默判成不相交。已补四个方向 + 两个对角相切，重跑变异测试 4/4 全抓住。
+2. **83 个测试全绿掩盖了 41 个类型错误**（见第 10 条）。
+3. **`isPlainObject` 类型谓词的连带伤害**（见第 11 条）。
+
+> 结论：**"测试全绿"不等于"代码是对的"。** 变异测试（故意改坏实现看测试抓不抓）和 `tsc` 是两把独立的尺子，都要用。
+
+### v1.3 · 2026-11-15 · 端到端第一根线打通
+
+**目标**：点一下 → Mock 返回 tool call → 画布真的变。现在已经能跑。
+
+| # | 改动 | 为什么 | 影响谁 |
+|---|---|---|---|
+| 12 | `ToolErrorCode` 补 `'UNRESOLVED_REF'` 和 `'CYCLE_DETECTED'`；新增 `TOOL_ERROR_CODES` 常量与 `isToolErrorCode()`；`failFromError` 不再盲 cast | store 的 5 个错误码原来只有 3 个能对上工具协议，另外 2 个会被压成 `INTERNAL` —— 模型收到「内部错误」就完全不知道该改什么。**盲 cast 更糟**：任何带 `code` 字段的异常都能冒充合法错误码一路传到模型面前 | **A** + **B**：catch 后交给 `failFromError` 就能保留原始码 |
+| 13 | 新增 `ValidationIssue { path, message, code? }`，`ValidationResult` 的失败分支改用它 | 原来错误项只有 `path` / `message`，于是 `EMPTY_TEXT` / `OUT_OF_BOUNDS` / `LIMIT_EXCEEDED` 这三个业务码**永远产不出来，是死码** —— 界面只能看到笼统的「参数不合法」 | **B**：写工具的 `validate` 时带上 `code`；**C**：按 code 分色提示 |
+| 14 | 新增 `src/agent/session.ts`（`createAgentSession`），`protocol.ts` **未改** | **契约缺口**：`AgentRunInput` 里既没有 store 也没有 registry，但 `AgentEvent` 里既有 `tool_call` 又有 `tool_result` —— 「谁来执行工具」原来谁都不负责。session 持有 registry + store + builder，把工具结果塞回 `messages` 再进 `runtime.run()`，对上 `maxToolSteps` | **C**：界面只跟 session 打交道，不用自己串 runtime 和 registry |
+
+**新增实现**（全部有测试）：
+- `src/agent/tools/registry.ts` —— `createToolRegistry()`。注册期挡掉空 name / 空 description / 非 object schema；重名抛错；`toModelSpec()` 只吐 name/description/parameters。
+- `src/agent/tools/create-elements.ts` —— 第一个工具。整批创建是**一次 patch**，所以 `requiresConfirmation: false`（一键就能整批撤销；每建一个弹窗会毁掉「一句话生成流程图」的体验）。破坏性的 `delete_elements` 才必须确认。
+- `src/agent/context/builder.ts` —— `createContextBuilder()`。五档裁剪 `selected → connected → viewport → keyword → rest`；**只有 selected 档无视预算**（用户选中的东西必须在上下文里）；`textDigest` 只概括真正注入的元素（被裁的内容不许从摘要漏出去）。
+- `src/agent/runtime/mock.ts` —— `createMockRuntime()`。三条规则（流程图 / 记便签 / 讲画布），`plan` 只在 `plan_then_execute` 模式发。
+- `src/agent/session.ts` —— 端到端循环。**审批是真的停下来**：`send()` 发完 `done(awaiting_approval)` 就结束，`resolveApproval()` 才开下一段，界面不用握着一个跨分钟挂起的 async iterator。工具失败/Agent 崩溃都只记进历史，画布不受影响。
+
+**当前测试与检查状态**：`npm run verify` → **297 passed / 8 个文件**；`tsc` **exit 0**。
+分布：几何 18 / 契约 19 / store 84 / registry 32 / builder 42 / create-elements 45 / mock 26 / session 31。
+
+**这一轮抓到的两个真 bug**（都不是读代码读出来的）：
+
+1. **store 的错误信息在跟模型「鸡同鸭讲」。** 模型发的是 `ref: 'c0'`，store 报的是解析后的真实 id `c-1`，模型接不上话、无法自我纠正。已改成 `${ref}（本批新建，真实 id ${id}）`。
+   > 对应 Anthropic 那条建议：**返回语义，别返回 arbitrary ID。**
+2. **两处中止检查，其中一处在真实场景下是唯一防线。** 12 个变异跑第一遍只抓住 10 个，漏的两个都和「用户按停止」有关。查下去发现：`drive()` 做剩余调用的循环里有中止检查（`session.ts:314`），把 `invokeCall()` 开头那行挡住了 —— 但**「审批恢复」那条路径没有自己的检查**，全靠 `invokeCall` 兜。也就是说：用户等审批时按了停止，之后批准按钮的回调晚了一帧到达，破坏性工具**本来会执行**。
+   > 已补 3 个测试：Runtime 不听话地继续推事件时 session 自己停止消费 / 一轮里第一个工具执行期间按停止则后面那个不许跑 / 审批挂起期间按停止则事后批准也不执行。重跑 **12/12 全抓住**。
+
+**教训（第三条了）**：变异测试「没抓住」有两种可能 —— 测试太弱，**或者那个检查本来就是死代码**。要查清楚是哪一种再动手：这一轮的第 2 条属于「检查不是死的，只是被另一条路径挡住了，而那条路径没测」。
+
+### v1.4 · 2026-11-15 · 五个工具补齐
+
+课程要求「≥3 个工具」，我们现在有 5 个。全部走同一套协议（`validate` → `execute` → `ToolResult`），全部注册在**一个装配点**上。
+
+| 工具 | 干什么 | risk | 二次确认 | 为什么这么定 |
+|---|---|---|---|---|
+| `create_elements` | 建元素（含连线），支持 `relativeTo` 相对摆放和 `ref` 批内互指 | medium | ❌ | 整批是**一次 patch**，一键就能整批撤销。每建一个弹窗会毁掉「一句话生成流程图」的体验 |
+| `update_elements` | 改属性 | medium | ❌ | update 的 patch 存 before/after 全量快照，撤销是**精确还原**，不需要拦 |
+| `connect_elements` | 把**已有**元素连起来 | low | ❌ | 只加连线，不删东西 |
+| `arrange_elements` | 整理布局（row / column / grid） | low | ❌ | 只改坐标，不删不建 |
+| `delete_elements` | 删元素（连带删挂在上面的连线） | **high** | ✅ | **东西从画布上消失的惊吓是撤不回来的** —— 它不能靠一键撤销兜底 |
+
+**装配点**：`src/agent/tools/index.ts` 的 `ALL_TOOLS` / `TOOL_NAMES` / `createDefaultToolRegistry()`。
+`createToolRegistry()` 本身**不硬编码任何工具**（新增工具不该去改 registry），所以「我们到底有哪些工具」这件事需要一个明确的家 —— 就是这里。app 只 import 它，测试只 import 它，文档里说的「5 个工具」也是它。
+
+| # | 改动 | 为什么 | 影响谁 |
+|---|---|---|---|
+| 15 | `JsonSchemaProperty` 新增可选字段 `additionalProperties?: boolean` | `update_elements` 的 `patch` **天生是开放对象**（合法字段随元素类型变化），schema 里列不全。声明成封闭会让严格的客户端拒掉模型完全正确的输出。 | **B**：写开放对象的 schema 时用它；**A**：不用管 |
+
+**这一批工具的设计要点**（都是为了让模型少犯错）：
+
+- **`connect_elements` 存在的唯一理由**：接住「把连线连到另一条连线上」。这个错在数据层是**静默的** —— `endpointPoint()` 碰到连线目标返回 `(0,0)`，画布左上角冒出一条飞到角落的鬼影线，没有任何报错。工具层必须提前拒掉，并说清「连线只能连到形状、便签或文本上」。
+- **`update_elements` 主要在翻译模型的常见笔误**：把 `color` 写在 patch 顶层 → 回「你大概想写：`style: { color: "#1f2937" }`」；给连线改 `text` → 回「连线上想显示文字请用 `label`」。**报错要写「怎么改」，不是写「不允许」。**
+- **认识不了的字段一律报错，绝不静默忽略** —— 静默忽略等于骗模型说「改成功了」。
+- **`arrange_elements` 不产生空改动**：只对真的动了坐标的元素发 `update`。否则撤销栈会塞满假记录，「移动了 N 个」这句话也会变成假话。
+- **`arrange_elements` 的「阅读顺序」**：y 差在 24px 内算同一行，行内按 x 排。两个并排的框 y 差 3px 很常见，那种情况下用户的心里顺序是「从左到右」，不是「上面那个先」。
+- **`LIMIT_EXCEEDED` 一律在逐条校验之前返回** —— 否则 51 条会被「第 3 条 id 不存在」抢先报出来，模型改不到点子上。
+
+**当前测试与检查状态**：`npm run verify` → **465 passed / 13 个文件**；`tsc` **exit 0**。
+分布：几何 18 / 契约 19 / store 84 / registry 32 / tools-index 15 / create-elements 45 / update-elements 43 / delete-elements 28 / connect-elements 35 / arrange-elements 47 / builder 42 / mock 26 / session 31。
+
+**变异测试：14/14 全抓住。** 覆盖：delete 不查存在性 / 不算级联 / source 写死 agent；update 静默忽略未知字段 / 不查重复；connect 不拦连线连连线 / 不拦自环 / 不查重复 / anchor 丢掉；arrange 把连线当几何元素 / 发空改动 / 阅读顺序退化成 y-then-x / grid 行列尺寸当成 0 / 忽略 origin。
+
+> 这一轮有 3 个变异第一遍报「没抓住」，查下去发现是**脚本的查找字符串写错了**，变异根本没应用上。
+> 和 v1.3 那次一样：**「没抓住」先别改测试，先确认变异真的生效了。**
+
