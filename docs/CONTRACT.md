@@ -392,3 +392,23 @@ ELEMENT_SIZE_DEFAULTS = { text: 320×40, shape: 160×60, note: 200×120, connect
 **环境坑**：`vite@8` 与 `vitest@2.1.9` 的 peer（`vite@^5`）冲突，必须装 `vite@^5.4` + `@vitejs/plugin-react@^4`。
 **Vite 绑的是 IPv6 `::1`** —— 判断 dev server 活没活要用 `http://localhost:5173/`，用 `127.0.0.1` 会 connection refused（`curl` exit 7）。
 
+### v1.6 · 2026-11-15 · 排版修正（文字和线段不再打架）
+
+用户反馈「排版不美观，注意有没有串在一起的文字和线段」，实机截图逐个查出来的两个**真缺陷**：
+
+| # | 缺陷 | 根因 | 修法 |
+|---|---|---|---|
+| 18 | **菱形完全没有框** —— `凭证有效？` 在白画布上只剩一行字 | `.cv-diamond-fill` 用 CSS `clip-path: polygon(50% 0,100% 50%,50% 100%,0 50%)` 在白底 div 上裁菱形。**`clip-path` 会把 `border` 一起裁掉** —— 160×80 的菱形四角被切后，2px 的边框只在四条边的中点残留几个像素，等于没有框 | 改成 SVG `<polygon points="50,1 99,50 50,99 1,50">` + `vectorEffect="non-scaling-stroke"`。CSS 里保留 `.cv-diamond` 而不是 `.cv-diamond-fill` |
+| 19 | **连线标签压在线上**，而且竖线的标签会躺倒 | 标签用 `<textPath href="#rail">` 排在线上 —— 文字会**沿线的方向旋转**，线又正好从字中间穿过去 | 新增 `connectorLabelPoint(from, to, offset = 12)`（在契约层 `src/canvas/connector-path.ts`，和 `connectorPath` 同构的纯函数）：取两点中点**朝线的侧方推出去** offset，竖线往右、横线往上。标签改成普通 `<text>`；再加 `.cv-connector-label { paint-order: stroke; stroke: #fff; stroke-width: 4px }` —— **白色描边垫在字底下，线从字后面过也被「挖空」** |
+
+**顺带**：箭头 `<marker>` 加 `markerUnits="userSpaceOnUse"`（原来按 `strokeWidth` 缩放，线一粗箭头就跟着变大）；对话面板的三个示例提示从「一段话用 `/` 分隔」改成**各自一个可点的 chip**（320px 宽的侧栏里原来会断在词中间，「记得改密 / 码」）。
+
+**为什么 `connectorLabelPoint` 放契约层不放 React 组件里**：它是纯几何，输入两个点输出一个点，能脱离浏览器测（7 个用例）。和 `connectorPath`、`endpointPoint` 一样的道理 —— 渲染组件只负责把算好的数画出来。
+
+**改完的实测数字**（`dsh_browser_execute` 量的，不是目测）：菱形 polygon 存在、`getBoundingClientRect` 157×78、`stroke: rgb(148,163,184) / 2px`；连线标签 `是` 的盒子 `x=205..219`，竖线在 `x=200`（线宽 2 → 199..201），**净空 4px，不重叠**；标签纵向落在线的中点。
+
+**当前测试与检查状态**：`npm run verify` → **524 passed / 15 个文件**；`tsc` **exit 0**。
+分布：几何 18 / 契约 19 / viewport 24 / **connector-path 22** / store 97 / registry 32 / tools-index 15 / create-elements 45 / update-elements 43 / delete-elements 28 / connect-elements 35 / arrange-elements 47 / builder 42 / mock 26 / session 31。
+
+**这一节的教训（值得写进项目说明的「经验」章节）**：**「看起来不对」也要当成 bug 查，而且要用数字确认**。我第一版是照着「能跑就行」写的 —— 单测全绿（包括断言 `connectorPath` 返回值的那 15 个），但菱形在真实浏览器里就是不可见的，因为 `clip-path` 裁边框这件事**单测测不到**。反过来，修完之后也不能只凭「截图里看着好点了」就说好了：把 `getBoundingClientRect()` 和 path 端点都量出来，4px 的净空是算出来的，不是看出来的。
+

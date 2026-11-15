@@ -56,3 +56,18 @@ export function connectorPath(from: Point, to: Point, routing: ConnectorRouting 
 
   return `${start} L ${end}`;
 }
+
+/**
+ * 连线标签该画在哪。
+ *
+ * 为什么不直接用 SVG 的 `textPath` 把文字排在线上：文字会**沿着线的方向旋转**。
+ * 竖着的连线一多，整张图的标签全是躺倒的，而且线正好从字中间穿过去。
+ * 所以改成在两点中点的基础上，**朝线的侧方推出去一点**：
+ * 竖着连往右推，横着连往上推 —— 这也是手绘流程图时的习惯。
+ */
+export function connectorLabelPoint(from: Point, to: Point, offset = 12): Point {
+  const x = n((from.x + to.x) / 2);
+  const y = n((from.y + to.y) / 2);
+  const vertical = Math.abs(to.y - from.y) >= Math.abs(to.x - from.x);
+  return vertical ? { x: n(x + offset), y } : { x, y: n(y - offset) };
+}

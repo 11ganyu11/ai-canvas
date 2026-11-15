@@ -15,6 +15,13 @@ import type { CanvasStoreApi } from '../types/canvas';
  */
 let uid = 0;
 
+const SUGGESTIONS = [
+  '画一个登录流程图',
+  '把画布上的元素排整齐',
+  '加一条便签：记得改密码',
+  '这张画布上有什么',
+];
+
 type Block =
   | { kind: 'user'; id: number; text: string }
   | { kind: 'agent'; id: number; text: string }
@@ -159,9 +166,21 @@ export function ChatPanel({ store }: { store: CanvasStoreApi }) {
 
       <div className="chat-log">
         {blocks.length === 0 && (
-          <p className="muted">
-            试试：<em>画一个登录流程图</em> / <em>加一条便签：记得改密码</em> / <em>这张画布上有什么</em>
-          </p>
+          // 每条提示单独一行并且能点。原来三个例子挤成一段用 / 分隔，
+          // 在 320px 宽的侧栏里会断在词中间（「记得改密 / 码」）。
+          <div className="suggest">
+            <p className="muted">试试这几句：</p>
+            {SUGGESTIONS.map((text) => (
+              <button
+                key={text}
+                type="button"
+                className="suggest-chip"
+                onClick={() => setInput(text)}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
         )}
 
         {blocks.map((block) => {

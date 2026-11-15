@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
-import { connectorPath, type ConnectorRouting } from '../canvas/connector-path';
+import { connectorLabelPoint, connectorPath, type ConnectorRouting } from '../canvas/connector-path';
 import { zoomAt } from '../canvas/viewport';
 import {
   endpointPoint,
@@ -180,11 +180,10 @@ export function CanvasView({ store }: CanvasViewProps) {
       <div className="cv-world" style={worldStyle}>
         <svg className="cv-connectors">
           {connectors.map((connector) => {
-            const d = connectorPath(
-              endpointPoint(connector.from, lookup),
-              endpointPoint(connector.to, lookup),
-              connector.routing as ConnectorRouting,
-            );
+            const from = endpointPoint(connector.from, lookup);
+            const to = endpointPoint(connector.to, lookup);
+            const d = connectorPath(from, to, connector.routing as ConnectorRouting);
+            const label = connectorLabelPoint(from, to);
             const active = selected.has(connector.id);
             return (
               <g key={connector.id}>
@@ -199,19 +198,32 @@ export function CanvasView({ store }: CanvasViewProps) {
                   markerEnd="url(#cv-arrow)"
                 />
                 {connector.label !== '' && (
-                  <text className="cv-connector-label" x={0} y={0}>
-                    <textPath href={`#hit-${connector.id}`} startOffset="50%" textAnchor="middle">
-                      {connector.label}
-                    </textPath>
+                  // 标签是普通 <text> 放在线的侧方，不是 textPath。
+                  // 排在线上的话文字会跟着线的方向躺倒，而且线正好从字中间穿过去。
+                  <text
+                    className="cv-connector-label"
+                    x={label.x}
+                    y={label.y}
+                    textAnchor="middle"
+                    dominantBaseline="middle"
+                  >
+                    {connector.label}
                   </text>
                 )}
-                <path id={`hit-${connector.id}`} className="cv-connector-rail" d={d} />
               </g>
             );
           })}
           <defs>
-            <marker id="cv-arrow" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
-              <path d="M 0 0 L 7 3 L 0 6 z" fill="#94a3b8" />
+            <marker
+              id="cv-arrow"
+              markerWidth="9"
+              markerHeight="9"
+              refX="7"
+              refY="4.5"
+              orient="auto"
+              markerUnits="userSpaceOnUse"
+            >
+              <path d="M 0 0 L 7 4.5 L 0 9 z" fill="#94a3b8" />
             </marker>
           </defs>
         </svg>
@@ -251,7 +263,19 @@ export function CanvasView({ store }: CanvasViewProps) {
                 setEditing(el.id);
               }}
             >
-              {el.type === 'shape' && el.shape === 'diamond' && <div className="cv-diamond-fill" />}
+              {el.type === 'shape' && el.shape === 'diamond' && (
+                // 菱形用 SVG 画，不用 CSS clip-path。
+                // clip-path 会把边框一起裁掉 —— 160×80 的菱形四角被切掉后，
+                // 2px 的边框只在四条边的中点残留几个像素，视觉上等于「没有框」。
+                <svg
+                  className="cv-diamond"
+                  viewBox="0 0 100 100"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  <polygon points="50,1 99,50 50,99 1,50" vectorEffect="non-scaling-stroke" />
+                </svg>
+              )}
               <div
                 className="cv-el-text"
                 contentEditable={editing === el.id}

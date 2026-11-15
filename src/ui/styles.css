@@ -224,15 +224,15 @@ code {
   cursor: pointer;
 }
 
-.cv-connector-rail {
-  fill: none;
-  stroke: none;
-  pointer-events: none;
-}
-
 .cv-connector-label {
-  fill: var(--muted);
+  fill: #475569;
   font-size: 12px;
+  font-weight: 500;
+  /* 白色描边垫在文字底下，线即使从字后面过也被「挖空」，不会串在一起。 */
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 4px;
+  stroke-linejoin: round;
 }
 
 /* 元素 ---------------------------------------------------------------- */
@@ -318,16 +318,31 @@ code {
   background: transparent;
 }
 
-.cv-diamond-fill {
+/* 菱形：用 SVG 画。
+   原来是用 CSS clip-path 裁一个白底 div，clip-path 会把 border 一起裁掉 ——
+   160×80 的菱形四角被切后，2px 的边框只在四条边的中点残留几个像素，
+   在白画布上视觉上等于「没有框」。改成 SVG polygon 才有真正的轮廓。 */
+.cv-diamond {
   position: absolute;
   inset: 0;
-  background: #fff;
-  border: 2px solid #94a3b8;
-  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.cv-diamond polygon {
+  fill: #fff;
+  stroke: #94a3b8;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  /* viewBox 会被 preserveAspectRatio="none" 拉伸，不加这个描边会一边粗一边细 */
+  vector-effect: non-scaling-stroke;
 }
 
 .cv-el-shape-diamond .cv-el-text {
   position: relative;
+  /* 菱形里能舒服放字的宽度只有中间那一块，太宽就顶到斜边上了 */
+  max-width: 70%;
 }
 
 /* --------------------------------------------------------------- 对话 ---- */
@@ -338,6 +353,34 @@ code {
   gap: 10px;
   flex: 1;
   min-height: 0;
+}
+
+.suggest {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.suggest .muted {
+  margin: 0 0 2px;
+}
+
+.suggest-chip {
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  color: #334155;
+  cursor: pointer;
+  text-align: left;
+}
+
+.suggest-chip:hover {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+  color: #0f172a;
 }
 
 .chat-log {

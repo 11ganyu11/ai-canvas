@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { connectorPath } from './connector-path';
+import { connectorLabelPoint, connectorPath } from './connector-path';
 
 const FROM = { x: 0, y: 0 };
 
@@ -71,6 +71,44 @@ describe('connectorPath · curve', () => {
 
   it('是三次贝塞尔（C），不是二次（Q）—— 三次才能做出 S 形', () => {
     expect(connectorPath(FROM, { x: 40, y: 90 }, 'curve')).toContain(' C ');
+  });
+});
+
+describe('connectorLabelPoint', () => {
+  it('竖着连 → 标签推到线的右边，不压在线上', () => {
+    expect(connectorLabelPoint({ x: 200, y: 200 }, { x: 200, y: 260 }, 12)).toEqual({ x: 212, y: 230 });
+  });
+
+  it('横着连 → 标签推到线的上方', () => {
+    expect(connectorLabelPoint({ x: 0, y: 100 }, { x: 300, y: 100 }, 12)).toEqual({ x: 150, y: 88 });
+  });
+
+  it('竖着走得多（|dy| >= |dx|）也按竖线处理', () => {
+    expect(connectorLabelPoint({ x: 0, y: 0 }, { x: 20, y: 100 }, 10)).toEqual({ x: 20, y: 50 });
+  });
+
+  it('横着走得多就按横线处理', () => {
+    expect(connectorLabelPoint({ x: 0, y: 0 }, { x: 100, y: 20 }, 10)).toEqual({ x: 50, y: 0 });
+  });
+
+  it('默认偏移是 12', () => {
+    expect(connectorLabelPoint({ x: 0, y: 0 }, { x: 0, y: 100 })).toEqual({ x: 12, y: 50 });
+  });
+
+  it('结果落在两点中点的正侧方（偏移距离就是给定的值）', () => {
+    const from = { x: 40, y: 40 };
+    const to = { x: 40, y: 240 };
+    const point = connectorLabelPoint(from, to, 16);
+    expect(point.y).toBe(140);
+    expect(point.x - 40).toBe(16);
+  });
+
+  it('不修改传入的两个点', () => {
+    const from = { x: 1, y: 2 };
+    const to = { x: 3, y: 4 };
+    connectorLabelPoint(from, to);
+    expect(from).toEqual({ x: 1, y: 2 });
+    expect(to).toEqual({ x: 3, y: 4 });
   });
 });
 
