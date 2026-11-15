@@ -588,3 +588,93 @@ code {
 .log-summary {
   color: var(--muted);
 }
+
+/* ---------------------------------------------------------- 模型设置 ---- */
+
+.model-settings {
+  border-bottom: 1px solid var(--line);
+  padding: 8px 10px;
+}
+
+.model-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.model-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.model-label strong.is-mock {
+  color: #6b7280;
+}
+
+.model-label strong.is-real {
+  color: #1d4ed8;
+}
+
+.model-form {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f9fafb;
+}
+
+.model-mode {
+  display: flex;
+  gap: 14px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.model-mode label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.model-form .field {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.model-form .field > span {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.model-form .field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.model-form code {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: #eef2f7;
+  font-size: 11px;
+}
+
+.model-form .small {
+  font-size: 11px;
+  line-height: 1.5;
+  margin: 6px 0;
+}
+
+.model-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}

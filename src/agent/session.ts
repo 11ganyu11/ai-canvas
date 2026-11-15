@@ -239,11 +239,16 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
         case 'done':
           done = ev.reason;
           break;
-        case 'tool_call':
+        case 'tool_call': {
           calls.push(ev.call);
-          s.record.toolCalls.push(ev.view);
-          yield ev;
+          // Runtime 手里没有注册表，只知道工具名；中文短名（「创建元素」）只有注册表有。
+          // 在这里补上，界面和时间线才不用自己映射一遍。
+          const known = registry.get(ev.call.name);
+          const view = known === undefined ? ev.view : { ...ev.view, title: known.title };
+          s.record.toolCalls.push(view);
+          yield { ...ev, view };
           break;
+        }
         case 'message':
           messages.push(ev.message);
           yield ev;

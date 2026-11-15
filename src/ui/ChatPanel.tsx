@@ -1,10 +1,17 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { createContextBuilder } from '../agent/context/builder';
 import { describePatch, type AgentEvent, type ApprovalDecision, type PendingAction, type PlanStep, type ToolCallView, type ToolResult } from '../agent/protocol';
-import { createMockRuntime } from '../agent/runtime/mock';
 import { createAgentSession, type AgentSession } from '../agent/session';
 import { createDefaultToolRegistry } from '../agent/tools/index';
 import type { CanvasStoreApi } from '../types/canvas';
+import { ModelSettings } from './ModelSettings';
+import {
+  createSwitchableRuntime,
+  loadModelConfig,
+  saveModelConfig,
+  type ModelConfig,
+  type SwitchableRuntime,
+} from './model-config';
 
 /**
  * 一个自增 id。
@@ -78,17 +85,40 @@ function patchCall(blocks: Block[], callId: string, result: ToolResult): Block[]
 }
 
 export function ChatPanel({ store }: { store: CanvasStoreApi }) {
+  const [config, setConfig] = useState<ModelConfig>(() => loadModelConfig());
+  // Runtime 要能读到「最新」的配置，但它只能在挂载时造一次 ——
+  // 所以用一个 ref 兜住配置，切换模型时手动 refresh，会话本身不重建（聊天记录不丢）。
+  //
+  // ⚠️ 这里**必须**写成「ref 为空才造」，不能把赋值塞进 useState 的初始化函数里：
+  // StrictMode 会把初始化函数跑两遍，而 React 只留下其中一次的 session；
+  // 赋值跑两遍的话 runtimeRef 会指向「没被采用的那个 runtime」，
+  // 于是切换模型后 refresh 的是另一个对象，会话还在用旧的 Mock
+  // —— 界面上写着「deepseek-v4-flash」，回答却是 Mock 的固定剧本。
+  const configRef = useRef(config);
+  const runtimeRef = useRef<SwitchableRuntime | null>(null);
+  if (runtimeRef.current === null) {
+    runtimeRef.current = createSwitchableRuntime(() => configRef.current);
+  }
+  const runtime = runtimeRef.current;
+
   const [session] = useState<AgentSession>(() =>
     createAgentSession({
       registry: createDefaultToolRegistry(),
       store,
-      runtime: createMockRuntime(),
+      runtime,
       builder: createContextBuilder(),
       // 默认「自动执行 + 可回滚」：说一句就动，不满意一键撤销。
       // 高风险工具（delete_elements）自己带 requiresConfirmation，仍会停下来问。
       mode: 'auto_with_rollback',
     }),
   );
+
+  function applyConfig(next: ModelConfig): void {
+    configRef.current = next;
+    saveModelConfig(next);
+    runtime.refresh();
+    setConfig(next);
+  }
 
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [plan, setPlan] = useState<PlanStep[]>([]);
@@ -163,6 +193,8 @@ export function ChatPanel({ store }: { store: CanvasStoreApi }) {
   return (
     <section className="panel-section chat">
       <h2>对话</h2>
+
+      <ModelSettings config={config} onSave={applyConfig} />
 
       <div className="chat-log">
         {blocks.length === 0 && (
