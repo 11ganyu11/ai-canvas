@@ -157,6 +157,7 @@ export function buildSystemPrompt(context: CanvasContext): string {
   lines.push('3. 一次改多个相关元素时，把它们放进**同一次**工具调用 —— 那才是用户按一次撤销能整体退掉的一个单位。');
   lines.push('4. 工具报错时，错误信息里写了「哪个字段错了、该改成什么」，照着改再试一次。');
   lines.push('5. 回复用中文，简短。说清楚你改了什么，不要复述工具返回值。');
+  lines.push('6. 用纯文本说话，不要写 Markdown（`**`、`#`、`-` 这些符号会原样显示给用户看）。');
 
   return lines.join('\n');
 }

@@ -410,5 +410,67 @@ ELEMENT_SIZE_DEFAULTS = { text: 320×40, shape: 160×60, note: 200×120, connect
 **当前测试与检查状态**：`npm run verify` → **524 passed / 15 个文件**；`tsc` **exit 0**。
 分布：几何 18 / 契约 19 / viewport 24 / **connector-path 22** / store 97 / registry 32 / tools-index 15 / create-elements 45 / update-elements 43 / delete-elements 28 / connect-elements 35 / arrange-elements 47 / builder 42 / mock 26 / session 31。
 
-**这一节的教训（值得写进项目说明的「经验」章节）**：**「看起来不对」也要当成 bug 查，而且要用数字确认**。我第一版是照着「能跑就行」写的 —— 单测全绿（包括断言 `connectorPath` 返回值的那 15 个），但菱形在真实浏览器里就是不可见的，因为 `clip-path` 裁边框这件事**单测测不到**。反过来，修完之后也不能只凭「截图里看着好点了」就说好了：把 `getBoundingClientRect()` 和 path 端点都量出来，4px 的净空是算出来的，不是看出来的。
+**这一节的教训（值得写进项目说明的「经验」章节）**：**「看起来不对」也要当成 bug 查，而且要用数字确认**。我第一版是照着「能跑就行」写的 —— 单测全绿（包括断言 `connectorPath` 返回值的那 15 个），但菱形在真实浏览器里就是不可见的，因为 `clip-path` 裁边框这件事**单测测不到**。反过来，修完之后也不能只凭「截图里看着好了点」就说好了：把 `getBoundingClientRect()` 和 path 端点都量出来，4px 的净空是算出来的，不是看出来的。
+
+---
+
+### v1.7 · 2026-11-15 · 接入真实大模型（腾讯云 TokenHub）
+
+#### 新增文件
+
+| 文件 | 职责 |
+| --- | --- |
+| `src/agent/runtime/openai.ts` | 第二个 Runtime：OpenAI 兼容的 `chat/completions`（SSE 流式 + tool calling）。**`AgentSession` 一行没改** |
+| `src/agent/runtime/openai.test.ts` | 67 个用例（6 组 + 元素清单一组），全部用假的 `fetchImpl` |
+| `src/ui/model-config.ts` | 模型配置的读写：localStorage 持久化、垃圾数据归一化、按配置造 Runtime |
+| `src/ui/ModelSettings.tsx` | 折叠式设置面板（Mock / 真实模型、模型名、API Key、Base URL） |
+| `src/ui/rich-text.ts` | 气泡里的行内标记解析（`**粗体**` / `` `代码` ``） |
+
+#### 第 20–22 条改动
+
+| # | 改了什么 | 为什么 | 谁要动 |
+| --- | --- | --- | --- |
+| 20 | `src/agent/session.ts` 的 `case 'tool_call'` 用**注册表**里的中文 `title` 覆盖 `ev.view.title` | Runtime 手里没有工具注册表，只能拿工具名占位（`create_elements`）。中文短名（「创建元素」）是注册表的知识。**这正是「工具展示不硬编码在对话组件」的兑现**：Runtime 不认识工具，session 认识 | **B**：新增工具时不用管，注册进 registry 自动生效 |
+| 21 | `src/ui/rich-text.ts` 新增 `parseInline(text): InlineSpan[]` | 模型很爱写 `**重点**`，气泡按纯文本渲染，用户看到一串星号。**提示词里也加了「不要写 Markdown」，但不能指望模型每次都听** —— 认出来才是稳的 | **C**：气泡渲染走 `parseInline` |
+| 22 | `vite.config.ts` 加 `/llm` 代理（`server.proxy` + `preview.proxy`） | **网关对浏览器是 CORS 封锁的**（`POST 0 fetch`）。走 dev proxy 后客户端请求相对路径 `/llm/chat/completions`，key 放在 `Authorization` 头里由代理转发 —— **key 全程不进文件** | 所有人：clone 下来不用配代理也能跑（默认 Mock） |
+
+#### 三个必须记住的坑
+
+**坑 1：`.env` 写不进去（安全策略），所以 key 存 localStorage。**
+写 `.env` 会返回 `BLOCKED by CC Safety Net / Rule: secret.basename.env`，**不能重试、不能换工具绕过**。改成做「模型设置面板」把 key 存在浏览器 localStorage —— **对交付物反而更好**：仓库里没有密钥、评分的人可以填自己的 key，而且直接满足课题 ⭐️2「支持切换模型供应商」。
+
+**坑 2（真 bug）：StrictMode 会让 `useState` 的初始化函数跑两遍。**
+第一版把 `runtimeRef.current = runtime` 写在 `useState` 的初始化函数里。StrictMode 跑两次，React 只留下其中一次的 session —— `runtimeRef` 最后指向了**没被采用的那个 runtime**。现象很迷惑：界面显示「模型：deepseek-v4-flash」，但回答还是 Mock 的固定剧本。
+改法：`const runtimeRef = useRef(null); if (runtimeRef.current === null) { runtimeRef.current = createSwitchableRuntime(...); }` —— **ref 在两次渲染之间是同一个对象，守卫保证只造一次**。
+
+**坑 3（真 bug，也是最有价值的一条）：提示词里从头到尾没有出现过任何元素 id。**
+第一次接真模型，它想用 `relativeTo` 把新节点放在已有节点下面，于是**猜**了一个 id「title」，整批创建失败（`relativeTo 引用了本批不存在的 ref「title」`）。
+**根因不是模型笨**：`buildSystemPrompt` 只写了计数、`textDigest`、选中 id，而 `CanvasContext` 里的 `selected.elements` / `nearby.items[].element` / `tree.roots` 全都是**带 id 的 `ElementDigest`**，一个都没用上。**模型看不见的东西，它就只能编。**
+修法：新增 `digestBody()` + `renderElementList()`，在提示词里插一节「## 画布上的元素」：
+
+```
+## 画布上的元素
+引用已有元素时，用下面方括号里的 id（`[s1]` 就是 s1）。**不要自己编 id 或者名字** —— 编出来的找不到，那一次工具调用会整个失败。
+- [t1] 文本 「用户登录流程」 位置 80,40 尺寸 320×40
+- [s1] 形状 矩形 「开始」 位置 120,140 尺寸 160×60 连着 1 条线
+  - [s2] 形状 菱形 「凭证有效？」 位置 120,260 尺寸 160×80 连着 2 条线
+    - [s3] 形状 矩形 「进入首页」 位置 120,400 尺寸 160×60 连着 1 条线
+- [n1] 便签 「连续失败 3 次锁定账号 15 分钟」 位置 400,260 尺寸 200×120
+```
+
+树用缩进表达层级（根 0 空格、儿子 2 空格、孙子 4 空格），再补 `nearby` / `selected` 里没出现过的，**同一个元素只列一次**；连线不写 bounding box（位置由两端算出来）；`hasCycle` 时说明「有的连线绕成了环」。
+
+**修完的实测（在浏览器里抓的真实请求体）**：模型发出
+`{"elements":[{"type":"note","text":"记得改密码","relativeTo":{"id":"s3"},"direction":"below","gap":40,"width":200}]}` → 便签落在 `100,500`；
+`{"relativeTo":{"id":"s1"},"direction":"right","gap":40}` → 新形状落在 `320,140`（= 120 + 160 + 40，**精确**）。
+修之前同一条指令是失败的。
+
+#### 这一节的教训
+
+**「模型做错了」先别怪模型 —— 先看它拿到了什么信息。** 三次 tool call 失败，第一次看到错误信息的第一反应是「模型不认识 id」。查下去才发现：我们有一份完整的、带 id 的元素清单躺在 `CanvasContext` 里，但**一个字都没写进提示词**。同时也要承认另一半：错误消息驱动的自我纠正**确实生效了**（模型第二次自己改对了）—— 所以「错误信息要写清楚怎么改」这条也验证过了。两件事都要做：**给它看得见的信息，也给它改得动的错误**。
+
+**当前测试与检查状态**：`npm run verify` → **621 passed / 18 个文件**；`tsc` **exit 0**。
+分布：几何 18 / 契约 19 / viewport 24 / connector-path 22 / store 97 / **openai 67** / **rich-text 11** / model-config 19 / registry 32 / tools-index 15 / create-elements 45 / update-elements 43 / delete-elements 28 / connect-elements 35 / arrange-elements 47 / builder 42 / mock 26 / session 31。
+变异测试：元素清单 **9/9**（第一遍 8/9，漏的那条是「树和 nearby 的同一元素要去重」真没测到，补了一个用例后 9/9）；`parseInline` **5/5**。
+
 

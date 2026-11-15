@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { createContextBuilder } from '../agent/context/builder';
 import { describePatch, type AgentEvent, type ApprovalDecision, type PendingAction, type PlanStep, type ToolCallView, type ToolResult } from '../agent/protocol';
 import { createAgentSession, type AgentSession } from '../agent/session';
 import { createDefaultToolRegistry } from '../agent/tools/index';
 import type { CanvasStoreApi } from '../types/canvas';
 import { ModelSettings } from './ModelSettings';
+import { parseInline } from './rich-text';
 import {
   createSwitchableRuntime,
   loadModelConfig,
@@ -49,6 +50,15 @@ const DONE_LABEL: Record<string, string> = {
   max_steps: '达到步数上限',
   awaiting_approval: '等你确认',
 };
+
+/** 把 `**粗体**` / `` `代码` `` 渲染成真元素，别让星号原样出现在气泡里。 */
+function renderInline(text: string): ReactNode[] {
+  return parseInline(text).map((span, index) => {
+    if (span.kind === 'bold') return <strong key={index}>{span.text}</strong>;
+    if (span.kind === 'code') return <code key={index}>{span.text}</code>;
+    return <span key={index}>{span.text}</span>;
+  });
+}
 
 function appendAgentText(blocks: Block[], id: number, text: string): Block[] {
   const last = blocks[blocks.length - 1];
@@ -241,7 +251,7 @@ export function ChatPanel({ store }: { store: CanvasStoreApi }) {
           }
           return (
             <div className={`bubble is-${block.kind}`} key={block.id}>
-              {block.text}
+              {block.kind === 'agent' ? renderInline(block.text) : block.text}
             </div>
           );
         })}
