@@ -12,6 +12,7 @@ import { createElementsTool } from './create-elements';
 import { deleteElementsTool } from './delete-elements';
 import { reviewCanvasTool } from './review-canvas';
 import { searchElementsTool } from './search-elements';
+import { summarizeHistoryTool } from './summarize-history';
 import { createToolRegistry } from './registry';
 import { updateElementsTool } from './update-elements';
 
@@ -22,6 +23,7 @@ import { updateElementsTool } from './update-elements';
 export const ALL_TOOLS: readonly ToolDefinition<never, never>[] = [
   searchElementsTool,
   reviewCanvasTool,
+  summarizeHistoryTool,
   createElementsTool,
   updateElementsTool,
   connectElementsTool,
@@ -48,5 +50,6 @@ export { createElementsTool } from './create-elements';
 export { deleteElementsTool } from './delete-elements';
 export { MAX_SEARCH_RESULTS, createSearchElementsTool, searchElementsTool } from './search-elements';
 export { FINDING_KINDS, createReviewCanvasTool, reviewCanvasTool } from './review-canvas';
+export { MAX_HISTORY_RESULTS, summarizeHistoryTool } from './summarize-history';
 export { createToolRegistry } from './registry';
 export { updateElementsTool } from './update-elements';

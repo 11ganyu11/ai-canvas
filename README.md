@@ -1,42 +1,84 @@
 # 智能画布（Smart Canvas）
 
-支持 AI Agent 协作的画布产品 —— 人能画，Agent 能读懂、能改、能跟你聊。
+支持 AI Agent 协作的画布产品 —— 人能画，Agent 能读懂、能改、能跟你聊，改了什么你看得见，改错了按一下撤销。
 
-> **当前状态：核心链路已跑通，渲染层未开始。**
-> 465 个测试通过（13 个文件），`tsc --noEmit` 干净。
+> **当前状态：功能完整。**
+> **878 个测试通过（27 个文件）**，`tsc --noEmit` 干净，`npm run build` 通过。
 >
-> ✅ 画布数据契约 · ✅ Canvas Store · ✅ 5 个工具 · ✅ 上下文构建 · ✅ Mock Runtime · ✅ Agent 会话
-> ❌ 渲染层（画在屏幕上）· ❌ 拖拽 · ❌ 持久化 · ❌ 真实大模型
-
----
-
-## 先读什么
-
-| 顺序 | 文件 | 为什么 |
-|---|---|---|
-| 1 | [`docs/COLLAB.md`](docs/COLLAB.md) | **新人先读这个**：怎么上手、谁改哪些文件、提交纪律 |
-| 2 | [`docs/CONTRACT.md`](docs/CONTRACT.md) | 九条语义约定 + 三条线的边界 + 变更记录（§8） |
-| 3 | [`src/types/canvas.ts`](src/types/canvas.ts) | 画布数据契约：元素、Doc、Patch、Store 接口 |
-| 4 | [`src/agent/protocol.ts`](src/agent/protocol.ts) | 工具协议、Agent Runtime、上下文类型、事件流 |
-| 5 | [`fixtures/expected-digests.json`](fixtures/expected-digests.json) | 共享 ground truth + 7 条建议测试用例 |
+> ✅ 4 种元素 + 拖拽缩放改字 · ✅ 8 个工具 · ✅ 真实大模型（可切换 Mock） · ✅ IndexedDB 持久化
+> ✅ 二次确认 + 一键撤销 + 操作日志 · ✅ 元素检索 · ✅ 主动体检 · ✅ 历史总结
 
 ---
 
 ## 跑起来
 
 ```bash
+git clone https://github.com/11ganyu11/ai-canvas.git
+cd ai-canvas
 npm install
-npm run verify      # typecheck + 全部测试，提交前必须过
+npm run verify      # 应该看到 Tests 878 passed (27)
+npm run dev         # 打开 http://localhost:5173/
 ```
 
-单独跑：
+**不配任何东西就能跑** —— 默认走本地 Mock Agent（写死的剧本，不联网、不需要 key）。
+想接真实大模型：界面上点「模型：本地 Mock → 设置」→ 选「真实模型」→ 填 API Key 和模型名。
 
-```bash
-npm run typecheck   # tsc --noEmit
-npm test            # vitest run
+> ⚠️ 开发服务器绑的是 **IPv6 `::1`**，健康检查请用 `http://localhost:5173/`，用 `127.0.0.1` 会连不上。
+
+### 命令
+
+| 命令 | 作用 |
+| --- | --- |
+| `npm run dev` | 起开发服务器（5173） |
+| `npm run verify` | `tsc --noEmit` + 全部测试，**推代码前必跑** |
+| `npm run typecheck` | 只做类型检查 |
+| `npm test` | 只跑测试 |
+| `npm run build` / `npm run preview` | 生产构建 / 预览构建产物 |
+
+---
+
+## 先读什么
+
+| 顺序 | 文件 | 为什么 |
+| --- | --- | --- |
+| 1 | [`docs/PROJECT.md`](docs/PROJECT.md) | **项目说明文档**：Agent 架构、工具协议、上下文策略、安全边界 |
+| 2 | [`docs/DEMO.md`](docs/DEMO.md) | 演示视频分镜脚本，六个镜头要证明什么 |
+| 3 | [`docs/COLLAB.md`](docs/COLLAB.md) | 团队协作：谁改哪些文件、提交纪律、接口改动规则 |
+| 4 | [`docs/CONTRACT.md`](docs/CONTRACT.md) | 五条冻结语义约定 + 三条线的边界 + 每一次接口改动（§8，41 条） |
+| 5 | [`src/types/canvas.ts`](src/types/canvas.ts) · [`src/agent/protocol.ts`](src/agent/protocol.ts) | 两份冻结契约：元素 / Patch / Store 接口，工具 / 事件 / 上下文 |
+| 6 | [`fixtures/expected-digests.json`](fixtures/expected-digests.json) | 共享 ground truth + 7 条建议测试用例 |
+
+---
+
+## 怎么用
+
+- **画布**：工具栏加 文本 / 便签 / 矩形 / 椭圆 / 菱形；拖动移动；滚轮缩放；拖空白处平移；双击元素改字；Shift 点击多选。
+- **对话**：右下角说人话 —— 「画一个登录流程图」「把画布上的元素排整齐」「把标题和进入首页连起来」「这张画布有什么问题」。
+- **安全**：右上「执行方式」切「自动执行 / 先确认」；工具栏「撤销」回到上一步；「操作日志」看谁在什么时候改了什么。
+- **持久化**：改动 300ms 后自动存到 IndexedDB，刷新页面还在；工具栏「重置画布」清掉本地存档。
+
+---
+
+## 架构一句话版
+
+```
+ui（React 渲染 + 交互）
+ ├─→ canvas（CanvasStore：唯一能改画布的地方，带撤销栈和操作日志）
+ └─→ agent（AgentSession 状态机 → AgentRuntime → 工具 → 调 store 写）
+         依赖的只有两份契约：types/canvas.ts、agent/protocol.ts
 ```
 
-**目前还没有 `npm run dev`** —— 渲染层（Vite + React）尚未搭建。
+| 关键设计 | 一句话 |
+| --- | --- |
+| **CanvasPatch** | 一切改动返回可逆 patch，`update` 存 before/after 全量快照 —— 撤销就是交换，数学上精确 |
+| **两层校验** | 工具层做业务校验（文本非空、颜色写在 style 里），store 做结构校验（id 不重复、ref 可解析） |
+| **批内引用** | 一条命令里新建的元素用 `{ ref: "n1" }` 互相引用，由 store 分配真实 id |
+| **相对定位** | 模型只说「A 在 B 下面」，坐标由画布算 —— 不让模型做算术 |
+| **五档裁剪** | selected → connected → viewport → keyword → rest，裁掉多少会明说 |
+| **审批门** | `risk: high` + `requiresConfirmation` 的工具停下来等人点批准，可运行时切换 |
+| **失败隔离** | Runtime 发错误事件而不是抛异常；密钥只在 localStorage；存坏的数据退回示例画布 |
+
+详见 [`docs/PROJECT.md`](docs/PROJECT.md)。
 
 ---
 
@@ -44,86 +86,30 @@ npm test            # vitest run
 
 ```
 src/
-  types/
-    canvas.ts                    画布数据契约（冻结 v1.1，616 行）
-    canvas.contract.test.ts      契约测试，19 个用例
-    canvas.geometry.test.ts      几何纯函数测试，18 个用例
-  canvas/
-    store.ts                     Canvas Store，唯一写入入口（735 行）
-    store.test.ts                84 个用例
-  agent/
-    protocol.ts                  Agent 协议（冻结）
-    session.ts                   runtime ↔ registry ↔ store 的循环，含审批门与中止
-    session.test.ts              31 个用例
-    context/
-      builder.ts                 ContextBuilder，五档裁剪策略
-      builder.test.ts            42 个用例
-    runtime/
-      mock.ts                    MockRuntime，本地开发与无网兜底
-      mock.test.ts               26 个用例
-    tools/
-      registry.ts                工具注册表（不硬编码任何具体工具）
-      create-elements.ts         create_elements    risk medium
-      update-elements.ts         update_elements    risk medium
-      delete-elements.ts         delete_elements    risk high  ← 需二次确认
-      connect-elements.ts        connect_elements   risk low
-      arrange-elements.ts        arrange_elements   risk low
-      index.ts                   ALL_TOOLS / createDefaultToolRegistry()，装配点
-fixtures/
-  sample-canvas.json             7 个元素的样例画布「用户登录流程」
-  expected-digests.json          样例画布的派生事实（ground truth）
-docs/
-  COLLAB.md                      三人协作规范
-  CONTRACT.md                    团队必读：语义约定 + 变更记录
+  types/          两份冻结契约：canvas.ts（画布）、agent/protocol.ts（Agent）
+  canvas/         store / persistence / viewport / connector-path / placement
+  agent/          session / analysis / history / runtime / tools / context
+  ui/             App / CanvasView / ChatPanel / ModelSettings / icons / styles
+docs/             PROJECT.md（说明文档）· DEMO.md（视频脚本）· CONTRACT.md · COLLAB.md
+fixtures/         sample-canvas.json + expected-digests.json
 ```
 
 ---
 
-## 依赖方向（单向，反向 import 一律 code review 打回）
+## 三条并行线（团队分工）
 
-```
-src/agent/protocol.ts  ──▶  src/types/canvas.ts  ──▶  （无依赖）
-```
+| 人 | 负责 | 目录 |
+| --- | --- | --- |
+| **A** | 画布数据层 + 渲染层 | `src/types/**`、`src/canvas/**`、`fixtures/**` |
+| **B** | Agent Runtime + 工具 + 上下文 | `src/agent/runtime/**`、`src/agent/tools/**`、`src/agent/context/**` |
+| **C** | 产品与安全 UI + 文档视频 | `src/ui/**`、`docs/**` |
 
-`canvas.ts` 是最纯的一层：没有 React、没有网络、没有浏览器 API，只有类型和纯函数，所以能写「输入 JSON、断言 JSON」的测试。
-
----
-
-## 关键设计一句话版
-
-| 机制 | 一句话 |
-|---|---|
-| **CanvasPatch** | 每次改动返回**可逆补丁**；`update` 存 before/after 全量快照，所以撤销 = 交换两者 |
-| **两层校验** | 工具层管业务（文本非空、坐标范围），store 管结构（ID 不重复、ref 可解析）；异常不许冒泡到界面 |
-| **批内引用** | 同批新建的元素用 `{ ref: "n1" }` 互相引用，只有 store 生成真实 ID |
-| **相对定位** | 模型说「在它下面加一个」就发 `relativeTo`，**不要让模型算坐标** |
-| **五档裁剪** | selected → connected → viewport → keyword → rest，预算内注入，超出部分计入 `droppedCount` |
-| **审批门** | `plan_then_execute` 模式下高风险工具真的停下来等用户；`auto_with_rollback` 靠一键撤销兜底 |
-| **失败隔离** | Agent 崩了只记 `record.status='failed'`，画布不受影响 |
-
-完整说明和翻车场景见 [`docs/CONTRACT.md`](docs/CONTRACT.md)。
+文件归属和接口文件改动规则见 [`docs/COLLAB.md`](docs/COLLAB.md)。
 
 ---
 
-## 三条并行线
+## 纪律
 
-| | 负责 | 目录 |
-|---|---|---|
-| **A** | 画布数据 + 渲染 + 交互 + 持久化 | `src/types/**`、`src/canvas/**` |
-| **B** | Agent Runtime + 工具 + 上下文注入 | `src/agent/runtime/**`、`src/agent/tools/**`、`src/agent/context/**` |
-| **C** | 对话面板 + 安全机制 UI + 文档视频 | `src/ui/**`、`docs/**` |
-
-文件归属和接口文件改动规则见 [`docs/COLLAB.md`](docs/COLLAB.md#2-文件归属防冲突的根本)。
-
----
-
-## 剩下的活（按建议顺序）
-
-1. ~~建 Git 仓库~~ ✅ 已完成
-2. **渲染层** —— Vite + React + `CanvasView` + 拖拽 + 工具栏
-   - 动工前给 store 加 `subscribe` + `useCanvasState()`（`useSyncExternalStore`）
-   - 注意：`getSnapshot` 必须返回同一引用直到真变化，否则死循环白屏
-3. **持久化** —— localStorage，键名带版本、防抖 300ms、**坏数据回退空画布不白屏**
-4. **真实大模型 Runtime** —— `RuntimeConfig` 接口已备好，加一个 `src/agent/runtime/openai.ts` 之类的适配器即可，`AgentSession` 一行不用改
-5. **ElementRetriever** —— ⭐️2 加分项，接口已定义（`protocol.ts`），零实现
-6. **P1 主动分析器** —— ⭐️4 最高分项，`findIsolatedElements` / `computeDegrees` / `ElementTree` 积木全在
+1. **改共享契约（`src/types/canvas.ts`、`src/agent/protocol.ts`）先在群里说**，改完记进 `docs/CONTRACT.md` §8，`npm run verify` 全绿才 push。
+2. **TDD**：先写测试、先看它为正确的原因失败，再写实现。
+3. **主分支永远可运行。** 合并前跑 `npm run verify`。

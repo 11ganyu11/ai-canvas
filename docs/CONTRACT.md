@@ -653,3 +653,46 @@ P0 里唯一完全没做的一条：「持久化刷新可恢复」。做完之�
 在 1080p 屏幕上看着「没渲染完」。现在背景 `#e8ecf4`、次要文字 `#6b7a91`、描边 `#c9d3e2`，
 投影分三层（`--shadow-sm/md/lg`）而不是一层重阴影 —— 单层重阴影会让所有面板看着像浮在纸上。
 
+### v2.4 · 2026-11-16 · 第八个工具 summarize_history（P1 ⭐️4 的底座）
+
+新增 `src/agent/history.ts`（纯函数）+ `src/agent/tools/summarize-history.ts`。
+
+**分工**：工具把事实摆整齐，**模型负责写成给人看的散文**。
+让工具自己吐一段润色好的汇报是错的 —— 模型的文风受提示词控制，
+工具的文案只会在每次提问里重复一遍，还改不动。
+
+**`history.ts` 全是纯函数**（输入 `CanvasPatch[]`，输出 `HistoryReport`）：
+
+| 导出 | 说明 |
+| --- | --- |
+| `DEFAULT_HISTORY_LIMIT = 30` | 默认列多少条。再多只是浪费 token |
+| `MAX_HISTORY_LIMIT = 200` | 上限。日志本身最多 200 条，要更多也没得给 |
+| `summarizeHistory(patches, limit)` | 取最近 N 条 + 统计 |
+| `renderHistory(report)` | 压成一段纯文本 |
+
+**统计覆盖整份日志，`entries` 才是被 limit 切过的那一段** ——
+和 `review_canvas` 同一个原则。给模型看「最近 5 条」时它同时要知道「一共 200 条」，
+否则会说「这张画布一共就改了 5 次」。
+
+**三条细节**：
+1. `CanvasPatch.actor` 是**可选**字段，早期写入的 patch 可能没有 →
+   退回按 `source` 说（`用户 / Agent / 系统`），总比在汇报里印一个 `undefined` 强。
+2. 时间戳坏了只丢时刻，不丢整条记录（`clock` 是空串）。
+3. `limit` 传 0 或负数按 1 算 —— 返回空手会让人以为「画布没改过」。
+
+**第八个工具**（`summarize_history`，`risk: 'low'`，无必填参数，`patch` 恒 `null`）：
+
+> 读操作日志，拿到「谁在什么时候改了什么」。用户说「总结一下」「刚才都改了什么」
+> 「写个汇报」的时候用它。
+
+`index.test.ts` 相应放宽：只读工具从两个变三个；`argless` 集合加上它；
+描述检查里对它的「元素」要求豁免（它讲的是「改动历史」，硬塞「元素」反而写不自然）。
+
+**踩坑（第二次踩同一个）**：`validate()` 返回的是 `ValidationResult`（`{ok:true,value}` /
+`{ok:false,errors}`），**不是** `ok()/fail()` 造出来的 `ToolResult`。v2.2 记过一次，
+这次又写错了 —— 因为 `ok` / `fail` 这两个名字太像会返回校验结果。
+**记法：`ok` / `fail` 只出现在 `execute()` 里。**
+
+另外两个类型事实：`ToolDefinition.validate(args, ctx)` 是**两个参数**（测试里也得传 ctx）；
+`ElementMeta` 的 `createdAt` / `updatedAt` 是必填。
+
