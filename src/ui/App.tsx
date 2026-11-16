@@ -93,6 +93,7 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   const shellRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
   const [saved, setSaved] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   // 鼠标现在干什么。存起来是为了刷新之后还在 —— 演示时切到「平移」再刷新，
   // 回来看见又变回「选择」会以为设置没生效。
   const [tool, setTool] = useState<ToolMode>(() => loadToolMode());
@@ -193,6 +194,24 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   // 自动保存：改动停下来 300ms 之后落盘。卸载时 stop()，它会把挂着的最后一次补上。
   useEffect(() => attachAutosave(store, backend), [store, backend]);
 
+  // 「重置画布」要问一句，但不用 window.confirm —— 原生弹窗会把整个标签页卡住
+  // （弹窗没被点掉之前页面完全不响应），长相也和这个界面格格不入。
+  // 自己画一个：第一下变成「确定重置？」，3 秒没人理就自己收回去。
+  useEffect(() => {
+    if (!confirmReset) return;
+    const timer = window.setTimeout(() => setConfirmReset(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [confirmReset]);
+
+  function resetCanvas(): void {
+    if (!confirmReset) {
+      setConfirmReset(true);
+      return;
+    }
+    // 演示视频里需要「回到干净状态重来一遍」，不然上一轮的痕迹会越攒越多。
+    void clearDoc(backend).then(() => window.location.reload());
+  }
+
   // 「已保存」的小提示：订阅一次，改动后闪一下。
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -254,15 +273,13 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
           <button
             className="reset-button"
             type="button"
-            onClick={() => {
-              // 演示视频里需要「回到干净状态重来一遍」，不然上一轮的痕迹会越攒越多。
-              if (!window.confirm('清空本地保存，回到示例画布？')) return;
-              void clearDoc(backend).then(() => window.location.reload());
-            }}
-            title="清掉本地保存，重新加载示例画布"
+            data-confirm={confirmReset || undefined}
+            onClick={resetCanvas}
+            onBlur={() => setConfirmReset(false)}
+            title={confirmReset ? '再点一下就会清空本地保存' : '清掉本地保存，重新加载示例画布'}
           >
             <RefreshIcon />
-            重置画布
+            {confirmReset ? '确定重置？' : '重置画布'}
           </button>
         </div>
       </header>

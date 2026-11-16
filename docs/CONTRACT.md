@@ -875,3 +875,5 @@ const contentHeight = Math.max(Math.ceil(range.getBoundingClientRect().height + 
 **工具栏放不下时的处理。** 工具从 5 个涨到 12 个之后，「重置画布」被挤到第二行单独一行。三处调整：`.toolbar` 加 `flex-wrap: wrap`（**窄窗口换行总比被裁掉好**）、`.tool-set` 加 `flex: none`（整组一起换行，不压扁内部按钮）、`.tool-set button` 的 padding 从 `5px 12px` 收到 `5px 9px`。另外把**「重置画布」搬到了标题栏** —— 它是文档级操作、和「画什么」无关，而且原来贴着「删除选中」，容易点错。搬完工具栏回到单行 52px。
 
 **测试**：新建 `marquee.test.ts` 16 个、`resize.test.ts` 20 个、`text-fit.test.ts` 8 个；`tool-mode.test.ts` 22 → 32；`connector-path.test.ts` 27 → 35；`builder.test.ts` 44 → 48；`update-elements.test.ts` 里拿 `'triangle'` 当非法形状的那条改成 `'star'`。全量 **1005 passed / 32 files**，`tsc` exit 0，`npm run build` 通过。
+
+**「重置画布」不用 `window.confirm` 了。** 原生弹窗会把整个标签页卡住 —— 弹窗没被点掉之前页面完全不响应任何事件（自动化点它会直接超时，实测过两次）。改成自己画的两拍确认：第一下变成红色的「确定重置？」，3 秒没人理就自己收回去，第二下才真的清空。好处不只是好看：**一次不可撤销的操作，问一句的成本是两次点击，而卡住整个页面不是**。

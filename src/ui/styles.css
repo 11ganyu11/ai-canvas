@@ -748,6 +748,14 @@ button.ghost:hover:not(:disabled) {
   font-size: 12px;
 }
 
+/* 第二下才真的清空。红色是唯一一次用在这个界面上，因为它是唯一不可撤销的操作。 */
+.reset-button[data-confirm] {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+  font-weight: 600;
+}
+
 .save-badge {
   display: inline-block;
   padding: 2px 9px;
