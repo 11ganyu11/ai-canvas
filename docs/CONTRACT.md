@@ -473,4 +473,39 @@ ELEMENT_SIZE_DEFAULTS = { text: 320×40, shape: 160×60, note: 200×120, connect
 分布：几何 18 / 契约 19 / viewport 24 / connector-path 22 / store 97 / **openai 67** / **rich-text 11** / model-config 19 / registry 32 / tools-index 15 / create-elements 45 / update-elements 43 / delete-elements 28 / connect-elements 35 / arrange-elements 47 / builder 42 / mock 26 / session 31。
 变异测试：元素清单 **9/9**（第一遍 8/9，漏的那条是「树和 nearby 的同一元素要去重」真没测到，补了一个用例后 9/9）；`parseInline` **5/5**。
 
+### v1.8 · 2026-11-16 · 体检修掉的两个 P0 安全缺口
+
+起因是一句「检查一下现在的版本有没有问题」。构建、控制台、网络、`git status` 全部干净，**跑真模型也成功** —— 问题出在「跑通了」和「按设计跑」之间的缝里。两个都是**测试全绿、功能代码全在、产品里却拿不到**的类型。
+
+| # | 缺陷 | 根因 | 修法 |
+|---|---|---|---|
+| 20 | **高风险操作的二次确认，产品里永远看不到** | `needsApproval()`（`src/agent/session.ts:130`）第一行是 `if (s.mode !== 'plan_then_execute') return false;`，而 `src/ui/ChatPanel.tsx` 把 `mode` **硬编码成 `'auto_with_rollback'`**，界面上没有任何入口能切过去。审批卡片、批准/拒绝、`resolveApproval` 全都有测试、都能跑 —— 只是永远走不到 | `AgentSession` 加**运行时**可切的 `getMode()` / `setMode(mode)`（`session.ts:60-72`、`:462-467`）；`let mode` 替掉 `const mode`。新增 `src/ui/execution-mode.ts`（`EXECUTION_MODE_KEY` / `DEFAULT_EXECUTION_MODE` / `normalizeExecutionMode` / `describeExecutionMode` / `loadExecutionMode` / `saveExecutionMode`）与 `ChatPanel` 里的「自动执行 / 先确认」开关 |
+| 21 | **点一次撤销，操作日志说「还没有改动」** | `history` **同时**当撤销栈和操作日志用，界面读的就是 `getHistory()`。`undo()` 里 `history.pop()` 一下，那条记录就从界面上蒸发 —— 而 `undo()` 自己那次回放又刻意不记日志。用户动了两次手（删 + 撤销），日志说无事发生 | `store.ts` 把两者**拆成两个数组**：`history`（撤销栈，`pop` 就没了）和 `log`（履历，append-only）。`undo()` 走 `appendLog(inverse)`，被撤销的那条仍然留着。新增 `CanvasStoreApi.getLog()`；`DEFAULT_MAX_LOG = 200`（比撤销栈长 —— 它是给人和 Agent 看的履历）；`ChatPanel` 改读 `getLog()` |
+
+**两条设计约束（都写进了注释和测试）**：
+
+1. **`setMode` 下一轮生效，正在跑的这一轮不受影响。** `mode` 只在 `session.ts:409` 建 `RunState` 时被读一次，`needsApproval` 读的是 `s.mode`。如果改成读闭包里的实时变量，用户在模型思考时点了开关，就会「看着屏幕上的『先确认』，东西已经被删了」—— 一轮跑到一半改规则，会让「已经点了发送的那一次」行为前后不一致。
+2. **`normalizeExecutionMode` 对不认识的值必须回落默认。** 漏过去的话 `needsApproval` 拿它跟 `'plan_then_execute'` 比会得 false，结果是**悄悄变成自动执行** —— 用户以为自己开着审批。
+
+**为什么执行方式不塞进 `ModelConfig`**：`ModelConfig` 是「用哪个模型」，执行方式是「Agent 能不能直接改我的画布」，风险等级不一样。混在一起的话，用户换模型时顺手把审批关掉是看不出差别的。
+
+**验证（全在浏览器里点出来的，不是看代码推的）**：
+
+| 步骤 | 结果 |
+|---|---|
+| 默认状态 | 「自动执行」`aria-pressed=true`，提示「自动执行（随时可撤销）」 |
+| 点「先确认」 | 按钮切换，`localStorage['ai-canvas.mode.v1'] = 'plan_then_execute'`，提示变成「先确认（改画布前停下来问你）」 |
+| 说「把 n1 那个便签删掉」 | 弹出确认卡片：「需要你确认：删除元素 / 影响 1 个元素 / 风险等级 high」，**元素数不变（n1 还在）**，`done: awaiting_approval` |
+| 点「拒绝」 | 画布**一个元素没动**，工具卡片显示失败，模型自己说「还留在画布上，要是还想删跟我说一声」 |
+| 再说一次 → 点「批准」 | n1 真的被删，卡片消失，日志记「删除 1（Agent）」 |
+| 切回「自动执行」再删标题 | **没有卡片**，直接删掉 `t1`，几何元素 4 → 3 |
+
+**测试**：`session.test.ts` 新增 `describe('执行方式可以运行时切换')` 6 个（默认值 / 建会话传入能读回 / 切到先确认会停下来 / 切回来又直接跑 / 切换不丢会话历史 / **一轮跑到一半切开关不影响这一轮**）；`store.test.ts` 新增 `describe('操作日志（append-only，撤销也留痕）')` 10 个；`execution-mode.test.ts` 12 个（含「别人往这个 key 里写了垃圾」和「存储读/写抛异常不炸」）。**变异测试 `session.ts` 的开关 4/4 全抓住**：`getMode` 永远返回默认 / `setMode` 什么也不做 / 建会话传入的 mode 被忽略 / `needsApproval` 读实时 `mode` 而不是本轮快照。
+
+**当前测试与检查状态**：`npm run verify` → **649 passed / 19 个文件**；`tsc` **exit 0**。
+分布：几何 18 / 契约 19 / viewport 24 / connector-path 22 / **store 107** / openai 67 / rich-text 11 / model-config 19 / **execution-mode 12** / registry 32 / tools-index 15 / create-elements 45 / update-elements 43 / delete-elements 28 / connect-elements 35 / arrange-elements 47 / builder 42 / mock 26 / **session 37**。
+
+**这一节的教训**：**「有测试」和「用户碰得到」是两件事。** 审批流有 7 个测试全绿，产品里却一次都不会触发 —— 因为它挂在一个界面上切不过去的开关后面。以后每加一条「安全相关」的路径，除了单测，还要在界面上真的点一遍；点击这一步没有替代品。
+
+
 

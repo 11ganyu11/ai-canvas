@@ -58,6 +58,18 @@ export interface AgentSession {
   getHistory(): readonly ExecutionRecord[];
   /** 当前卡在审批点上的动作，没有就是 null（界面刷新后靠它还原那张确认卡片）。 */
   getPendingAction(): PendingAction | null;
+  /**
+   * 当前执行方式。界面上的「自动执行 / 先确认」开关读它。
+   *
+   * 不在 options 里当只读值，是因为它必须是**运行时能切**的：用户点一下开关
+   * 就该生效，而不是要重建整个会话（重建会丢掉对话历史）。
+   */
+  getMode(): ExecutionMode;
+  /**
+   * 换执行方式。**下一轮**生效，正在跑的这一轮不受影响 ——
+   * 一轮跑到一半把审批规则改掉，会让「已经点了发送的那一次」行为前后不一致。
+   */
+  setMode(mode: ExecutionMode): void;
 }
 
 /* ============================================================ 内部状态 ==== */
@@ -96,7 +108,7 @@ async function* emptyEvents(): AsyncGenerator<AgentEvent> {
 
 export function createAgentSession(options: AgentSessionOptions): AgentSession {
   const { registry, store, runtime, builder } = options;
-  const mode = options.mode ?? 'auto_with_rollback';
+  let mode = options.mode ?? 'auto_with_rollback';
   const maxToolSteps = Math.max(1, options.maxToolSteps ?? DEFAULT_MAX_TOOL_STEPS);
   const actor = options.actor ?? 'agent:local';
   const now = options.now ?? ((): Date => new Date());
@@ -446,6 +458,12 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
 
     getPendingAction(): PendingAction | null {
       return suspended?.awaiting ?? null;
+    },
+    getMode(): ExecutionMode {
+      return mode;
+    },
+    setMode(next: ExecutionMode): void {
+      mode = next;
     },
   };
 }

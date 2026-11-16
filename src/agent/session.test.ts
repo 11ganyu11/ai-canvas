@@ -425,6 +425,75 @@ describe('先确认后执行（plan_then_execute）', () => {
   });
 });
 
+/* ================================================== 执行方式可以切 ==== */
+
+describe('执行方式可以运行时切换', () => {
+  // 界面上那个「自动执行 / 先确认」开关要的就是这组行为。
+  // 在这之前 mode 只能在 createAgentSession 时定死，产品里等于没有审批。
+  const risky: HarnessOptions = { rules: [wipeRule()], tools: (r) => r.register(makeWipeTool()) };
+
+  it('默认是 auto_with_rollback', () => {
+    const { session } = harness();
+
+    expect(session.getMode()).toBe('auto_with_rollback');
+  });
+
+  it('建会话时传的 mode 能读回来', () => {
+    const { session } = harness({ mode: 'plan_then_execute' });
+
+    expect(session.getMode()).toBe('plan_then_execute');
+  });
+
+  it('切成 plan_then_execute 之后，高风险工具真的会停下来等确认', async () => {
+    const { session, store } = harness(risky);
+    session.setMode('plan_then_execute');
+
+    const events = await collect(session, '清空它');
+
+    expect(typesOf(events)).toContain('pending_approval');
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'awaiting_approval' });
+    expect(store.getElement('n1')).toBeDefined();
+  });
+
+  it('再切回 auto_with_rollback，又直接跑了', async () => {
+    const { session, store } = harness({ ...risky, mode: 'plan_then_execute' });
+    session.setMode('auto_with_rollback');
+
+    const events = await collect(session, '清空它');
+
+    expect(typesOf(events)).not.toContain('pending_approval');
+    expect(store.getElement('n1')).toBeUndefined();
+  });
+
+  it('切换方式不丢会话历史 —— 切完还接着聊', async () => {
+    const { session } = harness();
+
+    await collect(session, '你好');
+    const before = session.getMessages().length;
+    session.setMode('plan_then_execute');
+    await collect(session, '再问你一句');
+
+    expect(session.getMessages().length).toBeGreaterThan(before);
+  });
+
+  it('一轮跑到一半切开关，不影响这一轮', async () => {
+    // 一轮跑到一半把审批规则改掉，会让「已经点了发送的那一次」行为前后不一致：
+    // 用户看着屏幕上的「先确认」，结果东西已经被删了。模式在建 RunState 时快照一次。
+    const { session, store } = harness({ ...risky, mode: 'plan_then_execute' });
+    const events: AgentEvent[] = [];
+
+    for await (const ev of session.send('清空它')) {
+      events.push(ev);
+      // 模型还在说话的时候，用户把开关切到「自动执行」
+      if (ev.type === 'text_delta') session.setMode('auto_with_rollback');
+    }
+
+    expect(session.getMode()).toBe('auto_with_rollback'); // 开关确实变了
+    expect(typesOf(events)).toContain('pending_approval'); // 但这一轮仍按老规则停下来
+    expect(store.getElement('n1')).toBeDefined();
+  });
+});
+
 /* ==================================================== 中止与步数上限 ==== */
 
 describe('中止与步数上限', () => {

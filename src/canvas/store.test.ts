@@ -1028,3 +1028,89 @@ describe('订阅（给 React 的 useSyncExternalStore 用）', () => {
     expect(seen).toEqual(['第一个', '第三个']);
   });
 });
+
+/*
+ * 操作日志和撤销栈是【两件事】，这一组测试就是它们的边界。
+ *
+ * 之前 getHistory() 同时当撤销栈用：undo() 一 pop，那条记录就从界面上消失了。
+ * 现象是「删了便签 → 点撤销 → 操作日志显示『还没有改动』」—— 用户明明动了
+ * 两次手，日志却说无事发生。P0 要的是「每次改动留 diff 或操作日志」，
+ * 撤销本身也是一次改动。
+ */
+describe('操作日志（append-only，撤销也留痕）', () => {
+  it('新画布日志是空的', () => {
+    expect(createCanvasStore().getLog()).toEqual([]);
+  });
+
+  it('每次写入留一条，最老的在前', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0)]);
+    store.createElements([shapeSpec(200, 0)]);
+    const log = store.getLog();
+    expect(log).toHaveLength(2);
+    expect(log[0]!.ops[0]!.kind).toBe('add');
+    expect(log[0]!.id).not.toBe(log[1]!.id);
+  });
+
+  it('撤销也留一条，摘要写成「撤销：…」', () => {
+    const store = createCanvasStore();
+    const created = store.createElements([shapeSpec(0, 0)]);
+    store.undo();
+    const log = store.getLog();
+    expect(log).toHaveLength(2);
+    expect(log[0]!.id).toBe(created.id);
+    expect(log[1]!.summary).toBe(`撤销：${created.summary}`);
+  });
+
+  it('撤销之后，被撤销的那一条仍然留在日志里（日志不是撤销栈）', () => {
+    const store = seeded();
+    store.deleteElements(['n1']);
+    store.undo();
+    const log = store.getLog();
+    expect(log.some((p) => p.summary.includes('删除'))).toBe(true);
+    expect(log.some((p) => p.summary.includes('撤销'))).toBe(true);
+  });
+
+  it('日志条目带上是谁改的', () => {
+    const store = createCanvasStore({ actor: 'agent:local' });
+    store.createElements([shapeSpec(0, 0)], 'agent');
+    const entry = store.getLog()[0]!;
+    expect(entry.source).toBe('agent');
+    expect(entry.actor).toBe('agent:local');
+  });
+
+  it('没有历史时按撤销，日志不动', () => {
+    const store = createCanvasStore();
+    expect(store.undo()).toBeNull();
+    expect(store.getLog()).toEqual([]);
+  });
+
+  it('读操作不写日志', () => {
+    const store = seeded();
+    store.listElements();
+    store.getElement('s1');
+    store.getSelection();
+    store.getDoc();
+    expect(store.getLog()).toEqual([]);
+  });
+
+  it('日志有上限，超了丢最老的', () => {
+    const store = createCanvasStore({ maxLog: 3 });
+    for (let i = 0; i < 5; i += 1) store.createElements([shapeSpec(i * 200, 0)]);
+    expect(store.getLog()).toHaveLength(3);
+  });
+
+  it('撤销栈的上限和日志的上限互不影响', () => {
+    const store = createCanvasStore({ maxHistory: 2, maxLog: 10 });
+    for (let i = 0; i < 5; i += 1) store.createElements([shapeSpec(i * 200, 0)]);
+    expect(store.getHistory()).toHaveLength(2);
+    expect(store.getLog()).toHaveLength(5);
+  });
+
+  it('拿到的是副本，推它不影响内部', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0)]);
+    store.getLog().push(store.getLog()[0]!);
+    expect(store.getLog()).toHaveLength(1);
+  });
+});

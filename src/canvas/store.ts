@@ -51,6 +51,8 @@ import {
 /* ------------------------------------------------------------ 常量 ---- */
 
 const DEFAULT_MAX_HISTORY = 200;
+/** 操作日志的上限。比撤销栈长 —— 它是给人和 Agent 看的履历。 */
+const DEFAULT_MAX_LOG = 200;
 
 /** 单次创建的硬上限 —— 这是安全网，不是业务规则。业务上限（50）归工具层。 */
 const MAX_BATCH = 200;
@@ -112,6 +114,8 @@ export interface CanvasStoreOptions {
   actor?: ActorId;
   /** 撤销栈上限，超出丢最旧的。默认 200。 */
   maxHistory?: number;
+  /** 操作日志上限，默认 200。和撤销栈无关：pop 撤销栈不会动日志。 */
+  maxLog?: number;
 }
 
 export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStoreApi {
@@ -123,6 +127,8 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
   let actor: ActorId = options.actor ?? 'user:local';
   const history: CanvasPatch[] = [];
   const maxHistory = Math.max(1, options.maxHistory ?? DEFAULT_MAX_HISTORY);
+  const log: CanvasPatch[] = [];
+  const maxLog = Math.max(1, options.maxLog ?? DEFAULT_MAX_LOG);
   let idSeq = 0;
   let patchSeq = 0;
 
@@ -182,9 +188,24 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     return { id: `patch-${patchSeq}`, ops, source, actor, toolCallId, summary, createdAt: now() };
   }
 
+  /**
+   * 撤销栈和操作日志是两件事，别混在一个数组里。
+   *
+   * 撤销栈是「还能退回去几步」，pop 掉就没了 —— 这是它的本分。
+   * 操作日志是「这画布上发生过什么」，**只增不减**，撤销本身也要留一条。
+   * 混用会出一个很怪的现象：点一次撤销，日志里那次改动跟着蒸发，
+   * 界面显示「还没有改动」。用户动了两次手，日志却说无事发生。
+   */
   function record(patch: CanvasPatch): void {
     history.push(patch);
     if (history.length > maxHistory) history.splice(0, history.length - maxHistory);
+    appendLog(patch);
+  }
+
+  /** 只写日志、不进撤销栈。撤销回放走这里 —— 它不该再被撤销一次。 */
+  function appendLog(patch: CanvasPatch): void {
+    log.push(patch);
+    if (log.length > maxLog) log.splice(0, log.length - maxLog);
   }
 
   /** 只校验、不改写调用处的类型。
@@ -639,8 +660,11 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     const last = history.pop();
     if (!last) return null;
     const inverse = invertPatch(last);
-    // 注意：走 applyOps 而不是 applyPatch 的公开语义 —— 这次回放【不记日志】。
+    // 走 applyOps 而不是 applyPatch 的公开语义 —— 这次回放【不进撤销栈】
+    // （不然撤销本身能被撤销，按两下就原地打转）。
+    // 但日志要留痕：撤销也是一次改动。
     applyOps(inverse.ops);
+    appendLog(inverse);
     return inverse;
   }
 
@@ -748,6 +772,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     queryElements,
     getSelection: () => [...selection],
     getHistory: () => [...history],
+    getLog: () => [...log],
 
     subscribe: (listener) => {
       listeners.add(listener);

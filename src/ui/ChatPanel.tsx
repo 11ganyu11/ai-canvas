@@ -1,10 +1,11 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { createContextBuilder } from '../agent/context/builder';
-import { describePatch, type AgentEvent, type ApprovalDecision, type PendingAction, type PlanStep, type ToolCallView, type ToolResult } from '../agent/protocol';
+import { describePatch, type AgentEvent, type ApprovalDecision, type ExecutionMode, type PendingAction, type PlanStep, type ToolCallView, type ToolResult } from '../agent/protocol';
 import { createAgentSession, type AgentSession } from '../agent/session';
 import { createDefaultToolRegistry } from '../agent/tools/index';
 import type { CanvasStoreApi } from '../types/canvas';
 import { ModelSettings } from './ModelSettings';
+import { describeExecutionMode, loadExecutionMode, saveExecutionMode } from './execution-mode';
 import { parseInline } from './rich-text';
 import {
   createSwitchableRuntime,
@@ -118,10 +119,21 @@ export function ChatPanel({ store }: { store: CanvasStoreApi }) {
       runtime,
       builder: createContextBuilder(),
       // 默认「自动执行 + 可回滚」：说一句就动，不满意一键撤销。
-      // 高风险工具（delete_elements）自己带 requiresConfirmation，仍会停下来问。
-      mode: 'auto_with_rollback',
+      // 高风险工具（delete_elements）自己带 requiresConfirmation，
+      // 但要用户把开关切到「先确认」才会真的停下来问 —— 见下面的模式开关。
+      mode: loadExecutionMode(),
     }),
   );
+
+  const [execMode, setExecMode] = useState<ExecutionMode>(() => loadExecutionMode());
+
+  // 不重建会话：AgentSession 的 mode 是运行时可切的（`setMode`），
+  // 重建会丢掉聊天记录 —— 用户只是想换个审批方式，不期望对话消失。
+  function applyExecMode(next: ExecutionMode): void {
+    saveExecutionMode(next);
+    session.setMode(next);
+    setExecMode(next);
+  }
 
   function applyConfig(next: ModelConfig): void {
     configRef.current = next;
@@ -198,13 +210,35 @@ export function ChatPanel({ store }: { store: CanvasStoreApi }) {
   }
 
   // 每次 store 变化都会让这个组件重渲染，所以直接读就是最新的。
-  const history = store.getHistory().slice(-8).reverse();
+  // 读的是 getLog() 而不是 getHistory()：前者只增不减，撤销也会留一条。
+  // 读撤销栈的话，点一次撤销，日志里那次改动会跟着消失。
+  const history = store.getLog().slice(-8).reverse();
 
   return (
     <section className="panel-section chat">
       <h2>对话</h2>
 
       <ModelSettings config={config} onSave={applyConfig} />
+
+      {/* 执行方式开关。放在这里而不是塞进「模型设置」里：
+          换模型和「Agent 能不能直接改我的画布」是两件事，风险等级也不一样。 */}
+      <div className="exec-bar">
+        <span className="muted">执行方式</span>
+        <div className="exec-switch" role="group" aria-label="执行方式">
+          {(['auto_with_rollback', 'plan_then_execute'] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              className={execMode === mode ? 'exec-btn active' : 'exec-btn'}
+              aria-pressed={execMode === mode}
+              onClick={() => applyExecMode(mode)}
+            >
+              {mode === 'auto_with_rollback' ? '自动执行' : '先确认'}
+            </button>
+          ))}
+        </div>
+        <span className="exec-hint muted">{describeExecutionMode(execMode)}</span>
+      </div>
 
       <div className="chat-log">
         {blocks.length === 0 && (

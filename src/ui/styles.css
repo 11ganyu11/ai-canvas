@@ -638,6 +638,52 @@ code {
   background: #f9fafb;
 }
 
+/* 执行方式开关。窄侧栏里要能换行：320px 放不下「执行方式 + 两个按钮 + 说明」。 */
+.exec-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.exec-switch {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.exec-btn {
+  border: 0;
+  background: transparent;
+  color: #475569;
+  font-size: 12px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+
+.exec-btn + .exec-btn {
+  border-left: 1px solid var(--line);
+}
+
+.exec-btn:hover {
+  background: #f1f5f9;
+}
+
+.exec-btn.active {
+  background: #1d4ed8;
+  color: #fff;
+}
+
+.exec-hint {
+  flex-basis: 100%;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .model-mode {
   display: flex;
   gap: 14px;

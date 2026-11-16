@@ -571,6 +571,17 @@ export interface CanvasStoreApi {
   queryElements(query: ElementQuery): CanvasElement[];
   getSelection(): ElementId[];
   getHistory(): CanvasPatch[];
+  /**
+   * 操作日志：画布上发生过的**全部**改动，只增不减（有上限）。
+   *
+   * 和 `getHistory()` **不是一回事**，别混用：
+   * - `getHistory()` 是撤销栈 —— 「还能退几步」，`undo()` 一 pop 就没了。
+   * - `getLog()` 是履历 —— `undo()` 自己也会往里写一条（摘要以「撤销：」开头），
+   *   被撤销的那一条**仍然留在日志里**。
+   *
+   * 界面上的「操作日志」面板读的是这个。给 Agent 讲「刚才谁改了什么」也读这个。
+   */
+  getLog(): CanvasPatch[];
 
   /* 订阅（给渲染层用） */
   /**
