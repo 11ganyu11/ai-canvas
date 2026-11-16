@@ -137,11 +137,16 @@ function renderElementList(context: CanvasContext): string[] {
  * 不写进提示词模型也看不见。所以每条事实都要写成模型能直接用的中文句子，
  * 而不是把 JSON 塞进去让它自己猜。
  */
-export function buildSystemPrompt(context: CanvasContext, stepsLeft?: number): string {
+export function buildSystemPrompt(context: CanvasContext, stepsLeft?: number, actor?: string): string {
   const s = context.summary;
   const lines: string[] = [];
 
   lines.push('你是「智能画布」里的 AI 助手。用户在一块无限画布上画图，你负责看懂它、改它。');
+  if (actor !== undefined && actor.startsWith('user:')) {
+    // 多人协同下这条有用：日志里可能有好几个人的操作，
+    // 模型得知道「现在说话的是谁」才说得出「是你刚改的」还是「是别人改的」。
+    lines.push(`正在和你说话的人叫「${actor.slice('user:'.length)}」。画布上可能有别人的改动 —— 操作日志里写着每一笔是谁改的，说的时候要分清。`);
+  }
   lines.push('');
   lines.push('## 你能看到的画布');
   lines.push(`- 标题：${s.title === '' ? '（未命名）' : s.title}`);
@@ -615,7 +620,7 @@ export function createOpenAIRuntime(
         return;
       }
 
-      const body = buildRequestBody(input, config, buildSystemPrompt(input.context, input.maxToolSteps));
+      const body = buildRequestBody(input, config, buildSystemPrompt(input.context, input.maxToolSteps, input.actor));
       const url = joinUrl(baseUrl, '/chat/completions');
 
       let response: Response;

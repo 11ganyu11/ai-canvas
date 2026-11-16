@@ -1,4 +1,4 @@
-import type { CanvasPatch, PatchSource } from '../types/canvas';
+import { actorDisplayName, type CanvasPatch, type PatchSource } from '../types/canvas';
 
 /**
  * 把操作日志（append-only 的履历）压成一段人和模型都能读的东西。
@@ -68,7 +68,9 @@ const SOURCE_LABEL: Record<PatchSource, string> = {
 };
 
 function actorOf(p: CanvasPatch): string {
-  return p.actor ?? SOURCE_LABEL[p.source];
+  // 有 actor 就用共享的显示规则（`user:张三` → `张三`），
+  // 老数据没有才回落来源标签 —— 直接拿 source 去问会得到 'user' 这种原文。
+  return p.actor === undefined ? SOURCE_LABEL[p.source] : actorDisplayName(p.actor);
 }
 
 function clampLimit(limit: number): number {

@@ -108,7 +108,7 @@ describe('summarizeHistory · 一条长什么样', () => {
     expect(e.id).toBe('p9');
     expect(e.summary).toBe('创建 2 个元素');
     expect(e.opCount).toBe(2);
-    expect(e.actor).toBe('agent:local');
+    expect(e.actor).toBe('Agent');
     expect(e.source).toBe('agent');
   });
 
@@ -169,8 +169,8 @@ describe('summarizeHistory · 统计覆盖整份日志', () => {
     ];
     const r = summarizeHistory(patches);
     expect(r.stats.byActor).toEqual([
-      { actor: 'agent:local', count: 3 },
-      { actor: 'user:local', count: 1 },
+      { actor: 'Agent', count: 3 },
+      { actor: '用户', count: 1 },
     ]);
   });
 
@@ -210,8 +210,11 @@ describe('renderHistory · 给模型和用户看的那段话', () => {
       ]),
     );
     expect(text).toContain('3 次改动');
-    expect(text).toContain('agent:local');
-    expect(text).toContain('user:local');
+    // 印的是人话版：`agent:local` → Agent，`user:local`（v1 默认署名）→ 用户。
+    // 原文写出来没人看得懂，而且 `local` 看起来像第三个人的名字。
+    expect(text).toContain('Agent');
+    expect(text).toContain('用户');
+    expect(text).not.toContain(':local');
   });
 
   it('每条前面有序号和时刻', () => {
@@ -250,5 +253,46 @@ describe('renderHistory · 给模型和用户看的那段话', () => {
       summarizeHistory([patch({ id: 'p1', createdAt: at(10, 0), summary: '撤销：创建 1 个元素' })]),
     );
     expect(text).toContain('撤销：创建 1 个元素');
+  });
+});
+
+describe('多个人一起改的时候，汇报里要分得清谁是谁', () => {
+  it('署名写成 `user:张三` 时，汇报里印的是「张三」而不是原文', () => {
+    const report = summarizeHistory([
+      patch({ id: 'p1', actor: 'user:张三', summary: '改了 A' }),
+      patch({ id: 'p2', actor: 'user:李四', summary: '改了 B' }),
+      patch({ id: 'p3', source: 'agent', actor: 'agent:local', summary: '建了 3 个元素' }),
+    ]);
+    const text = renderHistory(report);
+    expect(text).toContain('张三');
+    expect(text).toContain('李四');
+    expect(text).not.toContain('user:');
+  });
+
+  it('统计按人分开数，不是笼统一句「用户 N 次」', () => {
+    const report = summarizeHistory([
+      patch({ id: 'p1', actor: 'user:张三', summary: '一' }),
+      patch({ id: 'p2', actor: 'user:张三', summary: '二' }),
+      patch({ id: 'p3', actor: 'user:李四', summary: '三' }),
+    ]);
+    expect(report.stats.byActor).toEqual([
+      { actor: '张三', count: 2 },
+      { actor: '李四', count: 1 },
+    ]);
+  });
+
+  it('老数据没有 actor，回落「用户」而不是空白', () => {
+    const old = patch({ id: 'p1', summary: '改了 A' });
+    delete (old as { actor?: string }).actor;
+    const report = summarizeHistory([old]);
+    expect(report.entries[0]!.actor).toBe('用户');
+    expect(renderHistory(report)).toContain('用户');
+  });
+
+  it('Agent 的 actor 显示成「Agent」，不写 agent:local', () => {
+    const report = summarizeHistory([patch({ id: 'p1', source: 'agent', actor: 'agent:local', summary: '建了 3 个元素' })]);
+    const text = renderHistory(report);
+    expect(text).toContain('Agent');
+    expect(text).not.toContain('local');
   });
 });

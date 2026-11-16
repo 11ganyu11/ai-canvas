@@ -1050,6 +1050,39 @@ function restoredPatch(id: string): CanvasPatch {
   } as CanvasPatch;
 }
 
+describe('patch 的署名 · 谁干的就签谁的名', () => {
+  it('Agent 干的活署名是 Agent，不是那个正在看画布的人', () => {
+    // 不然「谁改了什么」永远答错：用户屏幕上写着自己名字的那几条，其实是 Agent 干的。
+    const store = createCanvasStore({ actor: 'user:张三' });
+    const byAgent = store.createElements([shapeSpec(0, 0)], 'agent');
+    const byUser = store.createElements([shapeSpec(400, 0)], 'user');
+    expect(byAgent.actor).toBe('agent:local');
+    expect(byUser.actor).toBe('user:张三');
+  });
+
+  it('改名之后新写的记录用新名字，旧的记录不动 —— 历史不能追认', () => {
+    const store = createCanvasStore({ actor: 'user:张三' });
+    const before = store.createElements([shapeSpec(0, 0)], 'user');
+    store.setActor('user:李四');
+    const after = store.createElements([shapeSpec(400, 0)], 'user');
+    expect(before.actor).toBe('user:张三');
+    expect(after.actor).toBe('user:李四');
+  });
+
+  it('系统改动（撤销）署「system」，不冒充人', () => {
+    const store = createCanvasStore({ actor: 'user:张三' });
+    store.createElements([shapeSpec(0, 0)], 'user');
+    const inverse = store.undo();
+    expect(inverse?.source).toBe('system');
+    expect(inverse?.actor).toBe('system');
+  });
+
+  it('没有人名字的 store，用户改动署名仍是 user:local', () => {
+    const store = createCanvasStore();
+    expect(store.createElements([shapeSpec(0, 0)], 'user').actor).toBe('user:local');
+  });
+});
+
 describe('操作日志（append-only，撤销也留痕）', () => {
 
   it('从日志恢复之后，新写的 patch id 不会和恢复回来的撞车', () => {

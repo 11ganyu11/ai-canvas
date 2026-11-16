@@ -187,6 +187,26 @@ export type GeometricElement = TextElement | ShapeElement | NoteElement;
 
 export type GeometricElementType = GeometricElement['type'];
 
+/**
+ * ActorId 变成人看得懂的名字。
+ *
+ * 为什么放在契约层而不是某个界面文件里：`agent/history.ts`（给模型的文字汇报）
+ * 和 `ui/log-groups.ts`（界面上的日志）都要用同一套规则。各写一份的结果是
+ * 同一笔改动在对话里叫「张三」、在日志里叫「user:张三」—— 用户会以为是两条记录。
+ *
+ * 认不出来的一律原样返回：历史数据里可能有别的写法，**猜错了比不猜更糟**。
+ */
+export function actorDisplayName(actor: ActorId): string {
+  if (actor === '') return '未知';
+  // `user:local` 是 v1 的默认署名，它不是一个「叫 local 的人」——
+  // 印成「local 3 次」会让人以为画布上还有第三个人在改。
+  if (actor === 'user:local') return '用户';
+  if (actor.startsWith('user:')) return actor.slice('user:'.length) || '用户';
+  if (actor.startsWith('agent:')) return 'Agent';
+  if (actor === 'system' || actor.startsWith('system:')) return '系统';
+  return actor;
+}
+
 export function isGeometric(el: CanvasElement): el is GeometricElement {
   return el.type !== 'connector';
 }
@@ -415,6 +435,10 @@ export interface CanvasPatch {
    *
    * source 只分「人 / Agent / 系统」三档，而 P1「多人协同区分用户与 Agent 操作」
    * 要回答的是「哪个用户」。现在加一个可选字段的成本是 0，以后再加要改所有写入点。
+   *
+   * ⚠️ 它跟着 `source` 走，不是「画布的主人是谁」：`source: 'agent'` 的改动
+   * 署名是 Agent，哪怕这一刻坐在画布前面的是张三。两边混起来的话，
+   * 「谁改了什么」会永远答错 —— 用户屏幕上写着自己名字的那几条，其实是 Agent 干的。
    */
   actor?: ActorId;
   /** Agent 发起时带上对应的工具调用 id，用于把日志和对话消息串起来。 */
@@ -444,6 +468,9 @@ export function invertPatch(patch: CanvasPatch): CanvasPatch {
     id: `inv-${patch.id}`,
     ops,
     source: 'system',
+    // 撤销是系统干的，不是「刚才那个人又改了一次」。带着署名，日志里才分得清
+    // 「Agent 改的」和「你按了撤销」—— 不然两条会并成同一段。
+    actor: 'system',
     summary: `撤销：${patch.summary}`,
     createdAt: new Date().toISOString(),
   };

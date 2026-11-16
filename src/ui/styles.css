@@ -743,6 +743,46 @@ button.ghost:hover:not(:disabled) {
 
 /* 「已保存到本地」的小徽标：演示视频里要能一眼看出刷新之后东西还在 */
 /* 标题栏里的重置按钮：比工具栏那些小一号，别喧宾夺主 */
+/* 署名：点一下就能改名。做成按钮不是输入框，是因为它 99% 的时间
+   只是用来看的 —— 常驻一个输入框会让人以为「必须填点什么」。 */
+.actor-button,
+.actor-input {
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.actor-button {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.actor-button::before {
+  content: '你是谁：';
+  font-weight: 400;
+  color: var(--text-3);
+}
+
+.actor-button:hover {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.actor-input {
+  width: 96px;
+  border: 1px solid var(--accent);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-weight: 600;
+  outline: none;
+}
+
 .reset-button {
   padding: 3px 9px;
   font-size: 12px;

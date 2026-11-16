@@ -1,4 +1,4 @@
-import type { CanvasPatch, ElementId } from '../types/canvas';
+import { actorDisplayName, type CanvasPatch, type ElementId } from '../types/canvas';
 
 /**
  * 操作日志的分组与展开。
@@ -25,6 +25,14 @@ export interface LogGroup {
   /** 组里第一条 patch 的 id —— 用它当 React key，重启恢复后也不会重。 */
   id: string;
   source: CanvasPatch['source'];
+  /**
+   * 这一组是谁改的。
+   *
+   * 分组要连 actor 一起比：两个不同的人在同一个来源下各改各的，
+   * 并成一组就再也分不出「谁改了什么」—— 而那正是多人场景下日志唯一的用处。
+   * 老日志没有这个字段，`undefined` 和 `undefined` 相等，照样合并。
+   */
+  actor: CanvasPatch['actor'];
   /** 从旧到新。 */
   entries: CanvasPatch[];
 }
@@ -51,22 +59,35 @@ const SOURCE_LABEL: Record<CanvasPatch['source'], string> = {
 /**
  * 把从旧到新的 patch 列表按「连着的同类」切成组。
  *
- * 只比较 `source`，不比较 `actor`：同一个用户换个标签（比如换了浏览器）
- * 也还是「一个人在连着改」，拆开只会让日志更长。
+ * `source` 和 `actor` 都要连着一样才算同一组。两个人在同一个 `source`
+ * 下交替改画布，并成一组的话表头上只能写「用户 · 6 次改动」——
+ * 而这六次是两个不同的人干的，展开也看不出来。
  */
 export function groupLog(patches: readonly CanvasPatch[]): LogGroup[] {
   const groups: LogGroup[] = [];
 
   for (const patch of patches) {
     const last = groups[groups.length - 1];
-    if (last !== undefined && last.source === patch.source) {
+    if (last !== undefined && last.source === patch.source && last.actor === patch.actor) {
       last.entries.push(patch);
       continue;
     }
-    groups.push({ id: patch.id, source: patch.source, entries: [patch] });
+    groups.push({ id: patch.id, source: patch.source, actor: patch.actor, entries: [patch] });
   }
 
   return groups;
+}
+
+/**
+ * 组表头上那一小段字。
+ *
+ * 用户的操作显示**人名**（这才是「谁改了什么」里的那个「谁」）；
+ * Agent 和系统不显示 actor —— `agent:local` 里的 local 是实现细节，
+ * 写出来没人看得懂，而「Agent」本身就说明了一切。
+ */
+export function groupTitle(group: LogGroup): string {
+  if (group.actor !== undefined) return actorDisplayName(group.actor);
+  return SOURCE_LABEL[group.source];
 }
 
 /** 从 ISO 时间戳取 HH:MM。坏掉的给空串 —— 宁可少一块信息，也不要印 `Invalid Date`。 */

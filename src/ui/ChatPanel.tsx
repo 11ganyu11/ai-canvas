@@ -9,7 +9,7 @@ import { SendIcon } from './icons';
 import { describeExecutionMode, loadExecutionMode, saveExecutionMode } from './execution-mode';
 import { loadStepLimit, saveStepLimit } from './step-limit';
 import { parseInline } from './rich-text';
-import { MAX_LOG_GROUPS, clockOf, describeGroupBody, detailOf, groupLog, sourceLabel } from './log-groups';
+import { MAX_LOG_GROUPS, clockOf, describeGroupBody, detailOf, groupLog, groupTitle } from './log-groups';
 import {
   createSwitchableRuntime,
   describeModel,
@@ -504,7 +504,7 @@ export function ChatPanel({ store, canvasSize }: ChatPanelProps) {
                   <span className="log-caret" aria-hidden="true">
                     {open ? '▾' : '▸'}
                   </span>
-                  <span className={`log-source is-${group.source}`}>{sourceLabel(group.source)}</span>
+                  <span className={`log-source is-${group.source}`}>{groupTitle(group)}</span>
                   <span className="log-summary">{describeGroupBody(group)}</span>
                 </button>
 

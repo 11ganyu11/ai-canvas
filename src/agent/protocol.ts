@@ -408,6 +408,13 @@ export interface AgentRunInput {
   mode: ExecutionMode;
   /** 模型调用工具的硬上限，防止无限循环。默认 8。 */
   maxToolSteps?: number;
+  /**
+   * 正在说话的是谁（`user:张三` 这样）。
+   *
+   * 多人协同时不带这个，模型就只能说「有人改了画布」—— 而日志里
+   * 明明写着是谁改的。它自己读得到日志，但读不出「对面这个人是谁」。
+   */
+  actor?: ActorId;
   signal?: AbortSignal;
 }
 

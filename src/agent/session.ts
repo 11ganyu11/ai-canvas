@@ -284,6 +284,7 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
       tools: registry.toModelSpec(),
       mode: s.mode,
       maxToolSteps: Math.max(1, s.maxToolSteps - s.steps),
+      actor: s.actor,
       signal: s.controller.signal,
     };
 

@@ -4,7 +4,7 @@
 
 **技术栈**：TypeScript + React 19 + Vite 5 + Fabric-free 的纯 DOM/SVG 渲染层。
 **Agent**：自建 `AgentRuntime` 抽象，可插拔真实大模型（OpenAI 兼容协议）与本地 Mock。
-**测试**：1026 个用例 / 33 个文件，全绿。
+**测试**：1066 个用例 / 34 个文件，全绿。
 **仓库**：<https://github.com/11ganyu11/ai-canvas>
 
 ---
@@ -29,7 +29,7 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify     # 应该看到 Tests 1026 passed (33)
+npm run verify     # 应该看到 Tests 1066 passed (34)
 npm run dev        # 打开 http://localhost:5173/
 ```
 
@@ -56,6 +56,7 @@ npm run dev        # 打开 http://localhost:5173/
 - **看懂 Agent 干了什么**：每条回复右下角有个 **?**，展开能看到这一轮用了哪个模型、什么执行方式、调了几次工具、改了几条记录、影响了几个元素。Agent 气泡里的 `**粗体**` 和 `` `代码` `` 会正常渲染，不是一串星号。
 - **操作日志**：连着同一个来源的改动会合成一段，点一下展开才看每条明细（用了哪个工具、改了什么、几点改的）。中间插了别人的操作就自动断开成两段。
 - **持久化**：改动 300ms 后自动存到 IndexedDB，**画布和操作日志都会存**，刷新页面还在（日志里的工具名也在，不会变成无主记录）。标题栏「重置画布」清掉本地存档——它是两拍确认，第一下变红问一次。
+- **署名**：标题栏左上角写着「你是谁：我」，点一下能改名（最多 12 个字，存在本地）。多人轮流用同一台机器、或者只是想分清「哪些是我改的」，改个名就够了 —— **日志表头和「总结历史」都按署名分组**，Agent 的改动永远标 `Agent`、撤销标 `系统`。改名只影响之后写的记录，已经写下的署名不动。
 
 ---
 
@@ -564,17 +565,17 @@ interface ConnectorElement {
 
 ### 8.1 测试
 
-**1026 个用例 / 33 个文件**，`npm run verify` 一把跑完（类型检查 + 测试）。
+**1066 个用例 / 34 个文件**，`npm run verify` 一把跑完（类型检查 + 测试）。
 
 | 层 | 文件数 | 用例 |
 | --- | --- | --- |
-| 契约与几何 | 2 | 37 |
-| 画布（store / 持久化 / 视口 / 连线 / 放置 / 框选 / 改大小 / 文字自适应） | 8 | 277 |
+| 契约与几何 | 2 | 43 |
+| 画布（store / 持久化 / 视口 / 连线 / 放置 / 框选 / 改大小 / 文字自适应） | 8 | 281 |
 | 工具（8 个 + 注册表 + 装配） | 10 | 318 |
-| Agent（会话 / 两个 Runtime / 历史汇总 / 主动体检） | 4 | 171 |
-| 上下文（构建器 / 检索器） | 3 | 120 |
-| UI（配置 / 富文本 / 执行方式 / 步数上限 / 工具模式 / 日志分组） | 6 | 103 |
-| **合计** | **33** | **1026** |
+| Agent（会话 / 两个 Runtime / 历史汇总 / 主动体检） | 5 | 210 |
+| 上下文（构建器 / 检索器） | 2 | 85 |
+| UI（配置 / 富文本 / 执行方式 / 步数上限 / 工具模式 / 日志分组 / 署名） | 7 | 129 |
+| **合计** | **34** | **1066** |
 
 **关键链路都有测试**：真实 Runtime 用注入的假 `fetch` 测（70+ 用例覆盖 SSE 分片、工具调用累加、401/429/500、中止、非流式兜底）；持久化用 `fake-indexeddb` 测真 IDB 路径（事务生命周期、`onupgradeneeded`）。
 
@@ -646,10 +647,10 @@ interface ConnectorElement {
 
 ```
 src/
-  types/canvas.ts          FROZEN CONTRACT v1 —— 元素、几何、Patch、Store 接口（658 行）
+  types/canvas.ts          FROZEN CONTRACT v1 —— 元素、几何、Patch、Store 接口（721 行）
   types/canvas.contract.test.ts   契约测试，拿 fixtures 当 ground truth
   canvas/
-    store.ts               唯一能改画布的地方：CRUD、撤销栈、操作日志、订阅（797 行）
+    store.ts               唯一能改画布的地方：CRUD、撤销栈、操作日志、订阅（839 行）
     persistence.ts         IndexedDB、严格校验、防抖自动保存（347 行）
     viewport.ts            世界 ↔ 屏幕换算、缩放，光标下的点不动（99 行）
     connector-path.ts      连线 SVG path + 标签位置，避开中段（89 行）
@@ -665,22 +666,19 @@ src/
     context/retriever.ts   关键词检索，中文二元组切词（167 行）
     tools/*.ts             8 个工具 + 注册表 + 装配（2320 行）
   ui/
-    App.tsx                外壳、工具栏、快捷键、选中面板、自动保存（429 行）
+    App.tsx                外壳、工具栏、快捷键、选中面板、署名、自动保存（467 行）
     CanvasView.tsx         画布渲染、工具模式、拖拽/框选/改大小/文字编辑（664 行）
     ChatPanel.tsx          对话、工具卡片、审批、气泡问号、操作日志（540 行）
     ModelSettings.tsx      模型设置 + 执行方式 + 单轮上限（186 行）
     tool-mode.ts           十二种鼠标模式、快捷键、落点计算（194 行）
     icons.tsx              14px 线性图标（176 行）
     model-config.ts        模型配置的存取与 Runtime 装配（158 行）
-    log-groups.ts          日志分组折叠，纯函数（134 行）
+    log-groups.ts          日志分组折叠，纯函数（155 行）
+    identity.ts            署名（你是谁）的存取与规范化（78 行）
     step-limit.ts          单轮步数上限的存取（59 行）
     execution-mode.ts      自动执行 / 先确认的存取（51 行）
     rich-text.ts           气泡里的 **粗体** 和 `代码`（47 行）
-    execution-mode.ts      自动执行 / 先确认的存取（51 行）
-    model-config.ts        模型设置的存取与 Runtime 切换（158 行）
-    rich-text.ts           气泡里的 **粗体** 和 `代码`（47 行）
-    icons.tsx              手写线性图标（129 行）
-    styles.css             设计令牌 + 全部样式（1260 行）
+    styles.css             设计令牌 + 全部样式（1584 行）
 docs/
   CONTRACT.md              团队契约与每一次接口改动（791 行）
   PROJECT.md               本文档

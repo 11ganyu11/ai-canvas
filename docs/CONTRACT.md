@@ -954,3 +954,84 @@ result.patch.toolName = registry.get(call.name)?.title ?? call.name;
 | 日志组表头 | `▾ Agent 4 次改动 · 12:20` |
 | 展开日志组 | `修改元素 / 更新 1 个元素：1 个图形 / 更新 s-1 / 12:20` |
 | **刷新之后** | 对话清空（内存），但日志从 IndexedDB 恢复，`.log-tool` 仍是「创建元素」 |
+
+---
+
+## §8 v2.11 · 「谁改了什么」：署名
+
+体检时发现一件更根本的事：**画布上原本没有「谁」**。
+
+`patch.actor` 一直是写死的 `'user:local'`（store 那一个值），界面上只按 `patch.source` 标「用户 / Agent」。所以「Agent 观察多人变化并解释谁改了什么」（P1 ⭐️3）根本无从谈起 —— 不是模型不肯说，是数据里就没有这个东西。
+
+### 改动
+
+| # | 改动 | 为什么 |
+| --- | --- | --- |
+| 77 | 新增 `src/ui/identity.ts`：署名存取 + `normalizeActorName` / `actorIdFor` / `nameFromActor` | 标题栏一个按钮就能改名，存在 localStorage |
+| 78 | `CanvasPatch.actor` 改成**跟着 `source` 走**（`actorFor()`） | 见下 |
+| 79 | `src/types/canvas.ts` 新增 `actorDisplayName(actor)` | 契约层，因为 `agent/history.ts` 和 `ui/log-groups.ts` 都要用同一套规则 |
+| 80 | `AgentRunInput.actor?: ActorId` + 提示词里告诉模型「正在和你说话的人叫「张三」」 | 多人协同时不带这个，模型只能说「有人改了画布」 |
+| 81 | `invertPatch()` 补上 `actor: 'system'` | 撤销是系统干的，不是「刚才那个人又改了一次」；带上之后日志里才分得开，否则「Agent 改的」和「你按了撤销」会并成一段 |
+| 82 | `groupLog()` 的合并条件加上 `actor` 相等 | 两个人在同一个 source 下交替改，并成一组的话表头只能写「用户 · 6 次改动」—— 而这六次是两个人干的，展开也看不出来 |
+
+### 那条真 bug：Agent 的活签了人的名
+
+**这是这一轮最有价值的发现，而且是浏览器实测逼出来的。**
+
+界面日志里出现了一段 `▸ 张三 2 次改动 · 12:37`，展开是「删除元素 删除 2 个元素 t-1、n-2」「连接元素 创建 2 个连线 c-5、c-6」—— **这些是 Agent 干的，却签着人的名字。**
+
+根因在 `src/canvas/store.ts` 的 `makePatch`：
+
+```ts
+// 改之前
+return { id: `patch-${patchSeq}`, ops, source, actor, toolCallId, summary, createdAt: now() };
+```
+
+`actor` 直接取 store 那一个值（`options.actor ?? 'user:local'`），和 `source` 完全无关。这个 bug **在引入署名之前就存在** —— 只是那时候所有人都叫 `user:local`，Agent 的改动和人的改动混在一起，看不出来。**给每个人起名字，把原有的混淆暴露了。**
+
+修法：
+
+```ts
+/**
+ * 署名跟着 `source` 走，不是「画布的主人是谁」。
+ *
+ * `source` 早就把「谁干的」分开了（用户 / Agent / 系统），但 `actor` 一直直接取
+ * store 那一个 —— 于是 Agent 改的每一条都签着正在看画布的那个人的名字，
+ * 「哪几条是 Agent 干的」在界面上永远看不出来。
+ */
+function actorFor(source: PatchSource): ActorId {
+  if (source === 'agent') return AGENT_ACTOR;
+  if (source === 'system') return 'system';
+  return actor;
+}
+```
+
+**教训：一个字段同时承担两件事的时候，第二件事没做对是看不出来的。** `actor` 名义上是「谁改的」，实际上一直是「store 的持有人是谁」。只有当你开始**使用**第一个语义，才会发现它从来没实现过。
+
+### 两个越小越容易写错的点
+
+**一、`user:local` 不是「一个叫 local 的人」。** 它是 v1 的默认署名。`actorDisplayName` 里专门有一条：
+
+```ts
+// `user:local` 是 v1 的默认署名，它不是一个「叫 local 的人」——
+// 印成「local 3 次」会让人以为画布上还有第三个人在改。
+if (actor === 'user:local') return '用户';
+```
+
+**二、控制字符换成空格，不要删掉。** `normalizeActorName('张\u0000三')` 期望是 `'张 三'` 不是 `'张三'` —— 直接删会让「张\n三」和「张三」看起来是同一个人。**改的是测试不是实现。**
+
+### 测试与验证
+
+新增 `src/ui/identity.test.ts` 17 个、`log-groups` +9、`history` +4、`canvas.contract` +5、`store` +4。全量 **1066 passed / 34 files**，`tsc` exit 0。
+
+浏览器实测：
+
+| 看什么 | 结果 |
+| --- | --- |
+| 加载时的署名按钮 | `你是谁：我` |
+| 改名前建的便签 | 日志组表头 `▸ 我 1 次改动 · 12:34` |
+| 升级前的老记录 | `▾ 用户 4 次改动 · 12:20`（`user:local` → 「用户」，兼容分支也验到了） |
+| 改名成「张三」后建的便签 | `▾ 张三 1 次改动 · 12:36` |
+| Agent 只要是真的改了画布 | `▾ Agent 1 次改动 · 12:38` —— **独立成组，不再混进人名下** |
+
+> ⚠️ **合成事件改不动这个名字。** `dsh_browser_execute` 里 `new KeyboardEvent('keydown', {key:'Enter'})` + `input.blur()` 之后输入框还挂着、`localStorage` 还是 `null`。改成真事件路径（点 → 输入 → `Enter`）立刻就对了。**React 的受控输入 + 键盘提交这套，合成事件不可靠。**

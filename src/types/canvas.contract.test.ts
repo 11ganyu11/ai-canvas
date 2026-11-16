@@ -23,6 +23,7 @@ import {
   type CanvasPatch,
   type ElementId,
   type ElementType,
+  actorDisplayName,
 } from './canvas';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -209,5 +210,37 @@ describe('patch 可逆性（撤销机制的地基）', () => {
       createdAt: '2026-11-15T06:00:00.000Z',
     };
     expect(invertPatch(invertPatch(patch)).ops).toEqual(patch.ops);
+  });
+});
+
+describe('actorDisplayName · ActorId 变成人看得懂的名字', () => {
+  it('user: 开头取后面那段', () => {
+    expect(actorDisplayName('user:张三')).toBe('张三');
+    expect(actorDisplayName('user:我')).toBe('我');
+  });
+
+  it('agent: 开头统一叫「Agent」—— local 是实现细节，写出来没人看得懂', () => {
+    expect(actorDisplayName('agent:local')).toBe('Agent');
+    expect(actorDisplayName('agent:deepseek-v4-flash')).toBe('Agent');
+  });
+
+  it('system 相关的就叫「系统」', () => {
+    expect(actorDisplayName('system')).toBe('系统');
+    expect(actorDisplayName('system:undo')).toBe('系统');
+  });
+
+  it('`user:local` 是 v1 的默认署名，印成「用户」而不是「local」', () => {
+    // 印成「local 3 次」会让人以为画布上还有第三个人在改。
+    expect(actorDisplayName('user:local')).toBe('用户');
+  });
+
+  it('认不出来的原样返回 —— 历史数据里可能有别的写法，猜错了比不猜更糟', () => {
+    expect(actorDisplayName('someone')).toBe('someone');
+  });
+
+  it('空的和只有前缀的都回落一个能显示的词', () => {
+    expect(actorDisplayName('')).toBe('未知');
+    expect(actorDisplayName('user:')).toBe('用户');
+    expect(actorDisplayName('agent:')).toBe('Agent');
   });
 });

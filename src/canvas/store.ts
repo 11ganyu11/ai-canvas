@@ -140,6 +140,8 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
   let index = new Map<ElementId, CanvasElement>(doc.elements.map((el) => [el.id, el]));
   let selection: ElementId[] = [];
   let actor: ActorId = options.actor ?? 'user:local';
+  // Agent 的署名。它不由 store 的使用者指定 —— Agent 只有一个，而人可以有多个。
+  const AGENT_ACTOR: ActorId = 'agent:local';
   const history: CanvasPatch[] = [];
   const maxHistory = Math.max(1, options.maxHistory ?? DEFAULT_MAX_HISTORY);
   const log: CanvasPatch[] = [...(options.log ?? [])];
@@ -197,6 +199,19 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     return fail('DUPLICATE_ID', '无法生成不重复的元素 id');
   }
 
+  /**
+   * 署名跟着 `source` 走，不是「画布的主人是谁」。
+   *
+   * `source` 早就把「谁干的」分开了（用户 / Agent / 系统），但 `actor` 一直直接取
+   * store 那一个 —— 于是 Agent 改的每一条都签着正在看画布的那个人的名字，
+   * 「哪几条是 Agent 干的」在界面上永远看不出来。
+   */
+  function actorFor(source: PatchSource): ActorId {
+    if (source === 'agent') return AGENT_ACTOR;
+    if (source === 'system') return 'system';
+    return actor;
+  }
+
   function makePatch(
     ops: PatchOp[],
     source: PatchSource,
@@ -204,7 +219,15 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     summary: string,
   ): CanvasPatch {
     patchSeq += 1;
-    return { id: `patch-${patchSeq}`, ops, source, actor, toolCallId, summary, createdAt: now() };
+    return {
+      id: `patch-${patchSeq}`,
+      ops,
+      source,
+      actor: actorFor(source),
+      toolCallId,
+      summary,
+      createdAt: now(),
+    };
   }
 
   /**

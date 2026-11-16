@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { CANVAS_SCHEMA_VERSION, type CanvasPatch, type PatchOp, type ShapeElement } from '../types/canvas';
-import { MAX_LOG_GROUPS, clockOf, detailOf, describeGroup, describeGroupBody, groupLog } from './log-groups';
+import {
+  MAX_LOG_GROUPS,
+  clockOf,
+  detailOf,
+  describeGroup,
+  describeGroupBody,
+  groupLog,
+  groupTitle,
+} from './log-groups';
 
 function shape(id: string, text = id): ShapeElement {
   return {
@@ -21,9 +29,15 @@ function shape(id: string, text = id): ShapeElement {
 
 let seq = 0;
 
-function patch(source: CanvasPatch['source'], summary: string, ops: PatchOp[] = [], at = '2026-01-01T10:17:00.000Z'): CanvasPatch {
+function patch(
+  source: CanvasPatch['source'],
+  summary: string,
+  ops: PatchOp[] = [],
+  at = '2026-01-01T10:17:00.000Z',
+  actor?: string,
+): CanvasPatch {
   seq += 1;
-  return { id: `patch-${seq}`, ops, source, summary, createdAt: at };
+  return { id: `patch-${seq}`, ops, source, summary, createdAt: at, ...(actor === undefined ? {} : { actor }) };
 }
 
 function addOp(id: string): PatchOp {
@@ -169,5 +183,68 @@ describe('常量', () => {
 
   it('schema 版本还是 1（这里只是提醒改契约要同步文档）', () => {
     expect(CANVAS_SCHEMA_VERSION).toBe(1);
+  });
+});
+
+describe('groupLog · 不同的人不并成一组', () => {
+  it('同一个人连着改，合成一组', () => {
+    const groups = groupLog([
+      patch('user', '改 A', [], undefined, 'user:张三'),
+      patch('user', '改 B', [], undefined, 'user:张三'),
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.entries).toHaveLength(2);
+    expect(groups[0]!.actor).toBe('user:张三');
+  });
+
+  it('换了个人就断开 —— 两个人各改各的，合成一组就分不清谁干的', () => {
+    const groups = groupLog([
+      patch('user', '张三改的', [], undefined, 'user:张三'),
+      patch('user', '李四改的', [], undefined, 'user:李四'),
+      patch('user', '张三又改的', [], undefined, 'user:张三'),
+    ]);
+    expect(groups.map((g) => g.actor)).toEqual(['user:张三', 'user:李四', 'user:张三']);
+  });
+
+  it('同一来源里 Agent 和人是分开的（本来就靠 source 分，这里只是确认没被 actor 改坏）', () => {
+    const groups = groupLog([
+      patch('user', '人来一下', [], undefined, 'user:张三'),
+      patch('agent', 'Agent 来一下'),
+      patch('user', '人再来一下', [], undefined, 'user:张三'),
+    ]);
+    expect(groups.map((g) => g.source)).toEqual(['user', 'agent', 'user']);
+  });
+
+  it('老日志没有 actor 字段，照样合成一组 —— 不能因为升级了就把历史记录拆成一条一组', () => {
+    const groups = groupLog([patch('user', '改 A'), patch('user', '改 B')]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.actor).toBeUndefined();
+  });
+
+  it('有 actor 的和没有的不会并到一起 —— 那是两个人', () => {
+    const groups = groupLog([patch('user', '匿名改的'), patch('user', '张三改的', [], undefined, 'user:张三')]);
+    expect(groups).toHaveLength(2);
+  });
+});
+
+describe('groupTitle · 组表头左边那一小段字', () => {
+  it('用户的操作显示人名', () => {
+    const [group] = groupLog([patch('user', '改了一下', [], undefined, 'user:张三')]);
+    expect(groupTitle(group!)).toBe('张三');
+  });
+
+  it('老日志没有 actor，回落「用户」', () => {
+    const [group] = groupLog([patch('user', '改了一下')]);
+    expect(groupTitle(group!)).toBe('用户');
+  });
+
+  it('Agent 不显示人名 —— agent:local 里的 local 是个实现细节，写出来没人看得懂', () => {
+    const [group] = groupLog([patch('agent', '建了 3 个元素', [], undefined, 'agent:local')]);
+    expect(groupTitle(group!)).toBe('Agent');
+  });
+
+  it('系统（撤销）就是「系统」', () => {
+    const [group] = groupLog([patch('system', '撤销：改了 1 个元素')]);
+    expect(groupTitle(group!)).toBe('系统');
   });
 });

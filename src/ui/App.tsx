@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { createCanvasStore } from '../canvas/store';
+import { actorIdFor, loadActorName, saveActorName } from './identity';
 import { screenToWorld, zoomAt } from '../canvas/viewport';
 import { findFreeSpot } from '../canvas/placement';
 import { edgeAnchors } from '../canvas/connector-path';
@@ -86,7 +87,7 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   // store 只建一次。放 useState 的惰性初始化里，别在渲染里直接 createCanvasStore()，
   // 那样每次渲染都会把画布清空重建。
   const [store] = useState<CanvasStoreApi>(() =>
-    createCanvasStore({ doc: initialDoc, log: initialLog }),
+    createCanvasStore({ doc: initialDoc, log: initialLog, actor: actorIdFor(loadActorName()) }),
   );
   const { doc, selection } = useCanvasState(store);
 
@@ -97,6 +98,18 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   // 鼠标现在干什么。存起来是为了刷新之后还在 —— 演示时切到「平移」再刷新，
   // 回来看见又变回「选择」会以为设置没生效。
   const [tool, setTool] = useState<ToolMode>(() => loadToolMode());
+
+  // 「你是谁」——多人协同时日志里用它区分是谁改的。
+  // 改名字只影响之后写的记录，已经写下的署名不动（历史不能追认）。
+  const [actorName, setActorName] = useState(() => loadActorName());
+  const [editingActor, setEditingActor] = useState(false);
+
+  function commitActorName(next: string): void {
+    const name = saveActorName(next); // 规范化后的名字由 store 那边再取一次
+    setActorName(loadActorName());
+    store.setActor(actorIdFor(name));
+    setEditingActor(false);
+  }
 
   // 连线是两拍：第一下选起点，第二下选终点。起点先存在这里，
   // 中途切模式、按 Esc、点空白都要把它放掉，否则下次进连线模式
@@ -268,6 +281,31 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
           <span>
             {doc.elements.length} 个元素 · 选中 {selection.length} 个
           </span>
+          {/* 署名。多人协同时日志里靠它区分「谁改的」，
+              所以放在标题栏 —— 一眼能看到自己现在是谁。 */}
+          {editingActor ? (
+            <input
+              className="actor-input"
+              autoFocus
+              defaultValue={actorName}
+              maxLength={12}
+              aria-label="你的名字"
+              onBlur={(event) => commitActorName(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur();
+                if (event.key === 'Escape') setEditingActor(false);
+              }}
+            />
+          ) : (
+            <button
+              className="actor-button"
+              type="button"
+              onClick={() => setEditingActor(true)}
+              title="点一下改名字。多人同时编辑时，操作日志里靠它区分是谁改的。"
+            >
+              {actorName}
+            </button>
+          )}
           {/* 文档级操作放标题栏，不放工具栏：它和「画什么」无关，
               而且贴着「删除选中」容易点错。 */}
           <button
