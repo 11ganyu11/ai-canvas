@@ -123,6 +123,14 @@ export interface CanvasContext {
    * 有了它，模型**不用先调一次工具**就能知道画布上有什么毛病 —— 这才是「主动」。
    */
   analysis?: AnalysisReport;
+  /**
+   * 用户现在真正看得见的那块世界矩形（左上角 + 尺寸）。
+   *
+   * 和 `summary.viewport` 不是一回事：viewport 只说相机在哪、缩放多少，
+   * 不说屏幕有多宽；屏幕尺寸只有界面知道。
+   * 构建器拿不到屏幕尺寸时可以省略它。
+   */
+  visibleBounds?: Bounds;
 }
 
 /* ========================================================== 2. 工具协议 ==== */
@@ -436,6 +444,14 @@ export interface RuntimeConfig {
  * 单独抽成接口是因为「怎么裁剪」是 B 的核心工作，也是 P0 明确要求的。
  */
 export interface ContextBuilder {
+  /**
+   * 告诉构建器「用户的屏幕现在有多大」（CSS 像素）。
+   *
+   * 不知道这个，模型就只能猜「画布右边」是哪儿 —— 它会把新元素摆在
+   * 现有内容最右侧再加一点，而那一点常常已经在屏幕外面了。
+   * 界面在 ResizeObserver 里调它，构建器下次 build() 就用新值。
+   */
+  setCanvasSize(size: { width: number; height: number }): void;
   build(input: {
     store: CanvasStoreApi;
     /** 本轮用户消息，用于关键词检索加权。 */

@@ -205,7 +205,8 @@ describe('update_elements · 入参校验', () => {
   });
 
   it('shape 给了个不认识的形状 → 报错', () => {
-    expect(errorsOf(one('s1', { shape: 'triangle' }))[0]!.message).toContain('triangle');
+    // 别用 triangle / hexagon 这些 —— 它们在 SHAPE_KINDS 里，是合法形状了。
+    expect(errorsOf(one('s1', { shape: 'star' }))[0]!.message).toContain('star');
   });
 
   it('一次改多个不同元素 → 通过', () => {

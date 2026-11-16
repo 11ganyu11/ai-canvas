@@ -1,21 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ELEMENT_SIZE_DEFAULTS } from '../types/canvas';
-import {
-  DEFAULT_TOOL_MODE,
-  TOOL_LABELS,
-  TOOL_MODES,
-  TOOL_MODE_KEY,
-  TOOL_SHORTCUTS,
-  connectIntent,
-  creationFor,
-  describeToolMode,
-  isToolMode,
-  loadToolMode,
-  modeForShortcut,
-  normalizeToolMode,
-  saveToolMode,
-  specAt,
-} from './tool-mode';
+import { ELEMENT_SIZE_DEFAULTS, SHAPE_KINDS } from '../types/canvas';
+import { DEFAULT_TOOL_MODE, TOOL_LABELS, TOOL_MODES, TOOL_MODE_KEY, TOOL_SHORTCUTS, connectIntent, creationFor, describeToolMode, isToolMode, loadToolMode, modeForShortcut, normalizeToolMode, saveToolMode, specAt } from './tool-mode';
 
 /** node 环境没有 localStorage，测存储相关的用例自己支一个。 */
 function stubStorage(initial: Record<string, string> = {}, options: { throws?: boolean } = {}): void {
@@ -37,7 +22,9 @@ afterEach(() => {
 });
 
 describe('工具模式 · 清单', () => {
-  it('八个模式，选择排在最前面，连线排在平移后面（它也是「点元素」而不是「放东西」）', () => {
+  it('模式清单 = 选择/平移/连线/文本/便签 + 全部图形种类，顺序固定', () => {
+    // 顺序是有讲究的：两个「点元素」的鼠标模式在最前，然后是两种不成形的放置，
+    // 最后按 SHAPE_KINDS 的顺序排图形 —— 契约里加一种形状，这里自动多一个。
     expect(TOOL_MODES).toEqual([
       'select',
       'pan',
@@ -45,9 +32,20 @@ describe('工具模式 · 清单', () => {
       'text',
       'note',
       'rect',
+      'rounded',
       'ellipse',
       'diamond',
+      'triangle',
+      'hexagon',
+      'cylinder',
     ]);
+  });
+
+  it('每种图形都有对应的模式 —— 契约里加了形状，工具栏不该漏掉', () => {
+    for (const shape of SHAPE_KINDS) {
+      expect(TOOL_MODES).toContain(shape);
+      expect(TOOL_LABELS[shape]).toBeTruthy();
+    }
   });
 
   it('每个模式都有中文名和快捷键，快捷键不重复', () => {

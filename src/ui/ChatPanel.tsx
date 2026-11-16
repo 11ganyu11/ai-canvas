@@ -1,6 +1,6 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createContextBuilder } from '../agent/context/builder';
-import { describePatch, type AgentEvent, type ApprovalDecision, type ExecutionMode, type PendingAction, type PlanStep, type ToolCallView, type ToolResult } from '../agent/protocol';
+import { describePatch, type AgentEvent, type ContextBuilder, type ApprovalDecision, type ExecutionMode, type PendingAction, type PlanStep, type ToolCallView, type ToolResult } from '../agent/protocol';
 import { createAgentSession, type AgentSession } from '../agent/session';
 import { createDefaultToolRegistry } from '../agent/tools/index';
 import type { CanvasStoreApi } from '../types/canvas';
@@ -97,7 +97,13 @@ function patchCall(blocks: Block[], callId: string, result: ToolResult): Block[]
   return touched ? next : blocks;
 }
 
-export function ChatPanel({ store }: { store: CanvasStoreApi }) {
+export interface ChatPanelProps {
+  store: CanvasStoreApi;
+  /** 画布可视区尺寸（CSS 像素）。传给上下文构建器，模型才知道「屏幕外面」从哪开始。 */
+  canvasSize?: { width: number; height: number };
+}
+
+export function ChatPanel({ store, canvasSize }: ChatPanelProps) {
   const [config, setConfig] = useState<ModelConfig>(() => loadModelConfig());
   // Runtime 要能读到「最新」的配置，但它只能在挂载时造一次 ——
   // 所以用一个 ref 兜住配置，切换模型时手动 refresh，会话本身不重建（聊天记录不丢）。
@@ -108,18 +114,32 @@ export function ChatPanel({ store }: { store: CanvasStoreApi }) {
   // 于是切换模型后 refresh 的是另一个对象，会话还在用旧的 Mock
   // —— 界面上写着「deepseek-v4-flash」，回答却是 Mock 的固定剧本。
   const configRef = useRef(config);
+  // 构建器也只能造一次（会话持有它）。屏幕尺寸是运行时变的，
+  // 所以造好之后用 setCanvasSize 喂进去，而不是重建。
+  const builderRef = useRef<ContextBuilder | null>(null);
+  if (builderRef.current === null) builderRef.current = createContextBuilder();
+  // 屏幕尺寸随窗口变，每次变都告诉构建器一声（下一轮 send 就用新值）。
+  const width = canvasSize?.width;
+  const height = canvasSize?.height;
+  useEffect(() => {
+    if (width === undefined || height === undefined) return;
+    builderRef.current?.setCanvasSize({ width, height });
+  }, [width, height]);
+
   const runtimeRef = useRef<SwitchableRuntime | null>(null);
   if (runtimeRef.current === null) {
     runtimeRef.current = createSwitchableRuntime(() => configRef.current);
   }
   const runtime = runtimeRef.current;
+  // 上面那个 `if (… === null)` 保证了它非空，但 TS 看不出来。
+  const builder = builderRef.current;
 
   const [session] = useState<AgentSession>(() =>
     createAgentSession({
       registry: createDefaultToolRegistry(),
       store,
       runtime,
-      builder: createContextBuilder(),
+      builder,
       // 默认「自动执行 + 可回滚」：说一句就动，不满意一键撤销。
       // 高风险工具（delete_elements）自己带 requiresConfirmation，
       // 但要用户把开关切到「先确认」才会真的停下来问 —— 见下面的模式开关。

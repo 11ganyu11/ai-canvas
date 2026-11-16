@@ -20,6 +20,7 @@ import type {
   PatchSource,
   UpdateElementSpec,
 } from '../../types/canvas';
+import { SHAPE_KINDS } from '../../types/canvas';
 import {
   failFromError,
   ok,
@@ -73,7 +74,7 @@ const STYLE_FIELDS = [
   'arrowEnd',
 ] as const;
 
-const SHAPES = ['rect', 'ellipse', 'diamond'] as const;
+const SHAPES = SHAPE_KINDS;
 const ROUTINGS = ['straight', 'orthogonal', 'curve'] as const;
 
 /** 数值字段的上限。宽度高度比坐标小得多 —— 一亿像素宽的矩形没有意义。 */

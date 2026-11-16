@@ -820,3 +820,58 @@ RED 证据：先加两条测试，得到 `expected 'patch-1' to be 'patch-8'` �
 **浏览器实测（量的）**：点「连线」→ `is-mode-connect`，元素上 `cursor: pointer`、空白处 `default`，提示「先点一个元素作为起点，再点另一个连起来 · Esc 取消」；点「开始」→ 它拿到 `.is-connect-source`（蓝色虚线外框），提示变成「再点另一个元素就连起来了 · Esc 取消」，连线数不变、`is-selected` 为 0（连线模式不选中东西）；点「进入首页」→ 连线 2 → 3，日志 `用户 创建 1 个元素：1 个连线`，**模式自动切回选择**。`Esc` 试过：第一下起点没了、模式还在，第二下才回选择。
 
 **测试**：`tool-mode.test.ts` 22 → 32；`connector-path.test.ts` 27 → 35（新增 `describe('edgeAnchors · 连线该从哪条边出去')` 8 个）。全量 **957 passed / 29 files**，`tsc` exit 0。
+
+---
+
+### v2.9 — 框选、改大小、文字自适应、更多形状（用户要求）
+
+| # | 改动 | 落在哪 | 为什么 |
+| --- | --- | --- | --- |
+| 65 | 新增 `src/canvas/marquee.ts`：`normalizeRect` / `elementsInRect` | 画布 | 框选是**画布**的语义（「这个矩形里有哪些元素」），不是界面的语义 |
+| 66 | 新增 `src/canvas/resize.ts`：`resizeBounds(start, handle, dx, dy, options)` | 画布 | 同上 —— 输入一个盒子输出一个盒子，纯函数，不碰 DOM |
+| 67 | 新增 `src/canvas/text-fit.ts`：`fitTextBox(box, contentHeight, maxHeight?)` | 画布 | 决定「框要长多高」是规则，量出「字有多高」才是 DOM 的事 |
+| 68 | `TextElement` 加可选 `autoSize?: boolean`，`ElementPatch` 同步 | `src/types/canvas.ts` | 见下「两种活法」 |
+| 69 | 新增 `SHAPE_KINDS` / `ShapeKind` 单一事实来源 | `src/types/canvas.ts` | 见下 |
+| 70 | `ContextBuilder` 加 `setCanvasSize(size)`，`CanvasContext` 加 `visibleBounds?` | `src/agent/protocol.ts` | 见下「模型不知道屏幕多大」 |
+
+**框选：碰到就选，不是全包住才选。** 用户拖一个框的意思是「我要这一片」，不是「我要完全落在这个框里的」。只包含元素一角也算选中，这是所有画布工具的一致行为。
+
+**零面积的框什么都不选。** 那是「点了一下空白想取消选中」的底座。弄错的话随手一点就选中整张画布 —— 而且用户不会觉得是自己点错了，只会觉得这个软件疯了。
+
+**孤儿连线不能靠坐标判断。** 连线两端元素被删掉后 `endpointPoint` 会退回 `(0, 0)`，包围盒塌成原点上的零面积盒子。但 `(0, 0)` 是合法坐标 —— 在原点附近框选时，一条真在那儿的连线和一个塌掉的孤儿长得一模一样。只能问「两端还在不在」（`isConnector` + 端点 lookup 缺失）。
+
+**改大小：对面的那条边/那个角不动，宽高最小 20px。** 宽高一旦变成 0 或负数，元素就再也点不到、也拖不回来，用户只能靠撤销救 —— 这是那种「一次误操作毁掉整个下午」的 bug，所以最小值是硬顶回去的，不是 clamp 提示。
+
+**控制点只在恰好选中一个几何元素时出现。** 多选时改大小要先回答「以谁为基准缩放」，那是另一件事；连线不出现控制点，因为它的位置由两端算出来，给了也拖不动。
+
+**两种活法：框跟着字走，还是字跟着框走。** `autoSize` 省略 = 开（框跟字走，这是新用户的预期：打了一段话不该被裁掉）。**用控制点手动改过一次大小就变成 `false`** —— 用户亲手定了尺寸之后，就不该因为改了一个字被自动改回去。所以 `CanvasView` 在 resize 提交时给文本元素带上 `autoSize: false`。
+
+**`fitTextBox` 只长不缩。** 文字变短时把框收回去看着聪明，实际很烦：用户在框里留了白、或者在别处改了一个字，整个盒子就跳一下。
+
+**⚠️ 量文字高度不能用 `scrollHeight`。** 容器是 `overflow: visible` 的定高盒子，Chrome 在这种情况下报的 `scrollHeight` 明显偏小 —— 实测 61 个字真实要 **57px**，它说 **45px**，结果是框长了一点但还在溢出（比完全不长更糟：用户以为修好了）。正确做法是用 `Range`：
+
+```ts
+const range = document.createRange();
+range.selectNodeContents(node);
+const style = getComputedStyle(node);
+const padding = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+const contentHeight = Math.max(Math.ceil(range.getBoundingClientRect().height + padding), node.scrollHeight);
+```
+
+`Range` 量的是**真实排版出来的行盒外接矩形**，和容器高矮无关。
+
+**`SHAPE_KINDS` 是单一事实来源。** 加形状之前，`'rect' | 'ellipse' | 'diamond'` 这个联合在五个文件里各写了一遍（契约、持久化校验、store 校验、两个工具的校验）。加一种形状要记得改五处，漏一处就是「界面上画得出来，但 Agent 建不了」——而且报错是 `VALIDATION_FAILED`，看起来像模型的问题。现在改成 `SHAPE_KINDS` 一处定义、五处引用。`tool-mode.ts` 的 `ToolMode` 也直接从它派生（`'select'|'pan'|'connect'|'text'|'note'|ShapeKind`），所以「加一个形状」= 改一行数组 + 加一个图标。
+
+**⚠️ 模型不知道屏幕多大，会把元素放到屏幕外面。** 第一次让真模型「在画布右边加一个圆柱」，它放在 `x = 1020` —— 而可视区只有 1026 宽，元素右边缘 1180 全在侧栏底下，**用户点了发送什么都看不见**。
+
+根因不在模型：`buildSystemPrompt` 里从头到尾没出现过「屏幕多大」。构建器里那个 `DEFAULT_CANVAS_SIZE = { width: 1280, height: 800 }` 是写死的近似，而且只有 `viewport` 那一档裁剪用得上；模型只能按「现有内容最右侧再加一点」猜。
+
+修法是三处加法：`ContextBuilder.setCanvasSize(size)`（`ChatPanel` 用 `ResizeObserver` 量到的真实尺寸喂进去）、`CanvasContext.visibleBounds`（**和 `summary.viewport` 不是一回事** —— viewport 只说相机在哪、缩放多少，不说屏幕多宽）、提示词里加一行「用户现在看到的范围：x …~…，y …~…（新元素尽量放在这块里面，放外面用户看不见。）」。
+
+`setCanvasSize` 要守住 `Number.isFinite` 且 `> 0`：窗口最小化时 `clientWidth` 是 0，那不该把可见区域缩成一条线。
+
+修完实测：同一句话，新元素落在 `(420, 549)` / `(420, 639)` / `(420, 729)`，全在可视区内。
+
+**工具栏放不下时的处理。** 工具从 5 个涨到 12 个之后，「重置画布」被挤到第二行单独一行。三处调整：`.toolbar` 加 `flex-wrap: wrap`（**窄窗口换行总比被裁掉好**）、`.tool-set` 加 `flex: none`（整组一起换行，不压扁内部按钮）、`.tool-set button` 的 padding 从 `5px 12px` 收到 `5px 9px`。另外把**「重置画布」搬到了标题栏** —— 它是文档级操作、和「画什么」无关，而且原来贴着「删除选中」，容易点错。搬完工具栏回到单行 52px。
+
+**测试**：新建 `marquee.test.ts` 16 个、`resize.test.ts` 20 个、`text-fit.test.ts` 8 个；`tool-mode.test.ts` 22 → 32；`connector-path.test.ts` 27 → 35；`builder.test.ts` 44 → 48；`update-elements.test.ts` 里拿 `'triangle'` 当非法形状的那条改成 `'star'`。全量 **1005 passed / 32 files**，`tsc` exit 0，`npm run build` 通过。

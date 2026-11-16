@@ -107,12 +107,38 @@ export interface TextElement extends ElementCommon {
   /** 角度，绕元素中心，顺时针，单位度。默认 0。 */
   rotation: number;
   text: string;
+  /**
+   * 文字装不下时自动把框放高。省略 = 开。
+   *
+   * 用控制点手动改过一次大小就变成 `false` —— 「框跟着字走」和「字跟着框走」
+   * 是两种活法，用户亲手定了尺寸之后就不该再被自动改回去。
+   */
+  autoSize?: boolean;
 }
+
+/**
+ * 图形有哪几种。
+ *
+ * 这是唯一一份清单 —— 校验（store / 持久化）、工具入参枚举、检索器的中文名、
+ * 渲染，全都从这里取。以前这个联合散在五个文件里各写一遍，
+ * 加一种形状就得记得改五处，漏一处就是「能画出来但工具不让建」。
+ */
+export const SHAPE_KINDS = [
+  'rect',
+  'rounded',
+  'ellipse',
+  'diamond',
+  'triangle',
+  'hexagon',
+  'cylinder',
+] as const;
+
+export type ShapeKind = (typeof SHAPE_KINDS)[number];
 
 /** 图形。text 是图形内居中的标签，可为空字符串。 */
 export interface ShapeElement extends ElementCommon {
   type: 'shape';
-  shape: 'rect' | 'ellipse' | 'diamond';
+  shape: ShapeKind;
   x: number;
   y: number;
   width: number;
@@ -508,6 +534,8 @@ export interface ElementPatch {
   to?: ConnectorEndpoint;
   z?: number;
   style?: ElementStyle;
+  /** 只有文本元素有；设成 false 就是「别再自动帮我长高」。 */
+  autoSize?: boolean;
 }
 
 export interface UpdateElementSpec {

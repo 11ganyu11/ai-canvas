@@ -95,14 +95,14 @@ function keywordRanking(
     .map((scored) => scored.el.id);
 }
 
-/** 从 viewport 反推「可见的世界矩形」。见 DEFAULT_CANVAS_SIZE 的已知近似说明。 */
-function visibleWorldRect(viewport: Viewport): Bounds {
+/** 从 viewport 反推「可见的世界矩形」。屏幕尺寸由界面通过 setCanvasSize 提供。 */
+function visibleWorldRect(viewport: Viewport, canvasSize: { width: number; height: number }): Bounds {
   const zoom = Number.isFinite(viewport.zoom) && viewport.zoom > 0 ? viewport.zoom : 1;
   return {
     x: viewport.x,
     y: viewport.y,
-    width: DEFAULT_CANVAS_SIZE.width / zoom,
-    height: DEFAULT_CANVAS_SIZE.height / zoom,
+    width: canvasSize.width / zoom,
+    height: canvasSize.height / zoom,
   };
 }
 
@@ -127,7 +127,15 @@ function buildTextDigest(included: CanvasElement[]): string {
  * 纯读：不碰 store 的任何状态，不改 doc、不写历史、不动选中态。
  */
 export function createContextBuilder(): ContextBuilder {
+  // 屏幕尺寸是运行时才知道的（窗口能拖），所以存在闭包里而不是构造参数里。
+  // 界面没告诉过我们之前，先用 DEFAULT_CANVAS_SIZE 这个保守近似。
+  let canvasSize = { ...DEFAULT_CANVAS_SIZE };
   return {
+    setCanvasSize(size): void {
+      if (Number.isFinite(size.width) && Number.isFinite(size.height) && size.width > 0 && size.height > 0) {
+        canvasSize = { width: size.width, height: size.height };
+      }
+    },
     build({ store, query, budget }): CanvasContext {
       const doc = store.getDoc();
       const elements = doc.elements;
@@ -179,7 +187,7 @@ export function createContextBuilder(): ContextBuilder {
 
       /* ---------------------------------------------------- 1. 挑要注入谁 ---- */
 
-      const worldRect = visibleWorldRect(doc.viewport);
+      const worldRect = visibleWorldRect(doc.viewport, canvasSize);
 
       const buckets: Record<ContextBudget['strategy'][number], ElementId[]> = {
         selected: selectedIds,
@@ -406,7 +414,15 @@ export function createContextBuilder(): ContextBuilder {
         strategy,
       };
 
-      return { summary, selected, nearby, tree, budget: contextBudget, analysis: analyzeCanvas(elements) };
+      return {
+        summary,
+        selected,
+        nearby,
+        tree,
+        budget: contextBudget,
+        analysis: analyzeCanvas(elements),
+        visibleBounds: worldRect,
+      };
     },
   };
 }

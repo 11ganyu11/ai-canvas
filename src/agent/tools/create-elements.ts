@@ -20,6 +20,7 @@ import {
   type ElementType,
   type PatchOp,
   type PatchSource,
+  SHAPE_KINDS,
 } from '../../types/canvas';
 import {
   failFromError,
@@ -41,7 +42,7 @@ export const MAX_CREATE_ELEMENTS = 50;
 export const COORD_LIMIT = 100_000;
 
 const ELEMENT_TYPES = ['text', 'shape', 'note', 'connector'] as const;
-const SHAPES = ['rect', 'ellipse', 'diamond'] as const;
+const SHAPES = SHAPE_KINDS;
 const ROUTINGS = ['straight', 'orthogonal', 'curve'] as const;
 const DIRECTIONS = ['below', 'above', 'right', 'left', 'inside'] as const;
 

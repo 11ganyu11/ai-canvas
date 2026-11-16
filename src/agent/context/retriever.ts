@@ -29,8 +29,12 @@ const TYPE_NAMES: Record<ElementType, string> = {
 
 const SHAPE_NAMES: Record<ShapeElement['shape'], string> = {
   rect: '矩形',
+  rounded: '圆角矩形',
   ellipse: '椭圆',
   diamond: '菱形',
+  triangle: '三角形',
+  hexagon: '六边形',
+  cylinder: '圆柱',
 };
 
 /** 命中位置的分值。文字最可信，id 其次，类型名只是兜底。 */

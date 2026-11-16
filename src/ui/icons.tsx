@@ -101,6 +101,43 @@ export function DiamondIcon(props: IconProps): ReactElement {
   );
 }
 
+/** 圆角矩形：四个角明显圆一点，一眼能和平角矩形分开。 */
+export function RoundedIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <rect x="2.5" y="4" width="11" height="8" rx="3.5" />
+    </Icon>
+  );
+}
+
+/** 三角形：等边，底边贴着图标底。 */
+export function TriangleIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M8 2.8 13.6 13H2.4z" />
+    </Icon>
+  );
+}
+
+/** 六边形：左右两个尖角。 */
+export function HexagonIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M5.2 3.2h5.6L13.6 8l-2.8 4.8H5.2L2.4 8z" />
+    </Icon>
+  );
+}
+
+/** 圆柱：上下两条弧 + 侧边，顶盖再补一条下半弧才看得出是立体的。 */
+export function CylinderIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M2.6 5.4a5.4 2.2 0 0 1 10.8 0v5.2a5.4 2.2 0 0 1-10.8 0z" />
+      <path d="M2.6 5.4a5.4 2.2 0 0 0 10.8 0" />
+    </Icon>
+  );
+}
+
 export function UndoIcon(props: IconProps): ReactElement {
   return (
     <Icon {...props}>

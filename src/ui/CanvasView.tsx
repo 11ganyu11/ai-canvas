@@ -1,6 +1,16 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactElement,
+} from 'react';
 import { connectorLabelPoint, connectorPath, type ConnectorRouting } from '../canvas/connector-path';
 import { elementsInRect, normalizeRect } from '../canvas/marquee';
+import { RESIZE_HANDLES, resizeBounds, type ResizeHandle } from '../canvas/resize';
+import { fitTextBox } from '../canvas/text-fit';
 import { screenToWorld, zoomAt } from '../canvas/viewport';
 import {
   endpointPoint,
@@ -9,6 +19,8 @@ import {
   type CanvasStoreApi,
   type ElementId,
   type GeometricElement,
+  type ShapeKind,
+  type UpdateElementSpec,
 } from '../types/canvas';
 import { creationFor, specAt, type ToolMode } from './tool-mode';
 import { useCanvasState } from './useCanvasState';
@@ -51,6 +63,19 @@ interface PanState {
   originY: number;
 }
 
+interface ResizeState {
+  id: ElementId;
+  handle: ResizeHandle;
+  pointerId: number;
+  startClientX: number;
+  startClientY: number;
+  /** 按下那一刻的盒子 —— 位移是相对它算的，不是相对上一个 move。 */
+  startBounds: { x: number; y: number; width: number; height: number };
+  /** 预览用的盒子。拖动期间只改它，松手才落一次 store。 */
+  box: { x: number; y: number; width: number; height: number };
+  moved: boolean;
+}
+
 interface MarqueeState {
   pointerId: number;
   /** 世界坐标 —— 屏幕上画的时候再换算，和元素用同一套坐标。 */
@@ -86,6 +111,32 @@ function capture(node: Element, pointerId: number): void {
  *      用户按一次撤销只退回一格就再也退不回去了。所以拖动期间只改本地 state，
  *      松手时才落一次 updateElements —— 一次拖动 = 一条撤销记录。
  */
+/**
+ * 哪些形状需要 SVG 轮廓。
+ *
+ * 矩形 / 圆角矩形 / 椭圆不用：`border-radius` 就能画，而且边框不会被裁掉。
+ * 其余四种（菱形、三角形、六边形、圆柱）用 CSS 画不出来，只能上 SVG。
+ *
+ * `preserveAspectRatio="none"` + `viewBox 0 0 100 100` 让这些坐标变成百分比：
+ * 图形被拉成 160×80 还是 300×120，轮廓都跟着变形，不用重算。
+ * 描边一律带 `vector-effect: non-scaling-stroke`，否则拉开之后线会跟着变粗。
+ */
+const SHAPE_OUTLINES: Partial<Record<ShapeKind, ReactElement>> = {
+  diamond: <polygon points="50,1 99,50 50,99 1,50" vectorEffect="non-scaling-stroke" />,
+  triangle: <polygon points="50,2 98,98 2,98" vectorEffect="non-scaling-stroke" />,
+  hexagon: <polygon points="25,2 75,2 98,50 75,98 25,98 2,50" vectorEffect="non-scaling-stroke" />,
+  cylinder: (
+    <>
+      <path
+        d="M1 14 A49 12 0 0 1 99 14 V86 A49 12 0 0 1 1 86 Z"
+        vectorEffect="non-scaling-stroke"
+      />
+      {/* 顶盖的下半弧：不填充，只描一条线，看起来才是个立体的筒 */}
+      <path className="cv-shape-arc" d="M1 14 A49 12 0 0 0 99 14" vectorEffect="non-scaling-stroke" />
+    </>
+  ),
+};
+
 export function CanvasView({
   store,
   mode,
@@ -102,6 +153,7 @@ export function CanvasView({
   const [drag, setDrag] = useState<DragState | null>(null);
   const [pan, setPan] = useState<PanState | null>(null);
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
+  const [resize, setResize] = useState<ResizeState | null>(null);
   const [editing, setEditing] = useState<ElementId | null>(null);
 
   // 滚轮缩放必须用原生监听器：React 的 onWheel 是被动的，preventDefault() 不生效，
@@ -123,6 +175,43 @@ export function CanvasView({
     node.addEventListener('wheel', onWheel, { passive: false });
     return () => node.removeEventListener('wheel', onWheel);
   }, [store]);
+
+  // 文字装不下就把框放高。
+  //
+  // 用 layout effect：改完立刻重排，用户不会看到「先溢出一下再跳回来」。
+  // 依赖只看 doc —— 选中态、拖动预览这些渲染不该触发重新测量。
+  //
+  // 只看文本元素。图形上的文字是标签，框是用户画的形状，不该被几个字撑变形。
+  useLayoutEffect(() => {
+    const root = viewportRef.current;
+    if (root === null) return;
+    const patches: UpdateElementSpec[] = [];
+    for (const el of doc.elements) {
+      if (el.type !== 'text' || el.autoSize === false) continue;
+      const node = root.querySelector<HTMLElement>(`[data-element-id="${el.id}"] .cv-el-text`);
+      if (node === null) continue;
+      // 不能用 scrollHeight：容器是 overflow:visible 的定高盒子，Chrome 在这种
+      // 情况下报的 scrollHeight 会明显偏小（实测 61 个字要 57px，它说 45px），
+      // 结果就是框长了一点但还在溢出。Range 量的是真实排版出来的行盒外接矩形，
+      // 和容器高矮无关，才是「这段文字在这个宽度下要多高」。
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const style = getComputedStyle(node);
+      const padding =
+        (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0);
+      const contentHeight = Math.max(
+        Math.ceil(range.getBoundingClientRect().height + padding),
+        node.scrollHeight,
+      );
+      const next = fitTextBox(
+        { x: el.x, y: el.y, width: el.width, height: el.height },
+        contentHeight,
+      );
+      if (next.height !== el.height) patches.push({ id: el.id, patch: { height: next.height } });
+    }
+    // 一次性提交：三个文本框同时溢出就是一条记录，不是三条。
+    if (patches.length > 0) store.updateElements(patches, 'system');
+  }, [doc, store]);
 
   const selected = new Set(selection);
   const lookup = (id: ElementId): CanvasElement | undefined => store.getElement(id);
@@ -252,7 +341,46 @@ export function CanvasView({
     });
   }
 
+  /**
+   * 按下某个控制点，开始改大小。
+   *
+   * 只对「恰好选中一个几何元素」出现控制点：多选时改大小要先想清楚
+   * 「以谁为基准缩放」，那是另一件事，不该顺手做掉。
+   */
+  function beginResize(
+    event: ReactPointerEvent<HTMLSpanElement>,
+    handle: ResizeHandle,
+    el: GeometricElement,
+  ): void {
+    // 不拦住的话这一下会冒到容器上，被当成「拖空白框选」。
+    event.stopPropagation();
+    capture(event.currentTarget, event.pointerId);
+    const bounds = { x: el.x, y: el.y, width: el.width, height: el.height };
+    setResize({
+      id: el.id,
+      handle,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startBounds: bounds,
+      box: bounds,
+      moved: false,
+    });
+  }
+
   function movePan(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (resize !== null && resize.pointerId === event.pointerId) {
+      const zoom = viewport.zoom;
+      const dx = (event.clientX - resize.startClientX) / zoom;
+      const dy = (event.clientY - resize.startClientY) / zoom;
+      // Shift 是【每次 move 现读】的，不是按下时记下来的 ——
+      // 用户常常是拖到一半才想起来要锁比例。
+      const box = resizeBounds(resize.startBounds, resize.handle, dx, dy, {
+        keepAspect: event.shiftKey,
+      });
+      setResize((current) => (current === null ? null : { ...current, box, moved: true }));
+      return;
+    }
     if (marquee !== null && marquee.pointerId === event.pointerId) {
       const rect = event.currentTarget.getBoundingClientRect();
       const at = screenToWorld(
@@ -272,6 +400,29 @@ export function CanvasView({
   }
 
   function endPan(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (resize !== null && resize.pointerId === event.pointerId) {
+      const { id, box, startBounds, moved } = resize;
+      setResize(null);
+      if (!moved) return;
+      const unchanged =
+        box.x === startBounds.x &&
+        box.y === startBounds.y &&
+        box.width === startBounds.width &&
+        box.height === startBounds.height;
+      // 一格没动就不产生 patch —— 和拖动元素同一个道理，
+      // 否则撤销栈里会多出一条「什么都没改」的记录。
+      if (unchanged) return;
+      const patch = { x: box.x, y: box.y, width: box.width, height: box.height };
+      const target = store.getElement(id);
+      // 手动定过尺寸就关掉自动长高 —— 不然用户把框拉矮，它下一次渲染就弹回去，
+      // 看着像「改大小坏了」。想恢复自动，删了重画一个就行。
+      const spec =
+        target?.type === 'text'
+          ? { id, patch: { ...patch, autoSize: false } }
+          : { id, patch };
+      store.updateElements([spec], 'user');
+      return;
+    }
     if (marquee !== null && marquee.pointerId === event.pointerId) {
       const box = normalizeRect(marquee.startWorld, marquee.currentWorld);
       setMarquee(null);
@@ -312,6 +463,33 @@ export function CanvasView({
   };
 
   const marqueeBox = marquee === null ? null : normalizeRect(marquee.startWorld, marquee.currentWorld);
+
+  // 控制点只服务「单选一个几何元素」。连线没有宽高可改（它的位置由两端算出来），
+  // 所以选中连线时不出现控制点 —— 给了也拖不动，只会让人以为坏了。
+  const resizeTarget: GeometricElement | undefined =
+    selection.length === 1
+      ? shapes.find((el) => el.id === selection[0])
+      : undefined;
+  const liveBounds =
+    resizeTarget === undefined
+      ? null
+      : resize !== null && resize.id === resizeTarget.id
+        ? resize.box
+        : {
+            x: resizeTarget.x,
+            y: resizeTarget.y,
+            width: resizeTarget.width,
+            height: resizeTarget.height,
+          };
+  const handleStyle: CSSProperties | null =
+    liveBounds === null
+      ? null
+      : {
+          left: `${(liveBounds.x - viewport.x) * viewport.zoom}px`,
+          top: `${(liveBounds.y - viewport.y) * viewport.zoom}px`,
+          width: `${liveBounds.width * viewport.zoom}px`,
+          height: `${liveBounds.height * viewport.zoom}px`,
+        };
   const marqueeScreenStyle: CSSProperties =
     marqueeBox === null
       ? {}
@@ -390,6 +568,9 @@ export function CanvasView({
         {shapes.map((el) => {
           const active = selected.has(el.id);
           const offset = drag && drag.id === el.id ? drag : null;
+          // 正在改大小就用预览的盒子画 —— 拖动期间不能写 store（会把撤销栈灌满），
+          // 所以预览只能靠这里覆盖，等松手才落一次 updateElements。
+          const preview = resize !== null && resize.id === el.id ? resize.box : null;
           const className = [
             'cv-el',
             `cv-el-${el.type}`,
@@ -407,10 +588,10 @@ export function CanvasView({
               className={className}
               data-element-id={el.id}
               style={{
-                left: el.x + (offset?.dx ?? 0),
-                top: el.y + (offset?.dy ?? 0),
-                width: el.width,
-                height: el.height,
+                left: (preview?.x ?? el.x) + (offset?.dx ?? 0),
+                top: (preview?.y ?? el.y) + (offset?.dy ?? 0),
+                width: preview?.width ?? el.width,
+                height: preview?.height ?? el.height,
                 zIndex: el.z,
                 transform: el.rotation === 0 ? undefined : `rotate(${el.rotation}deg)`,
               }}
@@ -423,17 +604,17 @@ export function CanvasView({
                 setEditing(el.id);
               }}
             >
-              {el.type === 'shape' && el.shape === 'diamond' && (
-                // 菱形用 SVG 画，不用 CSS clip-path。
+              {el.type === 'shape' && SHAPE_OUTLINES[el.shape] !== undefined && (
+                // 菱形/三角形/六边形/圆柱用 SVG 画，不用 CSS clip-path。
                 // clip-path 会把边框一起裁掉 —— 160×80 的菱形四角被切掉后，
                 // 2px 的边框只在四条边的中点残留几个像素，视觉上等于「没有框」。
                 <svg
-                  className="cv-diamond"
+                  className="cv-shape-body"
                   viewBox="0 0 100 100"
                   preserveAspectRatio="none"
                   aria-hidden="true"
                 >
-                  <polygon points="50,1 99,50 50,99 1,50" vectorEffect="non-scaling-stroke" />
+                  {SHAPE_OUTLINES[el.shape]}
                 </svg>
               )}
               <div
@@ -466,6 +647,17 @@ export function CanvasView({
           缩放 200% 时那圈 1px 的边会跟着变成 2px，看着像根粗管子。 */}
       {marqueeBox !== null && (marqueeBox.width > 0 || marqueeBox.height > 0) && (
         <div className="cv-marquee" style={marqueeScreenStyle} />
+      )}
+      {handleStyle !== null && resizeTarget !== undefined && (
+        <div className="cv-resize" style={handleStyle}>
+          {RESIZE_HANDLES.map((handle) => (
+            <span
+              key={handle}
+              className={`cv-handle cv-handle-${handle}`}
+              onPointerDown={(event) => beginResize(event, handle, resizeTarget)}
+            />
+          ))}
+        </div>
       )}
     </div>
   );

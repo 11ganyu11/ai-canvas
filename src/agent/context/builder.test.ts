@@ -8,7 +8,7 @@ import { createCanvasStore } from '../../canvas/store';
 import { CANVAS_SCHEMA_VERSION } from '../../types/canvas';
 import type { CanvasDoc, CanvasElement, ShapeElement } from '../../types/canvas';
 import type { ElementTreeNode } from '../protocol';
-import { createContextBuilder } from './builder';
+import { DEFAULT_CANVAS_SIZE, createContextBuilder } from './builder';
 
 /* ============================================================ 测试基建 ==== */
 
@@ -544,7 +544,41 @@ describe('createContextBuilder · 纯函数与快照', () => {
   it('build 返回值严格满足 CanvasContext 的字段，一个不多一个不少', () => {
     const b = createContextBuilder().build({ store: fixtureStore() });
 
-    expect(Object.keys(b).sort()).toEqual(['analysis', 'budget', 'nearby', 'selected', 'summary', 'tree']);
+    expect(Object.keys(b).sort()).toEqual([
+      'analysis',
+      'budget',
+      'nearby',
+      'selected',
+      'summary',
+      'tree',
+      'visibleBounds',
+    ]);
+  });
+
+  it('默认按保守的屏幕尺寸估算可见区域', () => {
+    const b = createContextBuilder().build({ store: fixtureStore() });
+
+    // 界面还没告诉我们窗口多大之前，用 DEFAULT_CANVAS_SIZE 兜着。
+    expect(b.visibleBounds).toEqual({ x: 0, y: 0, width: DEFAULT_CANVAS_SIZE.width, height: DEFAULT_CANVAS_SIZE.height });
+  });
+
+  it('setCanvasSize 之后可见区域跟着变，并且算上缩放', () => {
+    const builder = createContextBuilder();
+    builder.setCanvasSize({ width: 900, height: 500 });
+    const store = fixtureStore();
+    store.setViewport({ x: 100, y: 50, zoom: 2 });
+
+    expect(builder.build({ store }).visibleBounds).toEqual({ x: 100, y: 50, width: 450, height: 250 });
+  });
+
+  it('屏幕尺寸是垃圾（0 / 负数 / NaN）时不动上次的值', () => {
+    const builder = createContextBuilder();
+    builder.setCanvasSize({ width: 800, height: 600 });
+    builder.setCanvasSize({ width: 0, height: 0 });
+    builder.setCanvasSize({ width: Number.NaN, height: 100 });
+
+    // 窗口最小化时 clientWidth 会是 0，那不该把「可见区域」缩成一条线。
+    expect(builder.build({ store: fixtureStore() }).visibleBounds).toEqual({ x: 0, y: 0, width: 800, height: 600 });
   });
 });
 

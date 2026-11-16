@@ -212,7 +212,11 @@ button.ghost:hover:not(:disabled) {
 .toolbar {
   display: flex;
   align-items: center;
+  /* 工具从 5 个涨到 9 个之后，窄一点的窗口一行放不下。
+     允许换行 —— 挤成一团或者被裁掉都比换行难看。 */
+  flex-wrap: wrap;
   gap: 4px;
+  row-gap: 6px;
   padding: 8px 18px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
@@ -224,6 +228,8 @@ button.ghost:hover:not(:disabled) {
   display: flex;
   align-items: center;
   gap: 2px;
+  /* 整组一起换行，不让里面几个按钮被压扁 */
+  flex: none;
   padding: 2px;
   border-radius: var(--r-lg);
   background: var(--surface-3);
@@ -234,6 +240,8 @@ button.ghost:hover:not(:disabled) {
   border-color: transparent;
   background: transparent;
   box-shadow: none;
+  /* 比通用按钮窄一点：工具从 5 个涨到 12 个，每家省 4px 才排得下不换行 */
+  padding: 5px 9px;
 }
 
 .tool-set button:hover:not(:disabled) {
@@ -405,6 +413,34 @@ button.ghost:hover:not(:disabled) {
   cursor: crosshair;
 }
 
+/* 改大小的控制点：单选一个几何元素时出现。
+   和选框一样画在屏幕坐标里 —— 跟着缩放变粗的控制点会很难点准。 */
+.cv-resize {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.cv-handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
+  border-radius: 2px;
+  pointer-events: auto;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.18);
+}
+
+.cv-handle-nw { left: -5px; top: -5px; cursor: nwse-resize; }
+.cv-handle-n  { left: 50%; top: -5px; margin-left: -4.5px; cursor: ns-resize; }
+.cv-handle-ne { right: -5px; top: -5px; cursor: nesw-resize; }
+.cv-handle-e  { right: -5px; top: 50%; margin-top: -4.5px; cursor: ew-resize; }
+.cv-handle-se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+.cv-handle-s  { left: 50%; bottom: -5px; margin-left: -4.5px; cursor: ns-resize; }
+.cv-handle-sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
+.cv-handle-w  { left: -5px; top: 50%; margin-top: -4.5px; cursor: ew-resize; }
+
 /* 世界层只负责坐标系和整体平移缩放，事件一律穿透到容器上 */
 .cv-world {
   position: absolute;
@@ -562,18 +598,26 @@ button.ghost:hover:not(:disabled) {
   color: var(--text);
 }
 
+.cv-el-shape-rounded {
+  border-radius: 12px;
+}
+
 .cv-el-shape-ellipse {
   border-radius: 50%;
 }
 
-.cv-el-shape-diamond {
+/* SVG 画的四种形状：CSS 那层背景和边框要让开，不然会透出一个方框 */
+.cv-el-shape-diamond,
+.cv-el-shape-triangle,
+.cv-el-shape-hexagon,
+.cv-el-shape-cylinder {
   background: transparent;
   border: none;
   box-shadow: none;
 }
 
-/* 菱形用 SVG 画：CSS clip-path 会把 border 一起裁掉，四角切完边框就没了 */
-.cv-diamond {
+/* 菱形/三角形/六边形/圆柱的轮廓用 SVG 画：CSS clip-path 会把 border 一起裁掉 */
+.cv-shape-body {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -581,7 +625,7 @@ button.ghost:hover:not(:disabled) {
   overflow: visible;
 }
 
-.cv-diamond polygon {
+.cv-shape-body :is(polygon, path) {
   fill: var(--surface);
   stroke: #aab4c4;
   stroke-width: 1.5;
@@ -590,14 +634,32 @@ button.ghost:hover:not(:disabled) {
   vector-effect: non-scaling-stroke;
 }
 
-.cv-el-shape-diamond:hover .cv-diamond polygon {
+/* 圆柱顶盖那条弧只是一条线，填充了会变成一个透镜 */
+.cv-shape-body .cv-shape-arc {
+  fill: none;
+}
+
+.cv-el-shape-diamond:hover .cv-shape-body :is(polygon, path),
+.cv-el-shape-triangle:hover .cv-shape-body polygon,
+.cv-el-shape-hexagon:hover .cv-shape-body polygon,
+.cv-el-shape-cylinder:hover .cv-shape-body :is(polygon, path) {
   stroke: #8b96a8;
 }
 
-.cv-el-shape-diamond .cv-el-text {
+.cv-el-shape-diamond .cv-el-text,
+.cv-el-shape-hexagon .cv-el-text,
+.cv-el-shape-cylinder .cv-el-text {
   position: relative;
   max-width: 70%;
   font-weight: 500;
+}
+
+/* 三角形能放字的只有下半截，收得更紧一点，并且整体下移 */
+.cv-el-shape-triangle .cv-el-text {
+  position: relative;
+  max-width: 52%;
+  font-weight: 500;
+  margin-top: 22%;
 }
 
 /* --------------------------------------------------------------- 侧栏 ---- */
@@ -680,6 +742,12 @@ button.ghost:hover:not(:disabled) {
 }
 
 /* 「已保存到本地」的小徽标：演示视频里要能一眼看出刷新之后东西还在 */
+/* 标题栏里的重置按钮：比工具栏那些小一号，别喧宾夺主 */
+.reset-button {
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
 .save-badge {
   display: inline-block;
   padding: 2px 9px;

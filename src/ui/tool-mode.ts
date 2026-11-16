@@ -1,8 +1,10 @@
 import {
   ELEMENT_SIZE_DEFAULTS,
+  SHAPE_KINDS,
   type CreateElementSpec,
   type ElementId,
   type ElementType,
+  type ShapeKind,
 } from '../types/canvas';
 
 /**
@@ -21,9 +23,14 @@ import {
  * 数据模型里没有任何一个字段跟它有关，所以它不该进 src/types/canvas.ts。
  */
 
-export type ToolMode = 'select' | 'pan' | 'connect' | 'text' | 'note' | 'rect' | 'ellipse' | 'diamond';
-
-export type ShapeKind = 'rect' | 'ellipse' | 'diamond';
+/**
+ * 鼠标现在干什么。
+ *
+ * 每种图形都自带一个模式 —— 「选矩形」和「选圆柱」对用户来说是同一类动作，
+ * 拆成两个概念只会让人多记一层。所以这里直接从 `SHAPE_KINDS` 派生：
+ * 契约里加一种形状，工具栏就多一个按钮，不用回来改这个文件。
+ */
+export type ToolMode = 'select' | 'pan' | 'connect' | 'text' | 'note' | ShapeKind;
 
 export const TOOL_MODE_KEY = 'ai-canvas.tool.v1';
 
@@ -36,9 +43,7 @@ export const TOOL_MODES: readonly ToolMode[] = [
   'connect',
   'text',
   'note',
-  'rect',
-  'ellipse',
-  'diamond',
+  ...SHAPE_KINDS,
 ];
 
 export const TOOL_LABELS: Record<ToolMode, string> = {
@@ -48,8 +53,12 @@ export const TOOL_LABELS: Record<ToolMode, string> = {
   text: '文本',
   note: '便签',
   rect: '矩形',
+  rounded: '圆角矩形',
   ellipse: '椭圆',
   diamond: '菱形',
+  triangle: '三角形',
+  hexagon: '六边形',
+  cylinder: '圆柱',
 };
 
 /** 一个键一个模式，不重复。用 `modeForShortcut` 反查。 */
@@ -60,8 +69,12 @@ export const TOOL_SHORTCUTS: Record<ToolMode, string> = {
   text: 't',
   note: 'n',
   rect: 'r',
+  rounded: 'u',
   ellipse: 'o',
   diamond: 'd',
+  triangle: 'y',
+  hexagon: 'x',
+  cylinder: 'i',
 };
 
 export interface Creation {
@@ -72,12 +85,14 @@ export interface Creation {
 }
 
 /** 哪些模式会新建元素。`select` / `pan` / `connect` 不在表里，返回 null 是它们的正常状态。 */
+const SHAPE_CREATIONS = Object.fromEntries(
+  SHAPE_KINDS.map((shape) => [shape, { type: 'shape', shape, text: '形状' } satisfies Creation]),
+) as Record<ShapeKind, Creation>;
+
 const CREATIONS: Partial<Record<ToolMode, Creation>> = {
   text: { type: 'text', text: '双击编辑文字' },
   note: { type: 'note', text: '双击编辑便签' },
-  rect: { type: 'shape', shape: 'rect', text: '形状' },
-  ellipse: { type: 'shape', shape: 'ellipse', text: '形状' },
-  diamond: { type: 'shape', shape: 'diamond', text: '形状' },
+  ...SHAPE_CREATIONS,
 };
 
 export function isToolMode(raw: unknown): raw is ToolMode {

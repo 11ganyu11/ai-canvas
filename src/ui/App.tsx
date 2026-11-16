@@ -6,6 +6,7 @@ import { edgeAnchors } from '../canvas/connector-path';
 import { attachAutosave, clearDoc, type DocBackend } from '../canvas/persistence';
 import {
   ELEMENT_SIZE_DEFAULTS,
+  SHAPE_KINDS,
   isGeometric,
   type CanvasDoc,
   type CanvasPatch,
@@ -17,14 +18,18 @@ import { CanvasView } from './CanvasView';
 import {
   ConnectIcon,
   CursorIcon,
+  CylinderIcon,
   DiamondIcon,
   EllipseIcon,
   HandIcon,
+  HexagonIcon,
   NoteIcon,
   RectIcon,
   RefreshIcon,
+  RoundedIcon,
   TextIcon,
   TrashIcon,
+  TriangleIcon,
   UndoIcon,
 } from './icons';
 import {
@@ -46,15 +51,26 @@ import './styles.css';
 const ZOOM_STEP = 1.25;
 
 /** 会新建元素的那些模式，按工具栏上的顺序。 */
-const CREATE_TOOLS = ['text', 'note', 'rect', 'ellipse', 'diamond'] as const;
+/**
+ * 工具栏「新建元素」那一组按什么顺序排。
+ *
+ * 从 `SHAPE_KINDS` 派生：契约里加一种形状，这里自动多一个按钮，不用回来改。
+ * 以前这个联合散在五个文件里各写一遍，加一种形状要记得改五处，
+ * 漏一处就是「能画出来但工具不让建」。
+ */
+const CREATE_TOOLS = ['text', 'note', ...SHAPE_KINDS] as const;
 
 /** 图标跟模式走。写成表而不是一堆内联 if，加一个模式只用改两行。 */
 const TOOL_ICONS: Record<(typeof CREATE_TOOLS)[number], ReactElement> = {
   text: <TextIcon />,
   note: <NoteIcon />,
   rect: <RectIcon />,
+  rounded: <RoundedIcon />,
   ellipse: <EllipseIcon />,
   diamond: <DiamondIcon />,
+  triangle: <TriangleIcon />,
+  hexagon: <HexagonIcon />,
+  cylinder: <CylinderIcon />,
 };
 
 export interface AppProps {
@@ -230,7 +246,24 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
           <span className="save-badge" data-saved={saved}>
             {saved ? '已保存到本地' : restoredFrom === 'stored' ? '本地已恢复' : '示例画布'}
           </span>
-          {doc.elements.length} 个元素 · 选中 {selection.length} 个
+          <span>
+            {doc.elements.length} 个元素 · 选中 {selection.length} 个
+          </span>
+          {/* 文档级操作放标题栏，不放工具栏：它和「画什么」无关，
+              而且贴着「删除选中」容易点错。 */}
+          <button
+            className="reset-button"
+            type="button"
+            onClick={() => {
+              // 演示视频里需要「回到干净状态重来一遍」，不然上一轮的痕迹会越攒越多。
+              if (!window.confirm('清空本地保存，回到示例画布？')) return;
+              void clearDoc(backend).then(() => window.location.reload());
+            }}
+            title="清掉本地保存，重新加载示例画布"
+          >
+            <RefreshIcon />
+            重置画布
+          </button>
         </div>
       </header>
 
@@ -322,18 +355,6 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
           <TrashIcon />
           删除选中
         </button>
-        <button
-          type="button"
-          onClick={() => {
-            // 演示视频里需要「回到干净状态重来一遍」，不然上一轮的痕迹会越攒越多。
-            if (!window.confirm('清空本地保存，回到示例画布？')) return;
-            void clearDoc(backend).then(() => window.location.reload());
-          }}
-          title="清掉本地保存，重新加载示例画布"
-        >
-          <RefreshIcon />
-          重置画布
-        </button>
       </div>
 
       <div className="tool-hint">{describeToolMode(tool, connectFrom !== null)}</div>
@@ -383,7 +404,7 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
             )}
           </section>
 
-          <ChatPanel store={store} />
+          <ChatPanel store={store} canvasSize={size} />
         </aside>
       </main>
     </div>

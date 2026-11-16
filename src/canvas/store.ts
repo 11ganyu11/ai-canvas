@@ -46,6 +46,7 @@ import {
   type ShapeElement,
   type UpdateElementSpec,
   type Viewport,
+  SHAPE_KINDS,
 } from '../types/canvas';
 
 /* ------------------------------------------------------------ 常量 ---- */
@@ -66,7 +67,7 @@ const DEFAULT_MAX_LOG = 200;
 const MAX_BATCH = 200;
 
 const KNOWN_TYPES: ReadonlySet<string> = new Set<ElementType>(['text', 'shape', 'note', 'connector']);
-const KNOWN_SHAPES: ReadonlySet<string> = new Set(['rect', 'ellipse', 'diamond']);
+const KNOWN_SHAPES: ReadonlySet<string> = new Set<string>(SHAPE_KINDS);
 const KNOWN_ROUTING: ReadonlySet<string> = new Set(['straight', 'orthogonal', 'curve']);
 const KNOWN_ANCHORS: ReadonlySet<string> = new Set<AnchorSide>(['auto', 'top', 'right', 'bottom', 'left']);
 const KNOWN_DIRECTIONS: ReadonlySet<string> = new Set<RelativeDirection>([

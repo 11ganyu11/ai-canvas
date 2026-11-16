@@ -47,8 +47,12 @@ const TYPE_LABEL: Record<string, string> = {
 
 const SHAPE_LABEL: Record<string, string> = {
   rect: '矩形',
+  rounded: '圆角矩形',
   ellipse: '椭圆',
   diamond: '菱形',
+  triangle: '三角形',
+  hexagon: '六边形',
+  cylinder: '圆柱',
 };
 
 /** 一个元素写成一行。id 放最前面并加方括号，模型引用时照着抄就行。 */
@@ -152,6 +156,18 @@ export function buildSystemPrompt(context: CanvasContext, stepsLeft?: number): s
   if (s.contentBounds !== null) {
     const b = s.contentBounds;
     lines.push(`- 内容范围：x ${Math.round(b.x)}~${Math.round(b.x + b.width)}，y ${Math.round(b.y)}~${Math.round(b.y + b.height)}`);
+  }
+
+  // 屏幕有多大只有界面知道。不说这一句，模型把新元素摆在「现有内容右边」时
+  // 很容易摆到屏幕外面去 —— 用户点了发送，什么也看不见。
+  const vis = context.visibleBounds;
+  if (vis !== undefined) {
+    const right = Math.round(vis.x + vis.width);
+    const bottom = Math.round(vis.y + vis.height);
+    lines.push(
+      `- 用户现在看到的范围：x ${Math.round(vis.x)}~${right}，y ${Math.round(vis.y)}~${bottom}` +
+        `（新元素尽量放在这块里面，放外面用户看不见。）`,
+    );
   }
 
   // 选中是最高优先级的信号：用户「指着」的东西，一定要让模型知道。

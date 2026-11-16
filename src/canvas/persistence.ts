@@ -16,7 +16,13 @@
  * 打不开、配额满、数据被改坏、隐私模式禁掉 —— 全部回退到兜底文档继续跑。
  * 宁可用户看到示例画布，也不能看到白屏。
  * ========================================================================== */
-import { CANVAS_SCHEMA_VERSION, createEmptyDoc, type CanvasDoc, type CanvasElement } from '../types/canvas';
+import {
+  CANVAS_SCHEMA_VERSION,
+  SHAPE_KINDS,
+  createEmptyDoc,
+  type CanvasDoc,
+  type CanvasElement,
+} from '../types/canvas';
 import type { CanvasPatch, CanvasStoreApi } from '../types/canvas';
 
 /* -------------------------------------------------------------- 常量 ---- */
@@ -37,7 +43,7 @@ export const CANVAS_LOG_KEY = 'log:current';
 export const DEFAULT_AUTOSAVE_DELAY = 300;
 
 const ELEMENT_TYPES = new Set(['text', 'shape', 'note', 'connector']);
-const SHAPES = new Set(['rect', 'ellipse', 'diamond']);
+const SHAPES = new Set<string>(SHAPE_KINDS);
 const ROUTINGS = new Set(['straight', 'orthogonal', 'curve']);
 
 /* ------------------------------------------------------------ 小工具 ---- */
