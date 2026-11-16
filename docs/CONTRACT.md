@@ -723,3 +723,30 @@ store 的写入顺序是 `setDoc`（顺带通知）→ `record(patch)` → `appe
 测试：`persistence.test.ts` 36 → 54；全量 **896 passed / 27 files**，`tsc` exit 0。
 变异 7/7 全抓住（坏条目整份作废 / parsePatch 不复制 / 不校验 ops / clearDoc 不清日志 /
 自动保存不管日志 / store 忽略 options.log / 恢复的日志进了撤销栈）。
+
+### v2.6 —— 步数上限（2026-11-16）
+
+| # | 改动 | 位置 | 为什么 |
+| --- | --- | --- | --- |
+| 48 | `DEFAULT_MAX_TOOL_STEPS` 8 → **30** | `src/agent/session.ts:20` | 8 步是按「一次调用只建一个元素」估的，但模型会批量建，一张 12 个节点的流程图只用 4 步；8 步的真实后果是**复杂的图还没画完就被截断** |
+| 49 | 导出 `MIN_TOOL_STEPS = 1`、`MAX_TOOL_STEPS = 200`、`clampToolSteps()` | `src/agent/session.ts` | 上限来自用户输入（也可以是存储里被人改坏的值），夹紧放在 store 之外、会话之内 |
+| 50 | `AgentSession` 加 `getMaxToolSteps()` / `setMaxToolSteps()` | `src/agent/session.ts` | 和 `setMode` 同一套路：**运行时可切、下一轮生效**（`maxToolSteps` 只在建 `RunState` 时读一次） |
+| 51 | `finish()` 在 `max_steps` 时**先 `yield` 一条 `message` 再 `yield` `done`** | `src/agent/session.ts` | `done` 会把界面的流关掉，那句解释必须排在它前面。`max_steps` 的 `done` 语义没变，测试仍断言 `{type:'done',reason:'max_steps'}` |
+| 52 | `buildSystemPrompt(context, stepsLeft?)` 新增「步数快用完」一节 | `src/agent/runtime/openai.ts` | `session` 早就把剩余额度传给了 runtime（`maxToolSteps`），runtime 一直没用 —— 模型不知道自己要撞墙，就会一直开新头 |
+| 53 | `src/ui/step-limit.ts` 新建 | 新文件 | 「单轮上限」也是要记住的设置，和模型配置、执行方式一样 |
+
+**两条语义决定**
+
+1. **`normalizeStepLimit` 把 `0` 和负数当「没写」而不是「夹到 1」。** 存储里出现 `0` 不是用户想要 1 步，是数据被改坏了；夹到 1 会让 Agent 一步都不跑就停，用户只会以为它坏了。`setMaxToolSteps()` 走的是另一条路（夹到 [1,200]），因为那是程序调用、语义明确。
+2. **「步数上限」和「执行方式」在界面上分成两行。** 它们调的东西不一样：执行方式调的是**权限**（Agent 能不能不问就改画布），步数上限调的是**成本**（一轮愿意让它跑多久）。用户想「更小心」点前者，想「一次做完」调后者。
+
+**一个由日志持久化暴露出来的真 bug（已修）**
+
+浏览器实测 `summarize_history` 时控制台刷出 `Encountered two children with the same key, patch-1`。
+根因：操作日志面板用 `patch.id` 当 React key，而 `patchSeq` 每次建 store 都从 0 开始 —— **日志现在会从 IndexedDB 恢复**，刷新之后新写的 `patch-1` 和恢复回来的 `patch-1` 撞名。
+修法：`let patchSeq = Math.max(0, ...log.map(seqOfPatchId).filter(Number.isFinite));`（`seqOfPatchId` 用 `/^patch-(\d+)$/u` 取号，人手改过的 id 跳过）。
+RED 证据：先加两条测试，得到 `expected 'patch-1' to be 'patch-8'` 和 `expected 'patch-1' to be 'patch-13'`。
+**教训：把一个计数器的产物持久化下去，计数器本身就必须跟着恢复 —— 否则「恢复」会制造出重复。** 元素 id 没这个问题，因为 `nextId()` 本来就查 `index.has(id)`。
+
+**测试**：`session.test.ts` 37 → 44（新增 `describe('步数上限')` 7 个 + 模块级辅助 `collectAssistantText`）；`openai.test.ts` 74 → 78；`store.test.ts` 107 → 109；新建 `src/ui/step-limit.test.ts` 8 个。全量 **917 passed / 28 files**，`tsc` exit 0，`npm run build` 通过。
+**浏览器实测**：把「单轮上限」调到 10 → `localStorage['ai-canvas.steps.v1'] = '10'`；让它画一张 12 个节点的注册流程图（含 3 个判断节点的失败分支），**4 次工具调用就画完了，没有撞上限**；再让它画三张独立流程图（下单支付 / 退款 / 发货，共 55 个图形元素），**也没有撞上限**。

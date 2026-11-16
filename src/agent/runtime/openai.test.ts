@@ -13,6 +13,7 @@ import type {
   SelectedElements,
 } from '../protocol';
 import {
+  LOW_STEP_WARNING,
   PROMPT_ANALYSIS_LIMIT,
   buildRequestBody,
   buildSystemPrompt,
@@ -897,5 +898,28 @@ describe('buildSystemPrompt · 主动发现的问题', () => {
     const warn = finding({ severity: 'warn', elementIds: ['s1'], title: '两处写着一样的内容' });
     const prompt = buildSystemPrompt(makeContext({}, {}, { analysis: reportOf(warn, finding()) }));
     expect(prompt).toContain('两处写着一样的内容');
+  });
+});
+
+/* ================================================ 提示词 · 步数快用完 ==== */
+
+describe('buildSystemPrompt · 步数快用完', () => {
+  it('步数还多的时候不提这件事', () => {
+    const prompt = buildSystemPrompt(makeContext(), 30);
+    expect(prompt).not.toMatch(/步/);
+  });
+
+  it('只剩几步的时候提醒它收尾', () => {
+    const prompt = buildSystemPrompt(makeContext(), 2);
+    expect(prompt).toMatch(/还剩 2 步/);
+    expect(prompt).toMatch(/继续/);
+  });
+
+  it('刚好到警戒线就提醒', () => {
+    expect(buildSystemPrompt(makeContext(), LOW_STEP_WARNING)).toMatch(/步数快用完/);
+  });
+
+  it('不传步数时当没事发生（老调用点不受影响）', () => {
+    expect(buildSystemPrompt(makeContext())).not.toMatch(/步数快用完/);
   });
 });

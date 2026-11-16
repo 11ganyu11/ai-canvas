@@ -7,6 +7,7 @@ import type { CanvasStoreApi } from '../types/canvas';
 import { ModelSettings } from './ModelSettings';
 import { SendIcon } from './icons';
 import { describeExecutionMode, loadExecutionMode, saveExecutionMode } from './execution-mode';
+import { STEP_LIMIT_CHOICES, describeStepLimit, loadStepLimit, saveStepLimit } from './step-limit';
 import { parseInline } from './rich-text';
 import {
   createSwitchableRuntime,
@@ -49,7 +50,7 @@ const STATUS_LABEL: Record<ToolCallView['status'], string> = {
 const DONE_LABEL: Record<string, string> = {
   complete: '完成',
   aborted: '已中止',
-  max_steps: '达到步数上限',
+  max_steps: '达到步数上限 —— 说「继续」可以接着做',
   awaiting_approval: '等你确认',
 };
 
@@ -123,17 +124,28 @@ export function ChatPanel({ store }: { store: CanvasStoreApi }) {
       // 高风险工具（delete_elements）自己带 requiresConfirmation，
       // 但要用户把开关切到「先确认」才会真的停下来问 —— 见下面的模式开关。
       mode: loadExecutionMode(),
+      // 不传的话会落到 session 的默认值。这里显式传，是因为用户可能
+      // 上次就把上限调大过 —— 刷新一次又变回默认，他会以为设置没保存。
+      maxToolSteps: loadStepLimit(),
     }),
   );
 
   const [execMode, setExecMode] = useState<ExecutionMode>(() => loadExecutionMode());
+  const [stepLimit, setStepLimit] = useState<number>(() => loadStepLimit());
 
-  // 不重建会话：AgentSession 的 mode 是运行时可切的（`setMode`），
-  // 重建会丢掉聊天记录 —— 用户只是想换个审批方式，不期望对话消失。
+  // 不重建会话：AgentSession 的 mode 和步数上限都是运行时可切的
+  // （`setMode` / `setMaxToolSteps`），重建会丢掉聊天记录 ——
+  // 用户只是想换个审批方式或者多跑几步，不期望对话消失。
   function applyExecMode(next: ExecutionMode): void {
     saveExecutionMode(next);
     session.setMode(next);
     setExecMode(next);
+  }
+
+  function applyStepLimit(next: number): void {
+    saveStepLimit(next);
+    session.setMaxToolSteps(next);
+    setStepLimit(next);
   }
 
   function applyConfig(next: ModelConfig): void {
@@ -239,6 +251,28 @@ export function ChatPanel({ store }: { store: CanvasStoreApi }) {
           ))}
         </div>
         <span className="exec-hint muted">{describeExecutionMode(execMode)}</span>
+      </div>
+
+      {/* 步数上限。它调的是成本不是权限，所以和执行方式分开写：
+          用户想「更小心」时会点「先确认」，想「一次做完」时会调大这个数。 */}
+      <div className="exec-bar">
+        <label className="step-field">
+          <span className="muted">单轮上限</span>
+          <select
+            aria-label="单轮工具调用上限"
+            value={stepLimit}
+            onChange={(event) => applyStepLimit(Number(event.target.value))}
+          >
+            {STEP_LIMIT_CHOICES.map((steps) => (
+              <option key={steps} value={steps}>
+                {describeStepLimit(steps)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="exec-hint muted">
+          一步 = 一次工具调用。复杂流程图可能要几十步，画不完就调大一点。
+        </span>
       </div>
 
       <div className="chat-log">

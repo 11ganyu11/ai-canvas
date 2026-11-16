@@ -52,6 +52,14 @@ import {
 
 const DEFAULT_MAX_HISTORY = 200;
 /** 操作日志的上限。比撤销栈长 —— 它是给人和 Agent 看的履历。 */
+const PATCH_ID_PATTERN = /^patch-(\d+)$/u;
+
+/** 从 `patch-12` 里取出 12。不是这个形状的返回 NaN（后面会被 filter 掉）。 */
+function seqOfPatchId(patch: CanvasPatch): number {
+  const match = PATCH_ID_PATTERN.exec(patch.id);
+  return match === null ? Number.NaN : Number(match[1]);
+}
+
 const DEFAULT_MAX_LOG = 200;
 
 /** 单次创建的硬上限 —— 这是安全网，不是业务规则。业务上限（50）归工具层。 */
@@ -137,7 +145,10 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
   const maxLog = Math.max(1, options.maxLog ?? DEFAULT_MAX_LOG);
   if (log.length > maxLog) log.splice(0, log.length - maxLog);
   let idSeq = 0;
-  let patchSeq = 0;
+  // 编号要接着恢复回来的日志往下走。界面的「操作日志」拿 patch.id 当 React key，
+  // 刷新之后从 1 重新数，就会和上次存下来的那条撞名 —— React 会报 duplicate key，
+  // 而且真的可能少渲染一条。不合规的 id（人手改过）跳过不参与计算。
+  let patchSeq = Math.max(0, ...log.map(seqOfPatchId).filter(Number.isFinite));
 
   const listeners = new Set<() => void>();
   let snapshot: CanvasSnapshot = { doc, selection: [], actor };

@@ -17,7 +17,25 @@ import type {
   ToolResult,
 } from './protocol';
 
-const DEFAULT_MAX_TOOL_STEPS = 8;
+/**
+ * 一轮里最多执行多少次工具调用。
+ *
+ * 原来是 8 —— 那是防死循环用的，但当产品用是不够的：一张「注册流程」要建 4 个节点
+ * 加 3 条连线，模型很自然拆成 建节点 → 连线 → 排版 → 补文字 好几轮，8 步会在
+ * 画到一半的时候停下。30 步能覆盖「一句话生成一张中等流程图 + 自我纠正几次」。
+ *
+ * 它**不是**模型的思考时间预算，只是工具调用的次数闸门：模型每轮想多久由它自己决定。
+ */
+const DEFAULT_MAX_TOOL_STEPS = 30;
+
+/** 上限的边界。界面上的档位和手填的值都要夹在这个区间里。 */
+export const MIN_TOOL_STEPS = 1;
+export const MAX_TOOL_STEPS = 200;
+
+function clampToolSteps(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_MAX_TOOL_STEPS;
+  return Math.min(MAX_TOOL_STEPS, Math.max(MIN_TOOL_STEPS, Math.floor(value)));
+}
 
 type DoneReason = 'complete' | 'aborted' | 'max_steps' | 'awaiting_approval';
 
@@ -70,6 +88,15 @@ export interface AgentSession {
    * 一轮跑到一半把审批规则改掉，会让「已经点了发送的那一次」行为前后不一致。
    */
   setMode(mode: ExecutionMode): void;
+  /**
+   * 一轮里最多跑多少次工具调用。界面上的「步数上限」读它。
+   *
+   * 和 `getMode()` 一样是**运行时能改**的：用户看着 Agent 画到一半停下，
+   * 应该能直接把上限调大再来一次，而不是新建一个会话把对话历史丢掉。
+   */
+  getMaxToolSteps(): number;
+  /** 换步数上限。同样是**下一轮**生效。 */
+  setMaxToolSteps(steps: number): void;
 }
 
 /* ============================================================ 内部状态 ==== */
@@ -109,7 +136,7 @@ async function* emptyEvents(): AsyncGenerator<AgentEvent> {
 export function createAgentSession(options: AgentSessionOptions): AgentSession {
   const { registry, store, runtime, builder } = options;
   let mode = options.mode ?? 'auto_with_rollback';
-  const maxToolSteps = Math.max(1, options.maxToolSteps ?? DEFAULT_MAX_TOOL_STEPS);
+  let maxToolSteps = clampToolSteps(options.maxToolSteps ?? DEFAULT_MAX_TOOL_STEPS);
   const actor = options.actor ?? 'agent:local';
   const now = options.now ?? ((): Date => new Date());
 
@@ -181,6 +208,21 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
       // 没结束 —— 整轮挂着等用户点头，记录保持 running。
       yield { type: 'done', reason };
       return;
+    }
+
+    if (reason === 'max_steps') {
+      // 「画到一半没了」和「画到一半它告诉你为什么停」是两种体验。
+      // 那句 done 会把界面的流关掉，所以这句必须排在它前面。
+      yield {
+        type: 'message',
+        message: {
+          role: 'assistant',
+          content:
+            `这一轮的工具调用到了步数上限（${s.maxToolSteps} 步），我先停一下。` +
+            '已经做完的都在画布上了。还有没做完的，你说一声「继续」我就接着做；' +
+            '也可以在「执行方式」那一栏把步数上限调大，下一轮会宽松一些。',
+        },
+      };
     }
 
     s.record.status =
@@ -461,6 +503,12 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
     },
     getMode(): ExecutionMode {
       return mode;
+    },
+    getMaxToolSteps(): number {
+      return maxToolSteps;
+    },
+    setMaxToolSteps(steps: number): void {
+      maxToolSteps = clampToolSteps(steps);
     },
     setMode(next: ExecutionMode): void {
       mode = next;

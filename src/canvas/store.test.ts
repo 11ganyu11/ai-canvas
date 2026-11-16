@@ -13,6 +13,7 @@ import {
   isGeometric,
   type CanvasDoc,
   type CanvasElement,
+  type CanvasPatch,
   type ConnectorElement,
   type CreateElementSpec,
   type GeometricElement,
@@ -1037,7 +1038,40 @@ describe('订阅（给 React 的 useSyncExternalStore 用）', () => {
  * 两次手，日志却说无事发生。P0 要的是「每次改动留 diff 或操作日志」，
  * 撤销本身也是一次改动。
  */
+/** 造一条「像是上次存下来的」补丁。 */
+function restoredPatch(id: string): CanvasPatch {
+  const at = new Date('2026-11-16T10:00:00.000Z');
+  return {
+    id,
+    ops: [],
+    source: 'user',
+    summary: '旧记录',
+    createdAt: at.toISOString(),
+  } as CanvasPatch;
+}
+
 describe('操作日志（append-only，撤销也留痕）', () => {
+
+  it('从日志恢复之后，新写的 patch id 不会和恢复回来的撞车', () => {
+    // 界面的「操作日志」用 patch.id 当 React key。刷新之后计数从 0 重来，
+    // 新写的 patch-1 会和恢复回来的 patch-1 同名 —— React 会报
+    // duplicate key，并且真的可能少渲染一条或者渲染错一条。
+    const restored = { ...restoredPatch('patch-7'), summary: '上次那笔' };
+    const store = createCanvasStore({ log: [restored] });
+    const created = store.createElements([shapeSpec(0, 0)]);
+
+    expect(created.id).toBe('patch-8');
+    const ids = store.getLog().map((entry) => entry.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('日志里的 id 不合规时，接着最大数字往下走就行', () => {
+    const store = createCanvasStore({
+      log: [restoredPatch('patch-3'), restoredPatch('手工改过'), restoredPatch('patch-12')],
+    });
+    expect(store.createElements([shapeSpec(0, 0)]).id).toBe('patch-13');
+  });
+
   it('新画布日志是空的', () => {
     expect(createCanvasStore().getLog()).toEqual([]);
   });

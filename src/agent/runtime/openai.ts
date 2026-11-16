@@ -25,6 +25,14 @@ export const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
  */
 export const PROMPT_ANALYSIS_LIMIT = 3;
 
+/**
+ * 剩几步的时候提醒模型收尾。
+ *
+ * 不说的话，模型会一直开新的头，然后被闸门硬生生截断 —— 用户看到的是
+ * 「话说到一半没了」。提前一句，它能自己决定先做完哪件、把没做的讲清楚。
+ */
+export const LOW_STEP_WARNING = 3;
+
 /** 除了这些，别的都用不到 —— 少读一个字段就少一个版本差异。 */
 const LIVENESS = 20_000;
 
@@ -125,7 +133,7 @@ function renderElementList(context: CanvasContext): string[] {
  * 不写进提示词模型也看不见。所以每条事实都要写成模型能直接用的中文句子，
  * 而不是把 JSON 塞进去让它自己猜。
  */
-export function buildSystemPrompt(context: CanvasContext): string {
+export function buildSystemPrompt(context: CanvasContext, stepsLeft?: number): string {
   const s = context.summary;
   const lines: string[] = [];
 
@@ -196,6 +204,17 @@ export function buildSystemPrompt(context: CanvasContext): string {
   lines.push('4. 工具报错时，错误信息里写了「哪个字段错了、该改成什么」，照着改再试一次。');
   lines.push('5. 回复用中文，简短。说清楚你改了什么，不要复述工具返回值。');
   lines.push('6. 用纯文本说话，不要写 Markdown（`**`、`#`、`-` 这些符号会原样显示给用户看）。');
+
+  if (stepsLeft !== undefined && stepsLeft <= LOW_STEP_WARNING) {
+    lines.push('');
+    lines.push('## 步数快用完');
+    lines.push(
+      `这一轮的工具调用还剩 ${stepsLeft} 步，用完我会被强制停下（已经做好的都留在画布上，不会白做）。`,
+    );
+    lines.push(
+      '所以：先把手上这件事**做完**，别再开新的头。做完之后用一句话说清还剩什么没做，让用户说「继续」。',
+    );
+  }
 
   return lines.join('\n');
 }
@@ -580,7 +599,7 @@ export function createOpenAIRuntime(
         return;
       }
 
-      const body = buildRequestBody(input, config, buildSystemPrompt(input.context));
+      const body = buildRequestBody(input, config, buildSystemPrompt(input.context, input.maxToolSteps));
       const url = joinUrl(baseUrl, '/chat/completions');
 
       let response: Response;

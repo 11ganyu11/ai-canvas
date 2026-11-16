@@ -748,3 +748,73 @@ describe('事件顺序', () => {
     expect(text).toContain('已创建 5 个元素');
   });
 });
+
+/* ==================================================== 步数上限能调 ==== */
+
+/** 把事件流里助手说过的话捞出来。AgentMessage 是个联合类型，得先收窄。 */
+function collectAssistantText(events: readonly AgentEvent[]): string[] {
+  return events.flatMap((ev) =>
+    ev.type === 'message' && ev.message.role === 'assistant' ? [ev.message.content] : [],
+  );
+}
+
+describe('步数上限', () => {
+  it('默认够画一张复杂流程图（不是 8 步就停）', () => {
+    const { session } = harness();
+    expect(session.getMaxToolSteps()).toBeGreaterThanOrEqual(30);
+  });
+
+  it('建会话时传的步数上限读得回来', () => {
+    const { session } = harness({ maxToolSteps: 5 });
+    expect(session.getMaxToolSteps()).toBe(5);
+  });
+
+  it('运行时调大，下一轮就多跑几步', async () => {
+    const { session } = harness({ rules: [threeCallRule()], maxToolSteps: 1 });
+
+    const first = await collect(session, '三连');
+    expect(lastOf(first)).toEqual({ type: 'done', reason: 'max_steps' });
+    expect(resultsOf(first)).toHaveLength(1);
+
+    session.setMaxToolSteps(8);
+    const second = await collect(session, '再来一次三连');
+    expect(lastOf(second)).toEqual({ type: 'done', reason: 'complete' });
+    expect(resultsOf(second)).toHaveLength(3);
+  });
+
+  it('调小也生效', async () => {
+    const { session } = harness({ rules: [threeCallRule()] });
+    session.setMaxToolSteps(2);
+    const events = await collect(session, '三连');
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'max_steps' });
+  });
+
+  it('传 0 或负数按 1 算，不会变成一步都不跑', () => {
+    const { session } = harness();
+    session.setMaxToolSteps(0);
+    expect(session.getMaxToolSteps()).toBe(1);
+    session.setMaxToolSteps(-5);
+    expect(session.getMaxToolSteps()).toBe(1);
+    session.setMaxToolSteps(100000);
+    expect(session.getMaxToolSteps()).toBeLessThanOrEqual(200);
+  });
+
+  it('撞到上限时明说一句，不是默默停住', async () => {
+    const { session } = harness({ rules: [threeCallRule()], maxToolSteps: 2 });
+
+    const events = await collect(session, '三连');
+    const said = collectAssistantText(events).filter((text) => /步数/.test(text));
+    // 「画到一半没了」和「画到一半它告诉你为什么停」是两种体验。
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('2');
+    expect(said[0]).toMatch(/继续/);
+    // 那句话必须排在 done 前面，否则界面收到 done 就把流关掉了。
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'max_steps' });
+  });
+
+  it('正常收尾时不会多嘴', async () => {
+    const { session } = harness({ rules: [threeCallRule()], maxToolSteps: 8 });
+    const events = await collect(session, '三连');
+    expect(collectAssistantText(events).filter((text) => /步数/.test(text))).toHaveLength(0);
+  });
+});
