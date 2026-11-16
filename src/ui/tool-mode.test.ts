@@ -169,7 +169,9 @@ describe('工具模式 · 快捷键', () => {
 describe('工具模式 · 给人看的提示', () => {
   it('选择模式说清楚拖动会发生什么', () => {
     expect(describeToolMode('select')).toMatch(/移动/);
-    expect(describeToolMode('select')).toMatch(/平移/);
+    expect(describeToolMode('select')).toMatch(/框选/);
+    // 按住 Shift 能加选 —— 不说的话没人会去试
+    expect(describeToolMode('select')).toMatch(/Shift/);
   });
 
   it('平移模式明说不会选中东西', () => {

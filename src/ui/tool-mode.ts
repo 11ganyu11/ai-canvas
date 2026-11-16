@@ -168,7 +168,7 @@ export function modeForShortcut(key: string): ToolMode | null {
 
 /** 工具栏下面那行说明。告诉用户「现在拖一下会发生什么」。 */
 export function describeToolMode(mode: ToolMode, pending = false): string {
-  if (mode === 'select') return '拖动可以移动元素，空白处拖动平移画布';
+  if (mode === 'select') return '拖动可以移动元素；空白处拖动框选，按住 Shift 是加选';
   if (mode === 'pan') return '拖动就是平移画布，不会选中元素';
   if (mode === 'connect') {
     return pending

@@ -350,7 +350,7 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
             onConnectCancel={() => setConnectFrom(null)}
           />
           <div className="canvas-hint">
-            拖动空白处平移 · 滚轮缩放 · 双击元素改文字 · Shift 点击多选
+            拖动空白处框选 · 滚轮缩放 · 双击元素改文字 · Shift 点击多选
           </div>
         </div>
 

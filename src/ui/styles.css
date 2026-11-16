@@ -387,6 +387,24 @@ button.ghost:hover:not(:disabled) {
   outline-style: dashed;
 }
 
+/* 框选：选择模式下拖空白处画出来的那个框。
+   画在屏幕坐标里（不在 .cv-world 内），所以缩放时边框粗细不变。 */
+.cv-marquee {
+  position: absolute;
+  z-index: 3;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+/* 拖框的时候光标不必再提示「可以拖元素」—— 用户已经在拖了 */
+.cv-viewport.is-mode-select.is-marquee,
+.cv-viewport.is-mode-select.is-marquee .cv-el,
+.cv-viewport.is-mode-select.is-marquee .cv-connector-hit {
+  cursor: crosshair;
+}
+
 /* 世界层只负责坐标系和整体平移缩放，事件一律穿透到容器上 */
 .cv-world {
   position: absolute;

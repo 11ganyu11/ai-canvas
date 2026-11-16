@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { connectorLabelPoint, connectorPath, type ConnectorRouting } from '../canvas/connector-path';
+import { elementsInRect, normalizeRect } from '../canvas/marquee';
 import { screenToWorld, zoomAt } from '../canvas/viewport';
 import {
   endpointPoint,
@@ -50,6 +51,32 @@ interface PanState {
   originY: number;
 }
 
+interface MarqueeState {
+  pointerId: number;
+  /** 世界坐标 —— 屏幕上画的时候再换算，和元素用同一套坐标。 */
+  startWorld: { x: number; y: number };
+  currentWorld: { x: number; y: number };
+  /** 按住 Shift 时是往已有选中里追加，而不是替换。 */
+  additive: boolean;
+  /** 松手时要恢复的旧选中 —— Shift 追加用得上。 */
+  baseSelection: ElementId[];
+}
+
+/**
+ * 把指针捕获到这个节点上 —— 拖出边界之后事件还能回来。
+ *
+ * `setPointerCapture` 在指针已经不活跃时会抛 `NotFoundError`（手势被打断、
+ * 或者事件是程序造出来的）。捕获失败顶多是拖出画布时收不到事件，
+ * 不该让整个按下处理中断 —— 那一断用户会觉得「点了没反应」。
+ */
+function capture(node: Element, pointerId: number): void {
+  try {
+    node.setPointerCapture(pointerId);
+  } catch {
+    /* 捕获不上就退化成普通拖动，功能还在 */
+  }
+}
+
 /**
  * 画布渲染层。
  *
@@ -74,6 +101,7 @@ export function CanvasView({
 
   const [drag, setDrag] = useState<DragState | null>(null);
   const [pan, setPan] = useState<PanState | null>(null);
+  const [marquee, setMarquee] = useState<MarqueeState | null>(null);
   const [editing, setEditing] = useState<ElementId | null>(null);
 
   // 滚轮缩放必须用原生监听器：React 的 onWheel 是被动的，preventDefault() 不生效，
@@ -102,8 +130,7 @@ export function CanvasView({
   const connectors = doc.elements.filter(isConnector);
   const shapes = doc.elements.filter((el): el is GeometricElement => !isConnector(el));
 
-  function commitText(el: CanvasElement, raw: string): void {
-    const text = raw.replace(/\s+$/, '');
+  function commitText(el: CanvasElement, raw: string): void {    const text = raw.replace(/\s+$/, '');
     if (isConnector(el)) {
       if (text !== el.label) store.updateElements([{ id: el.id, patch: { label: text } }], 'user');
       return;
@@ -194,9 +221,28 @@ export function CanvasView({
       return;
     }
 
-    event.currentTarget.setPointerCapture(event.pointerId);
-    // 平移模式不清空选中：挪一下视角看看别处，回来还想接着改刚才选的东西。
-    if (mode === 'select') store.setSelection([]);
+    // 选择模式：拖空白处是框选，不是平移。
+    //
+    // 这里【先不改选中】—— 用户可能只是点了一下空白想取消选中，也可能要拖一个框。
+    // 分不清的时候什么都不做，等松手时按「拖没拖动」决定（见 endPan）。
+    if (mode === 'select') {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const at = screenToWorld(
+        { x: event.clientX - rect.left, y: event.clientY - rect.top },
+        viewport,
+      );
+      capture(event.currentTarget, event.pointerId);
+      setMarquee({
+        pointerId: event.pointerId,
+        startWorld: at,
+        currentWorld: at,
+        additive: event.shiftKey,
+        baseSelection: [...selection],
+      });
+      return;
+    }
+
+    capture(event.currentTarget, event.pointerId);
     setPan({
       pointerId: event.pointerId,
       startClientX: event.clientX,
@@ -207,6 +253,15 @@ export function CanvasView({
   }
 
   function movePan(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (marquee !== null && marquee.pointerId === event.pointerId) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const at = screenToWorld(
+        { x: event.clientX - rect.left, y: event.clientY - rect.top },
+        viewport,
+      );
+      setMarquee((current) => (current === null ? null : { ...current, currentWorld: at }));
+      return;
+    }
     if (!pan || pan.pointerId !== event.pointerId) return;
     const zoom = viewport.zoom;
     store.setViewport({
@@ -217,6 +272,23 @@ export function CanvasView({
   }
 
   function endPan(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (marquee !== null && marquee.pointerId === event.pointerId) {
+      const box = normalizeRect(marquee.startWorld, marquee.currentWorld);
+      setMarquee(null);
+      if (box.width <= 0 && box.height <= 0) {
+        // 点了一下没拖动 = 取消选中。平移模式下不做这件事（那时用户只是想挪视角）。
+        if (!marquee.additive) store.setSelection([]);
+        return;
+      }
+      const hits = elementsInRect(doc.elements, box);
+      if (marquee.additive) {
+        const merged = new Set([...marquee.baseSelection, ...hits]);
+        store.setSelection([...merged]);
+      } else {
+        store.setSelection(hits);
+      }
+      return;
+    }
     if (!pan || pan.pointerId !== event.pointerId) return;
     setPan(null);
   }
@@ -239,9 +311,20 @@ export function CanvasView({
     transform: `translate(${-viewport.x * viewport.zoom}px, ${-viewport.y * viewport.zoom}px) scale(${viewport.zoom})`,
   };
 
+  const marqueeBox = marquee === null ? null : normalizeRect(marquee.startWorld, marquee.currentWorld);
+  const marqueeScreenStyle: CSSProperties =
+    marqueeBox === null
+      ? {}
+      : {
+          left: `${(marqueeBox.x - viewport.x) * viewport.zoom}px`,
+          top: `${(marqueeBox.y - viewport.y) * viewport.zoom}px`,
+          width: `${marqueeBox.width * viewport.zoom}px`,
+          height: `${marqueeBox.height * viewport.zoom}px`,
+        };
+
   return (
     <div
-      className={`cv-viewport is-mode-${mode}${pan ? ' is-panning' : ''}`}
+      className={`cv-viewport is-mode-${mode}${pan ? ' is-panning' : ''}${marquee !== null ? ' is-marquee' : ''}`}
       ref={viewportRef}
       onPointerDown={beginPan}
       onPointerMove={movePan}
@@ -379,6 +462,11 @@ export function CanvasView({
           );
         })}
       </div>
+      {/* 选框画在世界层【外面】，用屏幕像素 —— 画在世界层里的话，
+          缩放 200% 时那圈 1px 的边会跟着变成 2px，看着像根粗管子。 */}
+      {marqueeBox !== null && (marqueeBox.width > 0 || marqueeBox.height > 0) && (
+        <div className="cv-marquee" style={marqueeScreenStyle} />
+      )}
     </div>
   );
 }
