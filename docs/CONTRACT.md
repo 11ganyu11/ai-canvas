@@ -789,3 +789,34 @@ RED 证据：先加两条测试，得到 `expected 'patch-1' to be 'patch-8'` �
 | 快捷键 | `h` → `pan`；`Escape` → `select` |
 
 **一个量坐标时踩的坑**：`.cv-world` 的 transform 作用在 `.cv-viewport` **内部**，而 `.cv-viewport` 的 top 是 126px（header + toolbar + tool-hint）。把世界坐标当 client 坐标直接算会**每次都点到空白处**，看起来像「选择模式坏了」。要用 `getBoundingClientRect()` 量。
+
+### v2.8 —— 连线工具（2026-11-16）
+
+工具栏「鼠标模式」里加了第三个：**连线**（`C`）。用户的原话是「画布还不完善……可以选择不同的鼠标操作方式」，截图里那排图标还差一个斜箭头。
+
+| # | 改动 | 位置 | 为什么 |
+| --- | --- | --- | --- |
+| 60 | `ToolMode` 加 `'connect'`（快捷键 `c`） | `src/ui/tool-mode.ts` | 它和 `select` / `pan` 一类：**点元素**而不是**放东西**，所以排在平移后面、放置五个前面 |
+| 61 | 新增纯函数 `connectIntent(pending, clicked)` | `src/ui/tool-mode.ts` | 连线的输入是两个元素，鼠标一次只能点一个，所以必然是两拍。把「这一下是选起点 / 连起来 / 取消」抽出来，组件里只剩「交给 store」 |
+| 62 | `describeToolMode(mode, pending?)` 多一个参数 | `src/ui/tool-mode.ts` | 连线要分两步说：没有起点时说怎么起头，有了起点时说「再点一个」。一句话覆盖两种状态，用户到第二步就不知道该干嘛了 |
+| 63 | 新增 `edgeAnchors(from, to)` | `src/canvas/connector-path.ts` | **这条是这一轮真正的 bug**，见下 |
+| 64 | `CanvasView` 加 `onConnectPick` / `connectFrom` / `onConnectCancel` | `src/ui/CanvasView.tsx` | 视图只回答「点了谁」和「起点高亮哪一个」，判断在 App |
+
+**这条是这一轮真正的 bug：不写 `anchor` 的连线是从盒子中心连到盒子中心。**
+
+第一版把 `from: { id }` / `to: { id }` 直接交给 store，画出来的 path 是 `M 200 170 L 200 430` —— 而「开始」的盒子是 `y 140..200`、「进入首页」是 `y 400..460`。也就是说线有 30px 埋在第一个框里、30px 扎进第二个框里，中间还从「凭证有效？」那张图上穿过去（`y 260..340`）。因为 `.cv-connectors` 这个 `<svg>` 是 `.cv-world` 的第一个子节点，元素都画在它上面，所以看起来是「线从框底下钻出来又钻回去」。
+
+根因在契约层：`endpointPoint()` 对 `anchor: 'auto'`（以及不写 anchor）返回 `{ x: x + width / 2, y: y + height / 2 }` —— **盒子正中心**。夹具里那两条连线没这个问题，因为它们显式写了 `anchor: 'bottom'` / `'top'`。
+
+修法是加一个纯函数 `edgeAnchors(from, to): { from: AnchorSide; to: AnchorSide }`：主方向（`|dy| >= |dx|` 算竖向）决定用上下还是左右，相等时按竖向（**只是为了让同样的输入永远给同样的答案**，不是因为它更对）。**永远不返回 `auto`** —— 有一条测试专门遍历 25 种相对位置来钉这一点。
+
+修完实测：同样的两下点击，path 从 `M 200 170 L 200 430` 变成 `M 200 200 L 200 400`，正好是两条边的中点。便签连菱形那条走横向：`M 400 320 L 280 300`（便签左边中点 → 菱形右边中点）。
+
+**两条交互决定**
+
+1. **点起点自己 = 取消，不是连一条自己到自己。** 用户在第二拍又点了同一个元素，意思是「我改主意了」。
+2. **Esc 一下先放掉起点，再一下才退出连线模式。** 一次性把整个模式退掉会让用户以为 Esc 把连线功能关了；而且选了一半发现点错了，只想重选起点。
+
+**浏览器实测（量的）**：点「连线」→ `is-mode-connect`，元素上 `cursor: pointer`、空白处 `default`，提示「先点一个元素作为起点，再点另一个连起来 · Esc 取消」；点「开始」→ 它拿到 `.is-connect-source`（蓝色虚线外框），提示变成「再点另一个元素就连起来了 · Esc 取消」，连线数不变、`is-selected` 为 0（连线模式不选中东西）；点「进入首页」→ 连线 2 → 3，日志 `用户 创建 1 个元素：1 个连线`，**模式自动切回选择**。`Esc` 试过：第一下起点没了、模式还在，第二下才回选择。
+
+**测试**：`tool-mode.test.ts` 22 → 32；`connector-path.test.ts` 27 → 35（新增 `describe('edgeAnchors · 连线该从哪条边出去')` 8 个）。全量 **957 passed / 29 files**，`tsc` exit 0。

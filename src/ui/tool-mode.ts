@@ -1,4 +1,9 @@
-import { ELEMENT_SIZE_DEFAULTS, type CreateElementSpec, type ElementType } from '../types/canvas';
+import {
+  ELEMENT_SIZE_DEFAULTS,
+  type CreateElementSpec,
+  type ElementId,
+  type ElementType,
+} from '../types/canvas';
 
 /**
  * 「鼠标现在是干什么的」。
@@ -16,7 +21,7 @@ import { ELEMENT_SIZE_DEFAULTS, type CreateElementSpec, type ElementType } from 
  * 数据模型里没有任何一个字段跟它有关，所以它不该进 src/types/canvas.ts。
  */
 
-export type ToolMode = 'select' | 'pan' | 'text' | 'note' | 'rect' | 'ellipse' | 'diamond';
+export type ToolMode = 'select' | 'pan' | 'connect' | 'text' | 'note' | 'rect' | 'ellipse' | 'diamond';
 
 export type ShapeKind = 'rect' | 'ellipse' | 'diamond';
 
@@ -28,6 +33,7 @@ export const DEFAULT_TOOL_MODE: ToolMode = 'select';
 export const TOOL_MODES: readonly ToolMode[] = [
   'select',
   'pan',
+  'connect',
   'text',
   'note',
   'rect',
@@ -38,6 +44,7 @@ export const TOOL_MODES: readonly ToolMode[] = [
 export const TOOL_LABELS: Record<ToolMode, string> = {
   select: '选择',
   pan: '平移',
+  connect: '连线',
   text: '文本',
   note: '便签',
   rect: '矩形',
@@ -49,6 +56,7 @@ export const TOOL_LABELS: Record<ToolMode, string> = {
 export const TOOL_SHORTCUTS: Record<ToolMode, string> = {
   select: 'v',
   pan: 'h',
+  connect: 'c',
   text: 't',
   note: 'n',
   rect: 'r',
@@ -63,7 +71,7 @@ export interface Creation {
   readonly text: string;
 }
 
-/** 哪些模式会新建元素。`select` / `pan` 不在表里，返回 null 是它们的正常状态。 */
+/** 哪些模式会新建元素。`select` / `pan` / `connect` 不在表里，返回 null 是它们的正常状态。 */
 const CREATIONS: Partial<Record<ToolMode, Creation>> = {
   text: { type: 'text', text: '双击编辑文字' },
   note: { type: 'note', text: '双击编辑便签' },
@@ -126,6 +134,28 @@ export function specAt(mode: ToolMode, at: { x: number; y: number }): CreateElem
     : { type: creation.type, shape: creation.shape, text: creation.text, x, y };
 }
 
+/**
+ * 连线模式下点了一个元素，接下来该干什么。
+ *
+ * 连线的输入是「两个元素」，但鼠标一次只能点一个，
+ * 所以它必须是两拍：第一下选起点，第二下选终点。
+ * 把这个判断抽成纯函数，组件里就只剩「把结果交给 store」这一件事。
+ *
+ * 注意 `connect` 是**有方向的** —— 「开始 → 判断」和「判断 → 开始」
+ * 是两条不同的线，工具层也不会替你去重。
+ */
+export type ConnectIntent =
+  | { kind: 'start'; from: ElementId }
+  | { kind: 'cancel' }
+  | { kind: 'connect'; from: ElementId; to: ElementId };
+
+export function connectIntent(pending: ElementId | null, clicked: ElementId): ConnectIntent {
+  if (pending === null) return { kind: 'start', from: clicked };
+  // 又点了起点自己 —— 用户是改主意了，不是想连一条自己到自己。
+  if (pending === clicked) return { kind: 'cancel' };
+  return { kind: 'connect', from: pending, to: clicked };
+}
+
 /** 键盘快捷键。**不认识的键返回 null**，不要回落 —— 否则随便按个键都会跳回选择模式。 */
 export function modeForShortcut(key: string): ToolMode | null {
   const wanted = key.toLowerCase();
@@ -137,8 +167,13 @@ export function modeForShortcut(key: string): ToolMode | null {
 }
 
 /** 工具栏下面那行说明。告诉用户「现在拖一下会发生什么」。 */
-export function describeToolMode(mode: ToolMode): string {
+export function describeToolMode(mode: ToolMode, pending = false): string {
   if (mode === 'select') return '拖动可以移动元素，空白处拖动平移画布';
   if (mode === 'pan') return '拖动就是平移画布，不会选中元素';
+  if (mode === 'connect') {
+    return pending
+      ? '再点另一个元素就连起来了 · Esc 取消'
+      : '先点一个元素作为起点，再点另一个连起来 · Esc 取消';
+  }
   return `在画布上点一下放置${TOOL_LABELS[mode]} · Esc 取消`;
 }

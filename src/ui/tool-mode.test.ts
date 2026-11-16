@@ -6,6 +6,7 @@ import {
   TOOL_MODES,
   TOOL_MODE_KEY,
   TOOL_SHORTCUTS,
+  connectIntent,
   creationFor,
   describeToolMode,
   isToolMode,
@@ -36,8 +37,17 @@ afterEach(() => {
 });
 
 describe('工具模式 · 清单', () => {
-  it('七个模式，选择排在最前面', () => {
-    expect(TOOL_MODES).toEqual(['select', 'pan', 'text', 'note', 'rect', 'ellipse', 'diamond']);
+  it('八个模式，选择排在最前面，连线排在平移后面（它也是「点元素」而不是「放东西」）', () => {
+    expect(TOOL_MODES).toEqual([
+      'select',
+      'pan',
+      'connect',
+      'text',
+      'note',
+      'rect',
+      'ellipse',
+      'diamond',
+    ]);
   });
 
   it('每个模式都有中文名和快捷键，快捷键不重复', () => {
@@ -171,5 +181,57 @@ describe('工具模式 · 给人看的提示', () => {
     expect(hint).toContain('矩形');
     expect(hint).toMatch(/点一下/);
     expect(hint).toMatch(/Esc/);
+  });
+});
+
+describe('工具模式 · 连线两下点完', () => {
+  it('还没选起点时，第一下就是选起点', () => {
+    expect(connectIntent(null, 's1')).toEqual({ kind: 'start', from: 's1' });
+  });
+
+  it('已经有起点了，点另一个元素就是连线', () => {
+    expect(connectIntent('s1', 's2')).toEqual({ kind: 'connect', from: 's1', to: 's2' });
+  });
+
+  it('再点一次起点本身 = 改主意了，取消，不要自作主张连成自己连自己', () => {
+    expect(connectIntent('s1', 's1')).toEqual({ kind: 'cancel' });
+  });
+
+  it('方向是有意义的：反过来是另一条线，不能被去重掉', () => {
+    expect(connectIntent('s1', 's2')).not.toEqual(connectIntent('s2', 's1'));
+  });
+});
+
+describe('工具模式 · 连线模式', () => {
+  it('它在清单里，有自己的标签和快捷键', () => {
+    expect(TOOL_MODES).toContain('connect');
+    expect(TOOL_LABELS.connect).toBe('连线');
+    expect(TOOL_SHORTCUTS.connect).toBe('c');
+  });
+
+  it('连线不是放置模式：它自己不长元素，长的是元素之间的那条线', () => {
+    expect(creationFor('connect')).toBeNull();
+    expect(specAt('connect', { x: 100, y: 100 })).toBeNull();
+  });
+
+  it('按 c 切到连线', () => {
+    expect(modeForShortcut('c')).toBe('connect');
+  });
+
+  it('提示要分两步说：还没选起点时告诉你怎么起头', () => {
+    const hint = describeToolMode('connect');
+    expect(hint).toMatch(/起点|先点/);
+    expect(hint).toMatch(/Esc/);
+  });
+
+  it('选好起点之后提示跟着变，否则用户不知道下一步该干嘛', () => {
+    const hint = describeToolMode('connect', true);
+    expect(hint).toMatch(/再点|另一个/);
+    expect(hint).toMatch(/Esc/);
+  });
+
+  it('存下来的连线模式读得回来', () => {
+    stubStorage({ [TOOL_MODE_KEY]: 'connect' });
+    expect(loadToolMode()).toBe('connect');
   });
 });

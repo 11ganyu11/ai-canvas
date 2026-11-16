@@ -366,6 +366,27 @@ button.ghost:hover:not(:disabled) {
   cursor: crosshair;
 }
 
+/* 连线模式：元素上是指针（点它选端点），空白处是「取消」的默认箭头 */
+.cv-viewport.is-mode-connect,
+.cv-viewport.is-mode-connect .cv-connector-hit {
+  cursor: default;
+}
+
+.cv-viewport.is-mode-connect .cv-el {
+  cursor: pointer;
+}
+
+.cv-viewport.is-mode-connect .cv-el:hover,
+.cv-viewport.is-mode-connect .cv-el.is-connect-source {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 起点要一眼看出来选中了 —— 否则用户不知道第一下点中没有，会再点一次 */
+.cv-viewport.is-mode-connect .cv-el.is-connect-source {
+  outline-style: dashed;
+}
+
 /* 世界层只负责坐标系和整体平移缩放，事件一律穿透到容器上 */
 .cv-world {
   position: absolute;

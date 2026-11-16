@@ -57,6 +57,16 @@ export function HandIcon(props: IconProps): ReactElement {
   );
 }
 
+/** 连线：一条带箭头的斜线（截图里也是这个样子）。 */
+export function ConnectIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M3 11 11 3" />
+      <path d="M7 3h4v4" />
+    </Icon>
+  );
+}
+
 /** 便签：折角的小方块。 */
 export function NoteIcon(props: IconProps): ReactElement {
   return (

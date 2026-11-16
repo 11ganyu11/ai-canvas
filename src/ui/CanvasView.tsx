@@ -20,6 +20,15 @@ interface CanvasViewProps {
   onPlaced?: () => void;
   /** 双击空白处，把世界坐标交给 App，由它决定放什么。 */
   onQuickAdd?: (world: { x: number; y: number }) => void;
+  /**
+   * 连线模式下点了一个元素。视图只负责说「点了谁」，
+   * 「这一下是选起点还是连起来」由 App 按 `connectIntent` 判断。
+   */
+  onConnectPick?: (id: ElementId) => void;
+  /** 已经选好的起点。视图把它高亮出来，用户才知道第一下点中了没有。 */
+  connectFrom?: ElementId | null;
+  /** 连线中途点了空白处 —— 放掉已经选好的起点。 */
+  onConnectCancel?: () => void;
 }
 
 interface DragState {
@@ -50,7 +59,15 @@ interface PanState {
  *      用户按一次撤销只退回一格就再也退不回去了。所以拖动期间只改本地 state，
  *      松手时才落一次 updateElements —— 一次拖动 = 一条撤销记录。
  */
-export function CanvasView({ store, mode, onPlaced, onQuickAdd }: CanvasViewProps) {
+export function CanvasView({
+  store,
+  mode,
+  onPlaced,
+  onQuickAdd,
+  onConnectPick,
+  connectFrom = null,
+  onConnectCancel,
+}: CanvasViewProps) {
   const { doc, selection } = useCanvasState(store);
   const viewport = doc.viewport;
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -108,7 +125,14 @@ export function CanvasView({ store, mode, onPlaced, onQuickAdd }: CanvasViewProp
 
   function beginDrag(event: ReactPointerEvent<HTMLDivElement>, el: GeometricElement): void {
     if (editing === el.id) return;
-    // 非选择模式下不碰元素：让事件冒到容器上，交给平移。
+    // 连线模式下，点元素是「选端点」而不是「拖动它」。
+    // 交给 App 去判断这一下是选起点、还是和上一个起点连起来。
+    if (mode === 'connect') {
+      event.stopPropagation();
+      onConnectPick?.(el.id);
+      return;
+    }
+    // 其余非选择模式下不碰元素：让事件冒到容器上，交给平移。
     // 手里拿着「矩形」的时候在元素上按下又拖动，用户想要的是挪画布，不是移动那个元素。
     if (mode !== 'select') return;
     selectElement(event, el.id);
@@ -160,6 +184,13 @@ export function CanvasView({ store, mode, onPlaced, onQuickAdd }: CanvasViewProp
       const spec = specAt(mode, at);
       if (spec !== null) store.createElements([spec], 'user');
       onPlaced?.();
+      return;
+    }
+
+    // 连线模式：点空白处 = 改主意了，把选好的起点放掉。
+    // 不这么写的话用户会被卡住：选了一半发现点错了，只能按 Esc。
+    if (mode === 'connect') {
+      onConnectCancel?.();
       return;
     }
 
@@ -281,6 +312,7 @@ export function CanvasView({ store, mode, onPlaced, onQuickAdd }: CanvasViewProp
             `cv-el-${el.type}`,
             el.type === 'shape' ? `cv-el-shape-${el.shape}` : '',
             active ? 'is-selected' : '',
+            connectFrom === el.id ? 'is-connect-source' : '',
             editing === el.id ? 'is-editing' : '',
           ]
             .filter(Boolean)

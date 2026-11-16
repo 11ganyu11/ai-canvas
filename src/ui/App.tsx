@@ -2,16 +2,20 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { createCanvasStore } from '../canvas/store';
 import { screenToWorld, zoomAt } from '../canvas/viewport';
 import { findFreeSpot } from '../canvas/placement';
+import { edgeAnchors } from '../canvas/connector-path';
 import { attachAutosave, clearDoc, type DocBackend } from '../canvas/persistence';
 import {
   ELEMENT_SIZE_DEFAULTS,
+  isGeometric,
   type CanvasDoc,
   type CanvasPatch,
   type CanvasStoreApi,
   type CreateElementSpec,
+  type ElementId,
 } from '../types/canvas';
 import { CanvasView } from './CanvasView';
 import {
+  ConnectIcon,
   CursorIcon,
   DiamondIcon,
   EllipseIcon,
@@ -24,6 +28,7 @@ import {
   UndoIcon,
 } from './icons';
 import {
+  connectIntent,
   DEFAULT_TOOL_MODE,
   TOOL_LABELS,
   TOOL_SHORTCUTS,
@@ -76,9 +81,59 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   // 回来看见又变回「选择」会以为设置没生效。
   const [tool, setTool] = useState<ToolMode>(() => loadToolMode());
 
+  // 连线是两拍：第一下选起点，第二下选终点。起点先存在这里，
+  // 中途切模式、按 Esc、点空白都要把它放掉，否则下次进连线模式
+  // 会莫名其妙带着一个上一轮的起点。
+  const [connectFrom, setConnectFrom] = useState<ElementId | null>(null);
+
   function pickTool(mode: ToolMode): void {
     saveToolMode(mode);
     setTool(mode);
+    if (mode !== 'connect') setConnectFrom(null);
+  }
+
+  /**
+   * 连线模式点了一个元素。判断逻辑在 `connectIntent` 里（纯函数、有测试），
+   * 这里只负责把结果落到 store 上。
+   */
+  function connectPick(id: ElementId): void {
+    const intent = connectIntent(connectFrom, id);
+    if (intent.kind === 'start') {
+      setConnectFrom(intent.from);
+      return;
+    }
+    if (intent.kind === 'cancel') {
+      setConnectFrom(null);
+      return;
+    }
+    const target = store.getElement(intent.to);
+    const source = store.getElement(intent.from);
+    if (source === undefined || target === undefined || !isGeometric(source) || !isGeometric(target)) {
+      // 元素中途被删了。不当成错误弹东西，静静地把起点放掉就行。
+      setConnectFrom(null);
+      return;
+    }
+    // 不写 anchor 的话端点会落在盒子正中间 —— 线有半截埋在框里，
+    // 还得从中间那张图上穿过去。让两端各自朝着对方那条边出去。
+    const anchors = edgeAnchors(source, target);
+    try {
+      store.createElements(
+        [
+          {
+            type: 'connector',
+            from: { id: intent.from, anchor: anchors.from },
+            to: { id: intent.to, anchor: anchors.to },
+          },
+        ],
+        'user',
+      );
+    } catch (error) {
+      // 画布自己会挡非法连线（两个元素不存在、连到连线上）。
+      // 走到这里说明是数据层拒绝的，不该让界面炸 —— 记一笔，把起点放掉。
+      console.warn('[canvas] 连线没建成', error);
+    }
+    setConnectFrom(null);
+    pickTool(DEFAULT_TOOL_MODE);
   }
 
   // 快捷键：V/H/T/N/R/O/D 切模式，Esc 回选择。
@@ -91,6 +146,12 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
         return;
       }
       if (event.key === 'Escape') {
+        // 连线选了一半时 Esc 应该是「放掉起点」，不是「把整个模式切回选择」——
+        // 后者会让用户以为 Esc 把连线模式整个退掉了。
+        if (connectFrom !== null) {
+          setConnectFrom(null);
+          return;
+        }
         pickTool(DEFAULT_TOOL_MODE);
         return;
       }
@@ -101,7 +162,7 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [connectFrom]);
 
   useEffect(() => {
     const node = shellRef.current;
@@ -196,6 +257,16 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
             <HandIcon />
             平移
           </button>
+          <button
+            type="button"
+            className={tool === 'connect' ? 'active' : undefined}
+            aria-pressed={tool === 'connect'}
+            onClick={() => pickTool('connect')}
+            title={`连线：先点起点，再点终点（${TOOL_SHORTCUTS.connect.toUpperCase()}）`}
+          >
+            <ConnectIcon />
+            连线
+          </button>
         </div>
 
         <span className="toolbar-divider" />
@@ -265,7 +336,7 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
         </button>
       </div>
 
-      <div className="tool-hint">{describeToolMode(tool)}</div>
+      <div className="tool-hint">{describeToolMode(tool, connectFrom !== null)}</div>
 
       <main className="app-body">
         <div className="canvas-shell" ref={shellRef}>
@@ -274,6 +345,9 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
             mode={tool}
             onPlaced={() => pickTool(DEFAULT_TOOL_MODE)}
             onQuickAdd={quickAddNote}
+            onConnectPick={connectPick}
+            connectFrom={connectFrom}
+            onConnectCancel={() => setConnectFrom(null)}
           />
           <div className="canvas-hint">
             拖动空白处平移 · 滚轮缩放 · 双击元素改文字 · Shift 点击多选

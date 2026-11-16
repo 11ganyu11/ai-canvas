@@ -7,9 +7,30 @@
  * 数字统一四舍五入到 2 位。不这么做的话 path 里会出现
  * "M 199.99999999999997 200"，既难读又让快照比较变得脆弱。
  * ========================================================================== */
+import type { AnchorSide, Bounds } from '../types/canvas';
 import type { Point } from './viewport';
 
 export type ConnectorRouting = 'straight' | 'orthogonal' | 'curve';
+
+/**
+ * 从 A 连到 B，该从各自的哪条边出去。
+ *
+ * 为什么需要它：`endpointPoint()` 对 `anchor: 'auto'`（以及不写 anchor）
+ * 返回的是**盒子正中心**。从中心连到中心，线有半截埋在盒子里、还得从
+ * 中间那张图上穿过去 —— 用户看到的是「线从框里长出来又扎进下一个框」。
+ *
+ * 规则就是「朝着对方那条边」：主方向（|dy| >= |dx| 算竖向）决定用上下还是左右。
+ * 相等时按竖向，只是为了让同样的输入永远给同样的答案。
+ */
+export function edgeAnchors(from: Bounds, to: Bounds): { from: AnchorSide; to: AnchorSide } {
+  const dx = to.x + to.width / 2 - (from.x + from.width / 2);
+  const dy = to.y + to.height / 2 - (from.y + from.height / 2);
+
+  if (Math.abs(dy) >= Math.abs(dx)) {
+    return dy >= 0 ? { from: 'bottom', to: 'top' } : { from: 'top', to: 'bottom' };
+  }
+  return dx >= 0 ? { from: 'right', to: 'left' } : { from: 'left', to: 'right' };
+}
 
 /** 四舍五入到 2 位小数，再去掉多余的尾零。 */
 function n(value: number): number {

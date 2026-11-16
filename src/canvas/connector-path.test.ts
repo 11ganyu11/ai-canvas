@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { connectorLabelPoint, connectorPath } from './connector-path';
+import { connectorLabelPoint, connectorPath, edgeAnchors } from './connector-path';
 
 const FROM = { x: 0, y: 0 };
 
@@ -172,5 +172,63 @@ describe('connectorPath · 共同性质', () => {
     connectorPath(from, to, 'curve');
     expect(from).toEqual({ x: 1, y: 2 });
     expect(to).toEqual({ x: 3, y: 4 });
+  });
+});
+
+describe('edgeAnchors · 连线该从哪条边出去', () => {
+  const box = (x: number, y: number, width = 160, height = 60) => ({ x, y, width, height });
+
+  it('下面的元素接上面元素的底边', () => {
+    expect(edgeAnchors(box(0, 0), box(0, 300))).toEqual({ from: 'bottom', to: 'top' });
+  });
+
+  it('上面的元素接下面元素的顶边', () => {
+    expect(edgeAnchors(box(0, 300), box(0, 0))).toEqual({ from: 'top', to: 'bottom' });
+  });
+
+  it('右边接左边', () => {
+    expect(edgeAnchors(box(0, 0), box(400, 0))).toEqual({ from: 'right', to: 'left' });
+  });
+
+  it('左边接右边', () => {
+    expect(edgeAnchors(box(400, 0), box(0, 0))).toEqual({ from: 'left', to: 'right' });
+  });
+
+  it('只有主方向说了算：横着偏一点点也还是上下接', () => {
+    // 中心差 dx = 30、dy = 300 —— 明显是竖向的关系，不该斜着从角上出去
+    expect(edgeAnchors(box(0, 0), box(30, 300))).toEqual({ from: 'bottom', to: 'top' });
+    expect(edgeAnchors(box(0, 0), box(290, 60))).toEqual({ from: 'right', to: 'left' });
+  });
+
+  it('正好斜 45 度时给一个确定答案，不要每次不一样', () => {
+    const a = edgeAnchors(box(0, 0), box(100, 100));
+    const b = edgeAnchors(box(0, 0), box(100, 100));
+    expect(a).toEqual(b);
+  });
+
+  it('永远不返回 auto —— auto 是「盒子正中间」，线会画进盒子里', () => {
+    const spots = [box(0, 0), box(0, 300), box(400, 0), box(-400, 0), box(0, -300)];
+    for (const from of spots) {
+      for (const to of spots) {
+        const pair = edgeAnchors(from, to);
+        expect(pair.from).not.toBe('auto');
+        expect(pair.to).not.toBe('auto');
+      }
+    }
+  });
+
+  it('选出来的边真的朝着对方：从这条边出去比从对面那条边出去更近', () => {
+    const from = box(0, 0);
+    const to = box(0, 300);
+    const { from: side } = edgeAnchors(from, to);
+    const at = (s: string) => {
+      if (s === 'top') return { x: from.x + from.width / 2, y: from.y };
+      if (s === 'bottom') return { x: from.x + from.width / 2, y: from.y + from.height };
+      if (s === 'left') return { x: from.x, y: from.y + from.height / 2 };
+      return { x: from.x + from.width, y: from.y + from.height / 2 };
+    };
+    const opposite = side === 'bottom' ? 'top' : 'bottom';
+    const near = (p: { x: number; y: number }) => Math.hypot(p.x - 80, p.y - 330);
+    expect(near(at(side))).toBeLessThan(near(at(opposite)));
   });
 });
