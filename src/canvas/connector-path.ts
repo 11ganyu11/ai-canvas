@@ -64,10 +64,26 @@ export function connectorPath(from: Point, to: Point, routing: ConnectorRouting 
  * 竖着的连线一多，整张图的标签全是躺倒的，而且线正好从字中间穿过去。
  * 所以改成在两点中点的基础上，**朝线的侧方推出去一点**：
  * 竖着连往右推，横着连往上推 —— 这也是手绘流程图时的习惯。
+ *
+ * `orthogonal` 要特殊处理：两端不对齐时线会拐到「中段」去，而中段是一条
+ * 横穿 midY 的横线（或竖穿 midX 的竖线）—— 正好压在「两点中点的侧方」上。
+ * 这时候要让开的是**中段那条线**，不是两端连成的那条假想直线。
+ * 两端已对齐时 orthogonal 退化成直线，照直连的规则走就行。
  */
-export function connectorLabelPoint(from: Point, to: Point, offset = 12): Point {
+export function connectorLabelPoint(
+  from: Point,
+  to: Point,
+  offset = 12,
+  routing: ConnectorRouting = 'straight',
+): Point {
   const x = n((from.x + to.x) / 2);
   const y = n((from.y + to.y) / 2);
   const vertical = Math.abs(to.y - from.y) >= Math.abs(to.x - from.x);
+
+  if (routing === 'orthogonal' && n(from.x) !== n(to.x) && n(from.y) !== n(to.y)) {
+    // 中段的朝向和主轴垂直：竖着走的线，中段是横的。
+    return vertical ? { x, y: n(y - offset) } : { x: n(x + offset), y };
+  }
+
   return vertical ? { x: n(x + offset), y } : { x, y: n(y - offset) };
 }

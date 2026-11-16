@@ -507,5 +507,35 @@ ELEMENT_SIZE_DEFAULTS = { text: 320×40, shape: 160×60, note: 200×120, connect
 
 **这一节的教训**：**「有测试」和「用户碰得到」是两件事。** 审批流有 7 个测试全绿，产品里却一次都不会触发 —— 因为它挂在一个界面上切不过去的开关后面。以后每加一条「安全相关」的路径，除了单测，还要在界面上真的点一遍；点击这一步没有替代品。
 
+### v1.9 · 2026-11-16 · 完整交互回归（两处排版缺陷）
+
+一句「多测试一下」换来一轮把**每个交互都在浏览器里点一遍**的回归。全程用真模型（`deepseek-v4-flash`），不是 Mock 剧本。通过的部分：干净加载 7 个元素、工具栏建元素、撤销 ×5、点选、拖拽（世界坐标位移 `(+200,+72)` 与拖拽**精确一致**，连线自动重路由，日志只多 1 条）、双击改字（提交后日志多 1 条）、缩放（`+` ×2 → 156%，点百分比回 100%）、`arrange_elements`（**首次在界面里实测**：对齐到 `x=120`、间距精确 40）、选中后提问（模型正确锁定 `n1`）、`connect_elements`（**首次在界面里实测**）。控制台 0 条、网络全部成功。
+
+修掉的两处：
+
+| # | 缺陷 | 根因 | 修法 |
+|---|---|---|---|
+| 22 | **连点工具栏按钮，新元素精确重叠** | `App.tsx` 的 `addElement` 一律用视口正中当落点。连点三次矩形/椭圆/菱形 → 三个元素**同一个坐标**，用户只看得见最上面那个，会以为按钮坏了 | 新增纯函数 `src/canvas/placement.ts` 的 `findFreeSpot(size, center, elements, step = 28, tries = 40)`：从中心开始，被占就让开一步再试。`PLACEMENT_STEP = 28`、`PLACEMENT_TRIES = 40`，到顶也返回一个位置，绝不返回 `undefined` |
+| 23 | **直角折线的标签压在中段那条线上** | `connectorLabelPoint(from, to, offset)` 只看得见两个端点，不知道线实际怎么走。`orthogonal` 且两端不对齐时，路径的中段是一条横穿 `midY` 的**横线**（或竖穿 `midX` 的竖线），而标签恰好被推到「两点中点的侧方」—— 正好落在它身上 | 签名加第四个参数：`connectorLabelPoint(from, to, offset = 12, routing = 'straight')`。`orthogonal` 且未对齐时让开**中段**：竖向为主 → `{x: midX, y: midY - offset}`（落到中段横线上方）；横向为主 → `{x: midX + offset, y: midY}`。已对齐或 `straight`/`curve` 沿用老规则。`CanvasView.tsx` 把 `connector.routing` 传进去 |
+
+**为什么 `findFreeSpot` 放在契约层而不是 `App.tsx` 里**：它和 `endpointPoint` / `connectorPath` / `connectorLabelPoint` 一样是**纯几何函数** —— 给它数字、返回数字，不碰 store、不碰 DOM。放在 `src/canvas/` 里就能直接写测试断言坐标，而不是装个 React 环境去「点点看元素有没有叠在一起」。组件里只留一行 `findFreeSpot(box, center, doc.elements)`。
+
+**为什么标签要按 routing 分叉，而不是统一往外推得更远**：推得更远只能治标 —— 线是拐的，标签离「两点中点」越远，越容易撞上另一段。得让标签知道**中段在哪**。这也是 `connectorPath` 和 `connectorLabelPoint` 必须住在同一个文件里的原因：它们共享同一套「这条线长什么样」的知识，分开放就会各写一版、慢慢对不上。
+
+**实测数字（`getBBox` 量的，不是目测）**：真模型建的 `t1 → s3` 直角折线，path 是 `M 240 60 L 240 245 L 200 245 L 200 430`，标签「结束」落在 `(220, 233)`。中段横线在 `y = 245`（线宽 2 → `244..246`），标签盒子底边 `239.2` → **净空 4.8px，不重叠**。改动前这个标签在 `(272, 235)`，正好压在那条横线上。另外四条新形状落在 `(499,382) (583,466) (667,550) (751,634)`，**两两不相交**（用 `boundsIntersect` 逐个验的）。
+
+**测试**：`src/canvas/placement.test.ts` 新增 11 个（空画布用中心 / 被占就让开 / 让开后不相交 / 连着两个占位继续让 / 连点 4 次两两不相交 / **连线不占位** / **文本也占位** / 让到头也给一个位置 / 返回整数像素 / 不改传入数组）；`connector-path.test.ts` 的 `describe('connectorLabelPoint')` 从 7 个加到 12 个（新增 orthogonal 竖着拐 / 横着拐 / 已对齐走直连规则 / `curve` 走直连规则 / 不传 routing 等于 straight）。`connector-path.test.ts` 15 → 27。
+**变异测试（9 个，临时脚本已删）→ 9/9 全抓住**：永远用中心(6 failed) / 只往右挪不斜着挪(4) / 坐标不取整(1) / 文本不算占位(1) / 少让一步(1) / 相交判定写反(10) / 标签忽略 routing(2) / orthogonal 偏移方向搞反(2) / 已对齐也走拐弯分支(1)。
+
+**这一轮踩到的两个「假警报」，都写下来免得下次再踩**：
+1. **`lineFor` 之类的测试辅助会命中提示词里的说明句。** 断言「元素行里出现了 `[s1]`」时，提示词开头那句「用下面方括号里的 id（`[s1]` 就是 s1）」先被命中了 —— 测试红了，实现其实是对的。涉及提示词/文档这类**既有正文又有举例**的字符串，辅助函数必须先把范围收窄（这里收窄成 `/^\s*- \[/` 开头的清单行）。
+2. **手动 `dispatchEvent(new FocusEvent('blur', { bubbles: false }))` 触发不了 React 的 `onBlur`。** React 17+ 监听的是**冒泡的 `focusout`**。用非冒泡的 `blur` 去测「改完字点别处提交」，会得到「没提交」的假警报。要在浏览器里验这类交互，就用 `dsh_browser_click` 真点一下别处。
+
+**变异测试的第三次教训**：这一轮第一遍有个变异报「没抓住」，查下去是**我写的变异本身就是空操作** —— 把 `if (!isGeometric(el)) continue;` 改成 `if (el.type === 'connector') continue;`，两者对连线和非连线元素的行为完全一样，代码根本没变。教训和 v1.3/v1.4 是同一条，这次记牢：**「没抓住」先证明变异真的改变了行为，再动测试。**
+
+**当前测试与检查状态**：`npm run verify` → **665 passed / 20 个文件**；`npm run build` 通过；`tsc` **exit 0**。
+分布：几何 18 / 契约 19 / viewport 24 / **connector-path 27** / **placement 11** / store 107 / openai 67 / rich-text 11 / model-config 19 / execution-mode 12 / registry 32 / tools-index 15 / create-elements 45 / update-elements 43 / delete-elements 28 / connect-elements 35 / arrange-elements 47 / builder 42 / mock 26 / session 37。
+
+
 
 

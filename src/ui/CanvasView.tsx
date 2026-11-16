@@ -183,7 +183,7 @@ export function CanvasView({ store }: CanvasViewProps) {
             const from = endpointPoint(connector.from, lookup);
             const to = endpointPoint(connector.to, lookup);
             const d = connectorPath(from, to, connector.routing as ConnectorRouting);
-            const label = connectorLabelPoint(from, to);
+            const label = connectorLabelPoint(from, to, 12, connector.routing as ConnectorRouting);
             const active = selected.has(connector.id);
             return (
               <g key={connector.id}>

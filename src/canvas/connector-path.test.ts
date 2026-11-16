@@ -110,6 +110,41 @@ describe('connectorLabelPoint', () => {
     expect(from).toEqual({ x: 1, y: 2 });
     expect(to).toEqual({ x: 3, y: 4 });
   });
+
+  // 直角走线拐了弯，线的「中点」和「两点中点」不是一个地方：
+  // 两端不对齐时路径是中段那条横线（或竖线），标签必须让开它，
+  // 否则字正好压在线身上 —— 就是「文字和线段串在一起」。
+  it('orthogonal 竖着拐弯 → 标签落到中段横线的上方，不是压在线上', () => {
+    // 真实数据：标题 (240,80) → 进入首页 (280,390)，
+    // path 是 "M 240 80 L 240 235 L 280 235 L 280 390"，中段横线在 y=235。
+    const label = connectorLabelPoint({ x: 240, y: 80 }, { x: 280, y: 390 }, 12, 'orthogonal');
+    expect(label).toEqual({ x: 260, y: 223 });
+    expect(label.y).toBeLessThan(235);
+  });
+
+  it('orthogonal 横着拐弯 → 标签落到中段竖线的右侧', () => {
+    const label = connectorLabelPoint({ x: 0, y: 0 }, { x: 300, y: 60 }, 12, 'orthogonal');
+    expect(label).toEqual({ x: 162, y: 30 });
+    expect(label.x).toBeGreaterThan(150);
+  });
+
+  it('orthogonal 但两端已对齐 → 线根本没拐弯，按直连处理', () => {
+    const from = { x: 200, y: 200 };
+    const to = { x: 200, y: 260 };
+    expect(connectorLabelPoint(from, to, 12, 'orthogonal')).toEqual(connectorLabelPoint(from, to, 12, 'straight'));
+  });
+
+  it('curve 沿用直连的规则（曲线没有直角中段）', () => {
+    const from = { x: 0, y: 0 };
+    const to = { x: 300, y: 60 };
+    expect(connectorLabelPoint(from, to, 12, 'curve')).toEqual(connectorLabelPoint(from, to, 12, 'straight'));
+  });
+
+  it('不传 routing 等于传 straight（老调用点不用改）', () => {
+    expect(connectorLabelPoint({ x: 0, y: 0 }, { x: 0, y: 100 }, 12)).toEqual(
+      connectorLabelPoint({ x: 0, y: 0 }, { x: 0, y: 100 }, 12, 'straight'),
+    );
+  });
 });
 
 describe('connectorPath · 共同性质', () => {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createCanvasStore } from '../canvas/store';
 import { screenToWorld, zoomAt } from '../canvas/viewport';
+import { findFreeSpot } from '../canvas/placement';
 import { ELEMENT_SIZE_DEFAULTS, type CanvasStoreApi, type CreateElementSpec, type ElementType } from '../types/canvas';
 import { CanvasView } from './CanvasView';
 import { ChatPanel } from './ChatPanel';
@@ -36,8 +37,10 @@ export function App() {
   function addElement(type: ElementType, shape?: ShapeKind): void {
     const center = screenToWorld(centerScreen, doc.viewport);
     const box = ELEMENT_SIZE_DEFAULTS[type];
-    // 落在视口正中间，省得用户建完还得满画布找。
-    const at = { x: Math.round(center.x - box.width / 2), y: Math.round(center.y - box.height / 2) };
+    // 落在视口正中附近，省得用户建完还得满画布找。
+    // 用 findFreeSpot 而不是直接写中心：连点三次矩形/椭圆/菱形会精确重叠，
+    // 用户只看得见最上面那个，会以为按钮坏了。
+    const at = findFreeSpot(box, center, doc.elements);
 
     const spec: CreateElementSpec =
       type === 'text'
