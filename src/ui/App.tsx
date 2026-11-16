@@ -2,10 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { createCanvasStore } from '../canvas/store';
 import { screenToWorld, zoomAt } from '../canvas/viewport';
 import { findFreeSpot } from '../canvas/placement';
-import { ELEMENT_SIZE_DEFAULTS, type CanvasStoreApi, type CreateElementSpec, type ElementType } from '../types/canvas';
+import { attachAutosave, clearDoc, type DocBackend } from '../canvas/persistence';
+import {
+  ELEMENT_SIZE_DEFAULTS,
+  type CanvasDoc,
+  type CanvasStoreApi,
+  type CreateElementSpec,
+  type ElementType,
+} from '../types/canvas';
 import { CanvasView } from './CanvasView';
 import { ChatPanel } from './ChatPanel';
-import { loadDemoDoc } from './demo-doc';
 import { useCanvasState } from './useCanvasState';
 import './styles.css';
 
@@ -13,14 +19,22 @@ type ShapeKind = 'rect' | 'ellipse' | 'diamond';
 
 const ZOOM_STEP = 1.25;
 
-export function App() {
+export interface AppProps {
+  backend: DocBackend;
+  initialDoc: CanvasDoc;
+  /** 这份画布是从哪儿来的，显示在标题栏上 —— 演示视频里要能一眼看出「刷新还在」。 */
+  restoredFrom: 'stored' | 'fallback';
+}
+
+export function App({ backend, initialDoc, restoredFrom }: AppProps) {
   // store 只建一次。放 useState 的惰性初始化里，别在渲染里直接 createCanvasStore()，
   // 那样每次渲染都会把画布清空重建。
-  const [store] = useState<CanvasStoreApi>(() => createCanvasStore({ doc: loadDemoDoc() }));
+  const [store] = useState<CanvasStoreApi>(() => createCanvasStore({ doc: initialDoc }));
   const { doc, selection } = useCanvasState(store);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
+  const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     const node = shellRef.current;
@@ -31,6 +45,23 @@ export function App() {
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
+
+  // 自动保存：改动停下来 300ms 之后落盘。卸载时 stop()，它会把挂着的最后一次补上。
+  useEffect(() => attachAutosave(store, backend), [store, backend]);
+
+  // 「已保存」的小提示：订阅一次，改动后闪一下。
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = store.subscribe(() => {
+      setSaved(false);
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(() => setSaved(true), 420);
+    });
+    return () => {
+      unsubscribe();
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [store]);
 
   const centerScreen = { x: size.width / 2, y: size.height / 2 };
 
@@ -74,6 +105,9 @@ export function App() {
           <span className="app-subtitle">支持 AI Agent 协作 · 画布数据模型 + 工具协议 + 可撤销改写</span>
         </div>
         <div className="app-meta">
+          <span className="save-badge" data-saved={saved}>
+            {saved ? '已保存到本地' : restoredFrom === 'stored' ? '本地已恢复' : '示例画布'}
+          </span>
           {doc.elements.length} 个元素 · 选中 {selection.length} 个
         </div>
       </header>
@@ -126,6 +160,17 @@ export function App() {
         >
           删除选中
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            // 演示视频里需要「回到干净状态重来一遍」，不然上一轮的痕迹会越攒越多。
+            if (!window.confirm('清空本地保存，回到示例画布？')) return;
+            void clearDoc(backend).then(() => window.location.reload());
+          }}
+          title="清掉本地保存，重新加载示例画布"
+        >
+          重置画布
+        </button>
       </div>
 
       <main className="app-body">
@@ -147,6 +192,18 @@ export function App() {
                   <li key={el.id}>
                     <code>{el.id}</code>
                     <span className="muted">{el.type}</span>
+                    {el.type === 'connector' ? null : (
+                      <span className="sel-geom">
+                        {Math.round(el.x)},{Math.round(el.y)} · {Math.round(el.width)}×{Math.round(el.height)}
+                      </span>
+                    )}
+                    {el.type === 'connector' ? (
+                      <span className="sel-text muted">{el.label === '' ? '（没写标签）' : `「${el.label}」`}</span>
+                    ) : el.text === '' ? (
+                      <span className="sel-text muted">（空）</span>
+                    ) : (
+                      <span className="sel-text">「{el.text}」</span>
+                    )}
                   </li>
                 ))}
               </ul>

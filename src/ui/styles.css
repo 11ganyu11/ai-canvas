@@ -166,8 +166,38 @@ code {
 
 .selection-list li {
   display: flex;
-  justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+/* 选中的元素光有 id 和类型没用 —— 用户想认的是「那行字」。 */
+.selection-list .sel-geom,
+.selection-list .sel-text {
+  font-size: 12px;
+  color: #475569;
+  overflow-wrap: anywhere;
+}
+
+.selection-list .sel-text {
+  flex-basis: 100%;
+}
+
+/* 「已保存到本地」的小徽标：演示视频里要能一眼看出刷新之后东西还在。 */
+.save-badge {
+  display: inline-block;
+  margin-right: 10px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: rgba(15, 23, 42, 0.06);
+  color: #475569;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.save-badge[data-saved='true'] {
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
 }
 
 /* ----------------------------------------------------------- 画布视图 ---- */

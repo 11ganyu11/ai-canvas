@@ -539,3 +539,42 @@ ELEMENT_SIZE_DEFAULTS = { text: 320×40, shape: 160×60, note: 200×120, connect
 
 
 
+
+### v2.0 · 2026-11-16 · 持久化（IndexedDB）
+
+P0 里唯一完全没做的一条：「持久化刷新可恢复」。做完之后刷新页面不再回到示例画布。
+
+| # | 改动 | 为什么 | 影响谁 |
+|---|---|---|---|
+| 20 | 新增 `src/canvas/persistence.ts`（`DocBackend` 抽象 + IndexedDB 实现 + 内存实现） | 直接用 `indexedDB` 的话，**测试里没有它** —— 要么整块逻辑测不到，要么写一堆 `if (typeof indexedDB === 'undefined')` 分支 | **A**：归属不变；**C**：`main.tsx` 装配 |
+| 21 | `parseDoc()` 是**严格**的：除了 `viewport`，任何字段不认识、缺、类型不对，整份丢掉 | 上次迭代把 `schemaVersion` 升到 2 之后，旧数据读出来会是**半个画布** —— 那比白屏更难查。宁可明确地退回示例 | **A**：加字段要同步改它；**B**：工具**不**能依赖「存进去什么就读出什么」 |
+| 22 | `viewport` 坏了**不丢整份**，补 `{x:0,y:0,zoom:1}` 继续用 | 视口是「看的姿势」不是内容。为了姿势丢掉用户画的东西，代价完全不对称 | **A** |
+| 23 | `saveDoc()` **不抛异常**，且**校验不过就不写** | 调用方是自动保存，抛出去只会变成没人接的 unhandled rejection；写坏的进去 = 下次启动白屏 | **A**：任何存储写入都照这个形状 |
+| 24 | `attachAutosave()` 是**防抖**不是节流，且 **stop 时补一次** | 拖一次元素会触发几十次 `updateElements`；节流会写出几十条中间状态。而 `clearTimeout` 直接返回会让最后一次白改 | **A** |
+| 25 | 自动保存**只认 `doc` 的引用变化** | 选中态、视口、操作者都会触发 subscribe，但它们不改内容；照单全收会每点一下元素就写一次盘 | **A** |
+
+**装配决定**：`main.tsx` 改成 `bootstrap()`，**先 `await loadDoc()` 再挂载**。
+不在 `App` 里读的原因：store 是在 `useState` 的惰性初始化里建的、只建一次。等异步结果回来再改 store 的 `doc`，等于让每个组件都面对「doc 可能随时被换掉」。在挂载前 await 一次，store 从出生起就是对的。
+
+**两个实现细节（都会真的出 bug）**
+1. `createIndexedDbBackend` **要等 `tx.oncomplete`，不能等 `request.onsuccess`** —— 后者只说明请求被受理，这时用户关标签页，数据可能还没落盘。
+2. **打不开的 promise 不能一直缓存**。隐私模式下第一次 `open` 会失败；如果失败结果被永久缓存，用户退出隐私模式后也再也存不上了。所以 `void promise.catch(() => { opening = null; })`。
+
+**变异测试 15/15**（`.tmp-mutation-persist.mjs`，跑完已删）。第一遍 11/15，四个漏掉的里**三个是真测试缺口**：
+- 「不校验元素类型」漏掉 —— 用例只给了 `{id:'a', type:'sticker'}`，**因为缺 `z` 被别的检查先判死**，测试是「碰巧通过」。改成给一个除了 `type` 之外全合法的元素才真的测到。
+- 「`parseDoc` 直接返回入参」漏掉 —— 变异改的是**连线分支**的 `return clone(raw)`，而测试文档里只有形状，那条分支根本没走到。补了「连线也是副本（它走的是另一条分支，别只测形状）」。
+- 「`saveDoc` 写没校验过的原对象」漏掉 —— 没有任何测试拿**坏文档**调 `saveDoc`。
+- 第四个是**我的变异写错了**：把 `setTimeout(flush, delay)` 的 delay 改成 0，在 fake timers 下同样是空操作。
+
+**浏览器实测（`http://localhost:5173/`）**
+
+| 步骤 | 结果 |
+|---|---|
+| 首次加载 | 徽标「示例画布」，7 个元素（没有存过 → 退回 fixture） |
+| 点两次工具栏 | 9 个元素；新元素落在 `419,392` 和 `555,438`（不重叠） |
+| 等 300ms | 徽标变「已保存到本地」 |
+| **刷新页面** | **徽标变「本地已恢复」，仍是 9 个元素**，位置一模一样 |
+| 点「重置画布」 | 确认后清空本地保存并重载 → 回到 7 个示例元素，徽标「示例画布」 |
+| `dsh_browser_console` | 0 条 |
+
+**测试分布（701）**：几何 18 / 契约 19 / viewport 24 / connector-path 27 / placement 11 / store 107 / **persistence 36** / openai 67 / rich-text 11 / model-config 19 / execution-mode 12 / registry 32 / tools-index 15 / create-elements 45 / update-elements 43 / delete-elements 28 / connect-elements 35 / arrange-elements 47 / builder 42 / mock 26 / session 37。

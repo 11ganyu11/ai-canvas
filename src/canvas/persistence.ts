@@ -1,0 +1,347 @@
+/* ============================================================================
+ * 持久化 —— 把画布存下来，刷新之后还在
+ * ============================================================================
+ * 分三层，每层都能单独测：
+ *
+ *   parseDoc(raw)        纯函数：一份来路不明的数据 → CanvasDoc 或 null
+ *   DocBackend           「存哪儿」的接口：read / write / remove
+ *   saveDoc / loadDoc    把上面两层接起来
+ *   attachAutosave       订阅 store，防抖落盘
+ *
+ * 为什么不让 store 直接调 IndexedDB：store 是纯内存的，单测里跑得飞快。
+ * 一旦它开始 await 一个数据库，每个 store 测试都要装个假 IDB，而且「写一半
+ * 失败了怎么办」会污染所有写路径。所以存储做成一个可替换的后端，由 UI 层装配。
+ *
+ * 一条硬规矩：**存储出的任何问题都不许把界面带走。**
+ * 打不开、配额满、数据被改坏、隐私模式禁掉 —— 全部回退到兜底文档继续跑。
+ * 宁可用户看到示例画布，也不能看到白屏。
+ * ========================================================================== */
+import { CANVAS_SCHEMA_VERSION, createEmptyDoc, type CanvasDoc, type CanvasElement } from '../types/canvas';
+import type { CanvasStoreApi } from '../types/canvas';
+
+/* -------------------------------------------------------------- 常量 ---- */
+
+export const DB_NAME = 'ai-canvas';
+export const DB_VERSION = 1;
+export const STORE_NAME = 'canvas';
+/** 整个文档就一条记录。多画布是以后的事，现在别提前设计。 */
+export const CANVAS_DOC_KEY = 'doc:current';
+/** 改动停下多久才落盘。太短会在拖拽时疯狂写，太长又怕用户直接关标签页。 */
+export const DEFAULT_AUTOSAVE_DELAY = 300;
+
+const ELEMENT_TYPES = new Set(['text', 'shape', 'note', 'connector']);
+const SHAPES = new Set(['rect', 'ellipse', 'diamond']);
+const ROUTINGS = new Set(['straight', 'orthogonal', 'curve']);
+
+/* ------------------------------------------------------------ 小工具 ---- */
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function clone<T>(value: T): T {
+  return typeof structuredClone === 'function'
+    ? structuredClone(value)
+    : (JSON.parse(JSON.stringify(value)) as T);
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/* ---------------------------------------------------------- parseDoc ---- */
+
+/**
+ * 把「存下来的那坨东西」变成 `CanvasDoc`。
+ *
+ * 为什么要有这一步：localStorage / IndexedDB 里的东西是用户可以手改的，
+ * 也是上一个版本的程序写进去的。直接 `as CanvasDoc` 用会让一个 `elements: "nope"`
+ * 在渲染层炸成白屏 —— 而且报错位置离真正的原因十万八千里。
+ *
+ * 判定从严：版本号、元素类型、数值有限性、id 不重复，有一个不对就整体回退。
+ * **唯独 viewport 是从宽的** —— 它坏了不该牵连整张画布，补个默认的就行。
+ */
+export function parseDoc(raw: unknown): CanvasDoc | null {
+  if (!isRecord(raw)) return null;
+  if (raw['schemaVersion'] !== CANVAS_SCHEMA_VERSION) return null;
+  if (typeof raw['id'] !== 'string' || raw['id'] === '') return null;
+  if (!Array.isArray(raw['elements'])) return null;
+
+  const elements: CanvasElement[] = [];
+  const seen = new Set<string>();
+  for (const item of raw['elements']) {
+    const el = parseElement(item);
+    if (el === null) return null;
+    if (seen.has(el.id)) return null; // 两个元素同 id，store 的索引会打架
+    seen.add(el.id);
+    elements.push(el);
+  }
+
+  return {
+    schemaVersion: CANVAS_SCHEMA_VERSION,
+    id: raw['id'],
+    title: typeof raw['title'] === 'string' ? raw['title'] : '未命名画布',
+    elements,
+    viewport: parseViewport(raw['viewport']),
+    updatedAt: typeof raw['updatedAt'] === 'string' ? raw['updatedAt'] : new Date(0).toISOString(),
+  };
+}
+
+function parseViewport(raw: unknown): CanvasDoc['viewport'] {
+  if (!isRecord(raw)) return { x: 0, y: 0, zoom: 1 };
+  const { x, y, zoom } = raw;
+  // zoom 是 0 或负数的话整块画布会缩成一条线、看上去像「画布空了」。
+  if (!isFiniteNumber(x) || !isFiniteNumber(y) || !isFiniteNumber(zoom) || zoom <= 0) {
+    return { x: 0, y: 0, zoom: 1 };
+  }
+  return { x, y, zoom };
+}
+
+function parseElement(raw: unknown): CanvasElement | null {
+  if (!isRecord(raw)) return null;
+  const { id, type, z, style, meta } = raw;
+  if (typeof id !== 'string' || id === '') return null;
+  if (typeof type !== 'string' || !ELEMENT_TYPES.has(type)) return null;
+  if (!isFiniteNumber(z)) return null;
+  if (!isRecord(style) || !isRecord(meta)) return null;
+
+  if (type === 'connector') {
+    if (!isRecord(raw['from']) || !isRecord(raw['to'])) return null;
+    if (typeof raw['label'] !== 'string') return null;
+    const routing = raw['routing'];
+    if (typeof routing !== 'string' || !ROUTINGS.has(routing)) return null;
+    return clone(raw) as unknown as CanvasElement;
+  }
+
+  for (const field of ['x', 'y', 'width', 'height', 'rotation'] as const) {
+    if (!isFiniteNumber(raw[field])) return null;
+  }
+  if (typeof raw['text'] !== 'string') return null;
+  if (type === 'shape') {
+    const shape = raw['shape'];
+    if (typeof shape !== 'string' || !SHAPES.has(shape)) return null;
+  }
+  return clone(raw) as unknown as CanvasElement;
+}
+
+/* -------------------------------------------------------- 后端接口 ---- */
+
+/** 「存哪儿」。只有三个方法 —— 任何键值存储都能当后端。 */
+export interface DocBackend {
+  read(key: string): Promise<unknown>;
+  write(key: string, value: unknown): Promise<void>;
+  remove(key: string): Promise<void>;
+}
+
+/** 内存后端：测试用，也是 IndexedDB 完全不可用时的兜底（至少当前会话内不丢）。 */
+export function createMemoryBackend(initial: Record<string, unknown> = {}): DocBackend {
+  const map = new Map<string, unknown>(Object.entries(initial));
+  return {
+    read: (key) => Promise.resolve(map.get(key)),
+    write: (key, value) => {
+      map.set(key, value);
+      return Promise.resolve();
+    },
+    remove: (key) => {
+      map.delete(key);
+      return Promise.resolve();
+    },
+  };
+}
+
+export interface IndexedDbOptions {
+  /** 传一个自己的 IDBFactory：测试里每个用例一个干净的库。 */
+  factory?: IDBFactory;
+  name?: string;
+  version?: number;
+  storeName?: string;
+}
+
+/**
+ * IndexedDB 后端。
+ *
+ * 两个容易踩的地方：
+ * 1. **要等 `tx.oncomplete`，不能等 `request.onsuccess`。** 后者只说明请求被受理了，
+ *    这时关掉标签页数据可能还没真正落盘。
+ * 2. **打不开的 promise 不能一直缓存。** 用户在隐私模式里第一次打开会失败，
+ *    但退出隐私模式后应该还能用，所以失败就清掉缓存，让他下次还能试。
+ */
+export function createIndexedDbBackend(options: IndexedDbOptions = {}): DocBackend {
+  const factory = options.factory ?? (typeof indexedDB === 'undefined' ? undefined : indexedDB);
+  const name = options.name ?? DB_NAME;
+  const version = options.version ?? DB_VERSION;
+  const storeName = options.storeName ?? STORE_NAME;
+
+  let opening: Promise<IDBDatabase> | null = null;
+
+  function open(): Promise<IDBDatabase> {
+    if (opening !== null) return opening;
+    const promise = new Promise<IDBDatabase>((resolve, reject) => {
+      if (factory === undefined) {
+        reject(new Error('这个环境没有 IndexedDB（隐私模式或者太老的浏览器）'));
+        return;
+      }
+      const request = factory.open(name, version);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(storeName)) db.createObjectStore(storeName);
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error('打不开 IndexedDB'));
+      request.onblocked = () => reject(new Error('IndexedDB 被另一个标签页占着，关掉别的标签页再试'));
+    });
+    opening = promise;
+    void promise.catch(() => {
+      opening = null;
+    });
+    return promise;
+  }
+
+  async function run<T>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+    const db = await open();
+    return new Promise<T>((resolve, reject) => {
+      let tx: IDBTransaction;
+      try {
+        tx = db.transaction(storeName, mode);
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
+      let result: T;
+      const request = act(tx.objectStore(storeName));
+      request.onsuccess = () => {
+        result = request.result;
+      };
+      request.onerror = () => reject(request.error ?? new Error('IndexedDB 读写失败'));
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => reject(tx.error ?? new Error('IndexedDB 事务失败'));
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB 事务被中断'));
+    });
+  }
+
+  return {
+    read: (key) => run('readonly', (store) => store.get(key) as IDBRequest<unknown>),
+    write: (key, value) =>
+      run('readwrite', (store) => store.put(value, key) as IDBRequest<IDBValidKey>).then(() => undefined),
+    remove: (key) => run('readwrite', (store) => store.delete(key) as IDBRequest<undefined>).then(() => undefined),
+  };
+}
+
+/* ------------------------------------------------------ 存 / 读 / 删 ---- */
+
+export interface LoadResult {
+  doc: CanvasDoc;
+  /** `stored` = 用的是存下来的；`fallback` = 用了兜底的，`reason` 说明为什么。 */
+  source: 'stored' | 'fallback';
+  reason?: string;
+}
+
+/**
+ * 存一份。**不抛异常** —— 调用方是自动保存，它没有地方处理错误，
+ * 抛出去只会变成一个没人接的 unhandled rejection。
+ */
+export async function saveDoc(backend: DocBackend, doc: CanvasDoc): Promise<void> {
+  // 先过一遍校验：宁可不存，也不要把一份坏数据写进去，下次启动读出来就是白屏。
+  const clean = parseDoc(doc);
+  if (clean === null) return;
+  try {
+    await backend.write(CANVAS_DOC_KEY, clean);
+  } catch {
+    /* 存不下就算了：画布还在内存里，用户接着用就是了 */
+  }
+}
+
+/** 读一份。读不到、读坏了、版本不认识 —— 一律回退到 `fallback` 并说明原因。 */
+export async function loadDoc(backend: DocBackend, fallback: CanvasDoc): Promise<LoadResult> {
+  let raw: unknown;
+  try {
+    raw = await backend.read(CANVAS_DOC_KEY);
+  } catch (error) {
+    return { doc: clone(fallback), source: 'fallback', reason: messageOf(error) };
+  }
+
+  if (raw === undefined || raw === null) {
+    return { doc: clone(fallback), source: 'fallback', reason: '还没有存过这张画布' };
+  }
+
+  const parsed = parseDoc(raw);
+  if (parsed === null) {
+    return { doc: clone(fallback), source: 'fallback', reason: '存下来的数据格式不认识或者已经损坏' };
+  }
+
+  return { doc: parsed, source: 'stored' };
+}
+
+/** 忘掉存下来的那份（下次打开就是兜底文档）。同样不抛异常。 */
+export async function clearDoc(backend: DocBackend): Promise<void> {
+  try {
+    await backend.remove(CANVAS_DOC_KEY);
+  } catch {
+    /* 删不掉没什么后果：下次 saveDoc 会覆盖它 */
+  }
+}
+
+/* ---------------------------------------------------------- 自动保存 ---- */
+
+export interface AutosaveOptions {
+  delay?: number;
+}
+
+/**
+ * 订阅 store，改动停下来 `delay` 毫秒之后把画布落盘。返回一个 stop 函数。
+ *
+ * 三个刻意的选择：
+ * - **防抖，不是节流。** 拖拽一次会触发很多次 update；节流会写出十几条中间状态，
+ *   每次都是整份文档序列化。防抖只写最后那一版。
+ * - **只认 doc 换了。** store 的订阅在选中态、视口、操作者变化时也会响。
+ *   选中一个元素不值得写一次数据库，所以拿 `getDoc()` 的**引用**比一下就行
+ *   （store 每次改 doc 都会换新对象，没改就返回同一个）。
+ * - **stop 时把挂着的改动补上。** 组件卸载或者用户关掉自动保存的那一刻，
+ *   最后一次改动还在定时器里 —— 直接 clearTimeout 会让它白改。
+ */
+export function attachAutosave(
+  store: CanvasStoreApi,
+  backend: DocBackend,
+  options: AutosaveOptions = {},
+): () => void {
+  const delay = Math.max(0, options.delay ?? DEFAULT_AUTOSAVE_DELAY);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastDoc = store.getDoc();
+
+  function flush(): void {
+    timer = undefined;
+    void saveDoc(backend, store.getDoc());
+  }
+
+  const unsubscribe = store.subscribe(() => {
+    const current = store.getDoc();
+    if (current === lastDoc) return;
+    lastDoc = current;
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(flush, delay);
+  });
+
+  return () => {
+    unsubscribe();
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    flush();
+  };
+}
+
+/* ------------------------------------------------------------ 装配 ---- */
+
+/** 浏览器里能开 IndexedDB 就开，开不了退回内存 —— 至少当前这一会话不丢。 */
+export function createDefaultBackend(): DocBackend {
+  if (typeof indexedDB === 'undefined') return createMemoryBackend();
+  return createIndexedDbBackend();
+}
+
+/** 兜底文档：新用户第一次打开看到的东西。 */
+export function fallbackDoc(): CanvasDoc {
+  return createEmptyDoc('doc-1', '未命名画布');
+}
