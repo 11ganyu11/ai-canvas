@@ -451,6 +451,31 @@ describe('createContextBuilder · budget 与裁剪', () => {
     expect(b.tree.roots.map((r) => r.element.id)).toEqual(['e5']);
   });
 
+  it('用户说一整句话时，关键词桶照样能挑出元素 —— 整串子串匹配在这里是全空的', () => {
+    // 「把开始那个框删掉」作为一个整体不是任何元素的子串。
+    // 只有把句子切成词才找得到叫「开始」的那个元素。
+    // 「开始」故意放在 z 更大的位置：只靠 z 顺序会先取到「结束」，测不出检索有没有生效。
+    const store = storeWith([
+      shapeEl('e1', 1, 0, 20000, '结束'),
+      shapeEl('e2', 2, 0, 20100, '开始'),
+    ]);
+
+    const b = createContextBuilder().build({ store, query: '把开始那个框删掉', budget: { maxElements: 1 } });
+
+    expect(b.tree.roots.map((r) => r.element.id)).toEqual(['e2']);
+  });
+
+  it('按类型名也能被检索到：问「便签」，便签的文字里一个「便签」都没有', () => {
+    const store = storeWith([
+      shapeEl('e1', 1, 0, 20000, '普通节点'),
+      { id: 'e9', type: 'note', x: 0, y: 20100, width: 160, height: 60, rotation: 0, text: '连续失败 3 次', z: 9, style: {}, meta: {} } as CanvasElement,
+    ]);
+
+    const b = createContextBuilder().build({ store, query: '便签', budget: { maxElements: 1 } });
+
+    expect(b.tree.roots.map((r) => r.element.id)).toEqual(['e9']);
+  });
+
   it('maxChars 也会卡住，usedChars 从不超过上限', () => {
     const store = storeWith([
       shapeEl('e1', 1, 0, 20000, '节点一'),

@@ -34,14 +34,29 @@ function expectFail(r: ToolResult): ToolError {
 /* ============================================================ 装配清单 ==== */
 
 describe('工具装配 · 清单', () => {
-  it('课程要求的那 5 个工具都在', () => {
-    expect([...TOOL_NAMES].sort()).toEqual([
-      'arrange_elements',
-      'connect_elements',
-      'create_elements',
-      'delete_elements',
-      'update_elements',
-    ]);
+  it('课程要求的那 5 个工具一个都不少', () => {
+    // 用 arrayContaining 而不是 toEqual：课程点名的是这 5 个，但装配清单里
+    // 可以也有我们自己加的工具（search_elements）。少一个才是失败。
+    expect([...TOOL_NAMES]).toEqual(
+      expect.arrayContaining([
+        'arrange_elements',
+        'connect_elements',
+        'create_elements',
+        'delete_elements',
+        'update_elements',
+      ]),
+    );
+  });
+
+  it('多出来的工具只有 search_elements —— 它是只读的，不参与撤销栈', () => {
+    const extra = TOOL_NAMES.filter(
+      (n) =>
+        !['arrange_elements', 'connect_elements', 'create_elements', 'delete_elements', 'update_elements'].includes(n),
+    );
+    expect(extra).toEqual(['search_elements']);
+    const tool = ALL_TOOLS.find((t) => t.name === 'search_elements')!;
+    expect(tool.risk).toBe('low');
+    expect(tool.requiresConfirmation).toBe(false);
   });
 
   it('ALL_TOOLS 的 name 和 TOOL_NAMES 对得上，一个不多一个不少', () => {

@@ -578,3 +578,30 @@ P0 里唯一完全没做的一条：「持久化刷新可恢复」。做完之�
 | `dsh_browser_console` | 0 条 |
 
 **测试分布（701）**：几何 18 / 契约 19 / viewport 24 / connector-path 27 / placement 11 / store 107 / **persistence 36** / openai 67 / rich-text 11 / model-config 19 / execution-mode 12 / registry 32 / tools-index 15 / create-elements 45 / update-elements 43 / delete-elements 28 / connect-elements 35 / arrange-elements 47 / builder 42 / mock 26 / session 37。
+
+### v2.1 · 2026-11-16 · 元素检索（⭐️2 关键词检索）
+
+到这一版之前，`ElementRetriever` 这个接口在 `protocol.ts` 里躺了三天，零实现；
+`ContextBuilder` 的关键词桶用的是**整串子串匹配**。
+
+| # | 改动 | 为什么 | 影响谁 |
+|---|---|---|---|
+| 26 | 新增 `src/agent/context/retriever.ts`：`queryTerms()` / `scoreElement()` / `createKeywordRetriever()` | 整串子串匹配下，用户说「把开始那个框删掉」时**一个元素都匹配不上** —— 整句话不是任何元素的子串。裁剪一紧，模型就看不到用户正在说的那个元素 | **B**：关键词桶改用它 |
+| 27 | 中文按**二元组**切，英文按空白标点切 | 没有词典就永远不会「切错词」；「进入首页」能切出「首页」，长句能切出「开始」 | **B** |
+| 28 | 打分：文字命中 3 / id 命中 2 / 类型名命中 1，全部词命中再 +2 | 类型名进检索意味着问「便签」能找到便签（它的文字里一个「便签」都没有）。全命中加分让「问矩形先给矩形」，而不是某段提到「形状」的文字 | **B** |
+| 29 | 同分按 id 排序 | 不定序的结果会让「同样的提问每次给模型的东西不一样」，缓存全失效，出了问题也没法复现 | **B** |
+| 30 | `ContextBuilder` 的关键词桶改成按相关度排序（`keywordRanking()`） | 原来这个桶的顺序是 z 顺序 —— 裁剪一紧，先被塞进去的是「z 最小的」而不是「最相关的」 | **B** |
+| 31 | 新增工具 `search_elements`（第 6 个，只读） | 接口实现完却没人能调，等于没做。画布大了之后「把整张画布列一遍」既费 token 又淹掉重点 —— 给模型 search，而不是 list | **B**：`ALL_TOOLS` 多一个；**C**：界面不用改，工具卡片自动显示 |
+
+**`search_elements` 的三条设计约束**
+1. **`patch` 恒为 `null`**，`risk: 'low'`、`requiresConfirmation: false`。只看不写的工具弹二次确认，只会训练用户闭眼点「同意」。
+2. **找不到不是错误**。返回 `success` + 空列表 +「画布上没有和「X」相关的元素」。报错会让模型以为是自己调用错了，然后反复重试同一个查不到的词。
+3. **检索器是注入的**（`createSearchElementsTool(retriever)`）。默认关键词；换成语义检索时工具本身一行都不用改 —— 这正是 `ElementRetriever` 这个接口存在的意义。
+
+**测试**：`retriever.test.ts` 34 个、`search-elements.test.ts` 26 个、`builder.test.ts` 加 2 个（44）。全量 **737 passed / 22 files**，`tsc` exit 0。
+**变异测试 14/14**（`.tmp-mutation-retriever.mjs`，跑完已删）：中文不切词 / 单字不成词 / 不转小写 / 不去重 / 标点当分隔符 / id 不参与 / 类型名不参与 / 连线读错字段 / 无全命中加分 / 形状不带种类 / limit 失效 / limit 不钳制 / 同分不兜底 / 完全不排序。
+
+**三条这一轮踩到的坑**
+1. **变异「没抓住」的第三种可能：变异本身是空操作。** 删掉 `if (score === 0) return 0;` 这条 —— score 为 0 时 `matched` 必然是 0，而 `terms.length` 已保证 > 0，所以照样返回 0。**不是测试弱，是这一刀没改变行为。**
+2. **测试「碰巧通过」。** 我最初写的负数 limit 用例只命中 1 个元素 —— 而 `slice(0, -3)` 对长度 1 的数组恰好也返回空数组，所以在「没做非负钳制」的实现上照样通过。换成 3 个命中才真的测到。
+3. **用 Python 改这个仓库的文件会把 LF 变成 CRLF**（Windows 下 `io.open(..., 'w')` 默认做换行翻译）。第一次跑变异脚本时 8 条报「找不到了变异目标」，全是这个原因。改这个仓库的文本文件一律用 `newline=''`，或者干脆用 edit 工具。

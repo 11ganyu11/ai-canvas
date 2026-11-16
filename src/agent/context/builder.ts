@@ -16,6 +16,7 @@ import type {
   Viewport,
 } from '../../types/canvas';
 import { toDigest } from '../protocol';
+import { queryTerms, scoreElement } from './retriever';
 import type {
   CanvasContext,
   CanvasSummary,
@@ -68,10 +69,29 @@ function textOf(el: CanvasElement): string {
   return el.type === 'connector' ? el.label : el.text;
 }
 
-function matchesQuery(el: CanvasElement, query: string): boolean {
-  const needle = query.trim().toLowerCase();
-  if (needle === '') return false;
-  return el.id.toLowerCase().includes(needle) || textOf(el).toLowerCase().includes(needle);
+/**
+ * 关键词桶：按相关度排，不是「谁 z 小谁先来」。
+ *
+ * 以前这里是整串子串匹配。用户说「把开始那个框删掉」时，整句不是任何元素的
+ * 子串，于是这个桶永远空着 —— 裁剪一紧，模型就看不到用户正在说的那个元素。
+ * 现在按词打分（见 retriever.ts），文字命中 > id 命中 > 类型名命中。
+ */
+function keywordRanking(
+  elements: readonly CanvasElement[],
+  query: string | undefined,
+): ElementId[] {
+  if (query === undefined) return [];
+  const terms = queryTerms(query);
+  if (terms.length === 0) return [];
+
+  return elements
+    .map((el) => ({ el, score: scoreElement(el, terms) }))
+    .filter((scored) => scored.score > 0)
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return a.el.id < b.el.id ? -1 : a.el.id > b.el.id ? 1 : 0;
+    })
+    .map((scored) => scored.el.id);
 }
 
 /** 从 viewport 反推「可见的世界矩形」。见 DEFAULT_CANVAS_SIZE 的已知近似说明。 */
@@ -177,7 +197,7 @@ export function createContextBuilder(): ContextBuilder {
               boundsIntersect(boundsOf.get(el.id)!, worldRect),
           )
           .map((el) => el.id),
-        keyword: query ? elements.filter((el) => matchesQuery(el, query)).map((el) => el.id) : [],
+        keyword: keywordRanking(elements, query),
         rest: elements.map((el) => el.id),
       };
 

@@ -10,14 +10,16 @@ import { arrangeElementsTool } from './arrange-elements';
 import { connectElementsTool } from './connect-elements';
 import { createElementsTool } from './create-elements';
 import { deleteElementsTool } from './delete-elements';
+import { searchElementsTool } from './search-elements';
 import { createToolRegistry } from './registry';
 import { updateElementsTool } from './update-elements';
 
 /**
- * 全部工具，按「先建、再改、后连、再整、最后删」的顺序排。
+ * 全部工具，按「先看、再建、再改、后连、再整、最后删」的顺序排。
  * 顺序不影响模型怎么选（它看的是 description），但方便人读。
  */
 export const ALL_TOOLS: readonly ToolDefinition<never, never>[] = [
+  searchElementsTool,
   createElementsTool,
   updateElementsTool,
   connectElementsTool,
@@ -42,5 +44,6 @@ export { arrangeElementsTool } from './arrange-elements';
 export { connectElementsTool } from './connect-elements';
 export { createElementsTool } from './create-elements';
 export { deleteElementsTool } from './delete-elements';
+export { MAX_SEARCH_RESULTS, createSearchElementsTool, searchElementsTool } from './search-elements';
 export { createToolRegistry } from './registry';
 export { updateElementsTool } from './update-elements';
