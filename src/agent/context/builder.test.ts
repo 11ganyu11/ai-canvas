@@ -541,9 +541,51 @@ describe('createContextBuilder · 纯函数与快照', () => {
     expect(JSON.stringify(b.summary)).toBe(before);
   });
 
-  it('build 返回值严格满足 CanvasContext 的五个字段', () => {
+  it('build 返回值严格满足 CanvasContext 的字段，一个不多一个不少', () => {
     const b = createContextBuilder().build({ store: fixtureStore() });
 
-    expect(Object.keys(b).sort()).toEqual(['budget', 'nearby', 'selected', 'summary', 'tree']);
+    expect(Object.keys(b).sort()).toEqual(['analysis', 'budget', 'nearby', 'selected', 'summary', 'tree']);
+  });
+});
+
+/* ==================================================== 体检结论（P1 ⭐️4）==== */
+
+describe('ContextBuilder · 体检结论', () => {
+  it('上下文里直接带着结论，模型不用先调工具就能知道画布有什么毛病', () => {
+    const ctx = createContextBuilder().build({ store: fixtureStore() });
+    expect(ctx.analysis).toBeDefined();
+    // 夹具里的 n1（便签）一条线都没连 —— 真结论，不是编的。
+    const iso = ctx.analysis!.findings.filter((f) => f.kind === 'isolated');
+    expect(iso).toHaveLength(1);
+    expect(iso[0]!.elementIds).toEqual(['n1']);
+  });
+
+  it('统计数字覆盖整张画布，不是裁剪之后的那部分', () => {
+    const store = fixtureStore();
+    const ctx = createContextBuilder().build({ store, budget: { maxElements: 1, maxChars: 80 } });
+    // 预算把列出来的元素砍到 1 个左右，但体检看的是全画布。
+    expect(ctx.summary.elementCount).toBe(7);
+    expect(ctx.analysis!.stats.elementCount).toBe(7);
+    expect(ctx.analysis!.stats.connectorCount).toBe(2);
+  });
+
+  it('画布被改过之后结论跟着变 —— 不是建一次就冻住', () => {
+    const store = fixtureStore();
+    const builder = createContextBuilder();
+    expect(builder.build({ store }).analysis!.findings).toHaveLength(1);
+
+    // 把那个孤立的便签连上去，问题就该消失 —— 体检读的是当下的画布。
+    store.createElements([{ type: 'connector', from: { id: 's3' }, to: { id: 'n1' } }], 'user');
+    expect(builder.build({ store }).analysis!.findings).toEqual([]);
+    expect(builder.build({ store }).analysis!.stats.isolatedCount).toBe(0);
+  });
+
+  it('空画布也有一份空报告，不是 undefined', () => {
+    const store = createCanvasStore({ doc: docWith([]) });
+    const ctx = createContextBuilder().build({ store });
+    expect(ctx.analysis).toEqual({
+      findings: [],
+      stats: { elementCount: 0, geometricCount: 0, connectorCount: 0, isolatedCount: 0 },
+    });
   });
 });

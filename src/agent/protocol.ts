@@ -27,6 +27,7 @@ import type {
   PatchSource,
   Viewport,
 } from '../types/canvas';
+import type { AnalysisReport } from './analysis';
 
 /* ============================================================ 1. 上下文 ==== */
 
@@ -115,6 +116,13 @@ export interface CanvasContext {
   nearby: NearbyElements;
   tree: ElementTree;
   budget: ContextBudget;
+  /**
+   * 画布体检结论（P1「主动发现孤立节点、重复内容、层级混乱」）。
+   *
+   * 是可选的：构建器算得出就带上，算不出（比如手工拼的测试上下文）也不该炸。
+   * 有了它，模型**不用先调一次工具**就能知道画布上有什么毛病 —— 这才是「主动」。
+   */
+  analysis?: AnalysisReport;
 }
 
 /* ========================================================== 2. 工具协议 ==== */

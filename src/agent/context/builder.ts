@@ -15,6 +15,7 @@ import type {
   ElementType,
   Viewport,
 } from '../../types/canvas';
+import { analyzeCanvas } from '../analysis';
 import { toDigest } from '../protocol';
 import { queryTerms, scoreElement } from './retriever';
 import type {
@@ -405,7 +406,7 @@ export function createContextBuilder(): ContextBuilder {
         strategy,
       };
 
-      return { summary, selected, nearby, tree, budget: contextBudget };
+      return { summary, selected, nearby, tree, budget: contextBudget, analysis: analyzeCanvas(elements) };
     },
   };
 }

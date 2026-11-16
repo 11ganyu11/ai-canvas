@@ -12,11 +12,18 @@ import type {
   ToolCall,
   ToolCallView,
 } from '../protocol';
+import type { AnalysisReport } from '../analysis';
 
 /* ============================================================== 常量 ==== */
 
 /** 没配 baseUrl 时的默认值。 */
 export const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
+
+/**
+ * 提示词里最多列几条体检结论。
+ * 再多也不会让模型更主动，只会挤掉真正该说的话 —— 想全看的模型可以自己调 review_canvas。
+ */
+export const PROMPT_ANALYSIS_LIMIT = 3;
 
 /** 除了这些，别的都用不到 —— 少读一个字段就少一个版本差异。 */
 const LIVENESS = 20_000;
@@ -57,6 +64,26 @@ function digestBody(d: ElementDigest): string {
  * 下面，于是**猜**了一个 id「title」，整批创建失败。原因不是模型笨 ——
  * 是提示词里从头到尾没出现过任何元素 id。模型看不见的东西，它就只能编。
  */
+/**
+ * 把体检结论渲染成提示词里的几行。
+ * 没有结论就返回空数组 —— 干净画布不该被硬塞一段「你很干净」的废话。
+ */
+function renderAnalysis(report: AnalysisReport | undefined): string[] {
+  if (report === undefined || report.findings.length === 0) return [];
+  const shown = report.findings.slice(0, PROMPT_ANALYSIS_LIMIT);
+  const lines = shown.map((f, i) => {
+    const tag = f.severity === 'warn' ? '建议改' : '可以看看';
+    return `${i + 1}. [${tag}] ${f.title}（${f.elementIds.join('、')}）${f.suggestion}`;
+  });
+  if (report.findings.length > shown.length) {
+    lines.push(
+      `一共 ${report.findings.length} 处，上面是最值得先看的 ${shown.length} 处，` +
+        '其余的用 review_canvas 看。',
+    );
+  }
+  return lines;
+}
+
 function renderElementList(context: CanvasContext): string[] {
   const lines: string[] = [];
   const seen = new Set<string>();
@@ -147,6 +174,17 @@ export function buildSystemPrompt(context: CanvasContext): string {
     lines.push(
       `⚠️ 上面的内容**不完整**：为了控制长度，还有 ${s.droppedCount} 个元素没有列出来。` +
         '在被问到画布全貌时，要说清楚你看到的是一部分。',
+    );
+  }
+
+  const analysisLines = renderAnalysis(context.analysis);
+  if (analysisLines.length > 0) {
+    lines.push('');
+    lines.push('## 画布上可以提的地方');
+    lines.push(...analysisLines);
+    lines.push(
+      '这几条是背景信息，不是任务。用户没问的时候最多提一句就够，别打断他正在做的事；' +
+        '他问「有什么问题」「帮我看看」时就直接讲这些。',
     );
   }
 

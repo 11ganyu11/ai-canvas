@@ -605,3 +605,34 @@ P0 里唯一完全没做的一条：「持久化刷新可恢复」。做完之�
 1. **变异「没抓住」的第三种可能：变异本身是空操作。** 删掉 `if (score === 0) return 0;` 这条 —— score 为 0 时 `matched` 必然是 0，而 `terms.length` 已保证 > 0，所以照样返回 0。**不是测试弱，是这一刀没改变行为。**
 2. **测试「碰巧通过」。** 我最初写的负数 limit 用例只命中 1 个元素 —— 而 `slice(0, -3)` 对长度 1 的数组恰好也返回空数组，所以在「没做非负钳制」的实现上照样通过。换成 3 个命中才真的测到。
 3. **用 Python 改这个仓库的文件会把 LF 变成 CRLF**（Windows 下 `io.open(..., 'w')` 默认做换行翻译）。第一次跑变异脚本时 8 条报「找不到了变异目标」，全是这个原因。改这个仓库的文本文件一律用 `newline=''`，或者干脆用 edit 工具。
+
+### v2.2 · 2026-11-16 · 主动体检画布（P1 ⭐️4）
+
+课题原话：「主动发现孤立节点、重复内容、层级混乱并建议」。
+
+| # | 改动 | 为什么 | 影响谁 |
+|---|---|---|---|
+| 32 | 新增 `src/agent/analysis.ts`：`analyzeCanvas(elements)` / `renderReport(report)` | 全是**纯函数**：输入一组元素，输出一组结论。没有 store、没有 DOM、没有 LLM —— 每条判断都能用「输入 JSON → 断言 JSON」测 | **B** |
+| 33 | 四类结论：`isolated` 孤立节点 / `duplicate` 重复内容 / `overlap` 重叠遮挡 / `nearly_aligned` 差一点点对齐 | 「层级混乱」落成了可判定的两条：压在一起（overlap）和本该对齐却差几个像素（nearly_aligned）。后者才是「看着别扭但说不出哪不对」的真凶 | **B** |
+| 34 | 新增 `Finding { kind, severity, elementIds, title, detail, suggestion }`，severity 只有 `warn` / `info` | `warn` = 基本可以确定画错了；`info` = 提一句，可能是有意为之。分两档是为了让模型知道哪些可以直接建议改、哪些要先问一句 | **B / C**：界面可以按 severity 上色 |
+| 35 | `CanvasContext` 新增**可选**字段 `analysis?: AnalysisReport` | 模型不用先调一次工具就知道画布有什么毛病 —— 这才是「主动」。可选是为了手工拼的测试上下文不炸 | **B**：`ContextBuilder` 负责填；**C**：不用管 |
+| 36 | `ContextBuilder.build()` 每次都现算一份，覆盖**整张画布**（不受 `budget` 裁剪影响） | 裁剪只影响「列给模型看哪些元素」，体检看的是全貌。两者混在一起会得出「画布只有 5 个元素」这种错结论 | **B** |
+| 37 | 新增工具 `review_canvas`（第 7 个，只读，**无必填参数**） | 提示词里只放最值得先看的 3 条；想看全部、或者用户明确点名「只看重复的」，模型自己调它 | **B**：`ALL_TOOLS` 多一个；**C**：不用改 |
+| 38 | `buildSystemPrompt()` 新增「## 画布上可以提的地方」一节，最多 3 条，且明说「用户没问的时候最多提一句」 | 不写这句，模型每一轮都会把体检结论复述一遍，变成唠叨。**有结论才出现这一节** —— 干净画布不该被硬塞一段「你很干净」的废话 | **B** |
+
+**`analysis.ts` 的判定口径（都写成了有名字的常量，不是散落的魔法数字）**
+- `ALIGN_TOLERANCE = 8`：差 8px 以内才算「本该对齐却没对齐」；超过就是明显不同的两列。
+- `OVERLAP_RATIO = 0.3`：交集占「较小的那个元素」的比例。边挨着边（交集为 0）不算。
+- `MAX_FINDINGS_PER_KIND = 3`：同一类最多 3 条。体检报告是给人和模型看的，刷屏等于没说。
+- 六条参考线：左边缘 / 水平中心 / 右边缘 / 上边缘 / 垂直中心 / 下边缘。同一组元素只报一条 —— 左/中心/右会同时命中，报三条等于刷屏。
+- **标题文本不算孤立**：`t1` 这种标题 0 度是正常的，说了只会变噪音。孤立的图形和孤立的便签也分开说，因为前者的建议是「接上去」、后者是「你要是故意的就忽略」。
+
+**`review_canvas` 和 `search_elements` 一样是只读的**：`patch` 恒为 `null`、`risk: 'low'`、`requiresConfirmation: false`，调用前后画布和操作日志一个字节都不能变（有测试钉着）。
+唯一多出来的一条约束：**不认识的 `kinds` 是错误，不是忽略**。静默忽略会让模型以为「画布没问题」，而真相只是它把筛选条件写错了。
+
+**测试**：新增 `analysis.test.ts` 35 个、`review-canvas.test.ts` 25 个；`builder.test.ts` +4（48）、`openai.test.ts` +7（74）、`index.test.ts` 改为「两个只读工具」。
+
+**两条这一轮踩到的坑**
+1. **测试期望写错了两次，都是「我以为夹具是干净的」。** `fixtures/sample-canvas.json` 里的 `n1`（便签）确实一条线都没连 —— 体检把它点出来是**对的**，是我的用例先入为主写了 `findings).toEqual([])`。夹具不干净不是 bug，是它本来就在演示「一张随手画的图」。
+2. **`validate()` 的返回类型不是 `ToolResult`。** `protocol.ts` 里有两套：`ValidationResult<A> = {ok:true,value} | {ok:false,errors}` 给 `validate()`，`ok()` / `fail()` 是 `ToolResult` 的构造函数。第一版把两者混用，`v.errors` 拿到 `undefined`，报错信息还是「Cannot read properties of undefined」这种看不出所以然的。
+

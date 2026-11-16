@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+
+import type { AnalysisReport, Finding } from '../analysis';
 import type {
   AgentEvent,
   AgentMessage,
@@ -11,6 +13,7 @@ import type {
   SelectedElements,
 } from '../protocol';
 import {
+  PROMPT_ANALYSIS_LIMIT,
   buildRequestBody,
   buildSystemPrompt,
   createOpenAIRuntime,
@@ -827,5 +830,72 @@ describe('createOpenAIRuntime · 中止', () => {
 
     expect(errorOf(events)).toBeNull();
     expect(lastOf(events)).toEqual({ type: 'done', reason: 'aborted' });
+  });
+});
+
+/* ================================================ 提示词 · 主动发现的问题 ==== */
+
+/** 造一份体检报告。只填提示词用得到的字段。 */
+function reportOf(...findings: AnalysisReport['findings']): AnalysisReport {
+  return {
+    findings,
+    stats: { elementCount: 7, geometricCount: 5, connectorCount: 2, isolatedCount: 2 },
+  };
+}
+
+function finding(over: Partial<Finding> = {}): Finding {
+  return {
+    kind: 'isolated',
+    severity: 'info',
+    elementIds: ['n1'],
+    title: '1 个便签没有连任何线',
+    detail: '涉及的 id：n1。便签常常本来就是贴在旁边的说明。',
+    suggestion: '如果它只是说明文字，忽略这条就行。',
+    ...over,
+  };
+}
+
+describe('buildSystemPrompt · 主动发现的问题', () => {
+  it('没有体检结论时，提示词里不出现这一节 —— 干净画布不该被硬塞一段废话', () => {
+    const prompt = buildSystemPrompt(makeContext());
+    expect(prompt).not.toContain('可以提');
+  });
+
+  it('报告里一条结论都没有时，也不出现这一节', () => {
+    const prompt = buildSystemPrompt(makeContext({}, {}, { analysis: reportOf() }));
+    expect(prompt).not.toContain('可以提');
+  });
+
+  it('有结论时，标题和涉及的 id 都进提示词', () => {
+    const prompt = buildSystemPrompt(makeContext({}, {}, { analysis: reportOf(finding()) }));
+    expect(prompt).toContain('1 个便签没有连任何线');
+    expect(prompt).toContain('n1');
+  });
+
+  it('建议也带上 —— 模型不该自己重新想一遍怎么修', () => {
+    const prompt = buildSystemPrompt(makeContext({}, {}, { analysis: reportOf(finding()) }));
+    expect(prompt).toContain('忽略这条就行');
+  });
+
+  it('明确要求「用户没问就别主动展开」—— 不然模型每轮都要唠叨一遍', () => {
+    const prompt = buildSystemPrompt(makeContext({}, {}, { analysis: reportOf(finding()) }));
+    expect(prompt).toMatch(/没问|别.*主动|不要.*主动/);
+  });
+
+  it(`最多只列 ${PROMPT_ANALYSIS_LIMIT} 条 —— 结论再多也不能把提示词撑爆`, () => {
+    const many = Array.from({ length: 8 }, (_, i) =>
+      finding({ elementIds: [`e${i}`], title: `第 ${i} 个问题` }),
+    );
+    const prompt = buildSystemPrompt(makeContext({}, {}, { analysis: reportOf(...many) }));
+    expect(prompt).toContain(`第 ${PROMPT_ANALYSIS_LIMIT - 1} 个问题`);
+    expect(prompt).not.toContain(`第 ${PROMPT_ANALYSIS_LIMIT} 个问题`);
+    // 但总数要说出来，模型才知道还有别的
+    expect(prompt).toContain('8');
+  });
+
+  it('建议改的排在前面的那几条里就能看到', () => {
+    const warn = finding({ severity: 'warn', elementIds: ['s1'], title: '两处写着一样的内容' });
+    const prompt = buildSystemPrompt(makeContext({}, {}, { analysis: reportOf(warn, finding()) }));
+    expect(prompt).toContain('两处写着一样的内容');
   });
 });

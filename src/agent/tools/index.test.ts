@@ -48,15 +48,18 @@ describe('工具装配 · 清单', () => {
     );
   });
 
-  it('多出来的工具只有 search_elements —— 它是只读的，不参与撤销栈', () => {
+  it('多出来的两个工具都是只读的（search_elements / review_canvas），不参与撤销栈', () => {
     const extra = TOOL_NAMES.filter(
       (n) =>
         !['arrange_elements', 'connect_elements', 'create_elements', 'delete_elements', 'update_elements'].includes(n),
     );
-    expect(extra).toEqual(['search_elements']);
-    const tool = ALL_TOOLS.find((t) => t.name === 'search_elements')!;
-    expect(tool.risk).toBe('low');
-    expect(tool.requiresConfirmation).toBe(false);
+    expect(extra).toEqual(['search_elements', 'review_canvas']);
+    for (const name of extra) {
+      const tool = ALL_TOOLS.find((t) => t.name === name)!;
+      expect(tool.risk, `${name} 的风险等级`).toBe('low');
+      expect(tool.requiresConfirmation, `${name} 要不要二次确认`).toBe(false);
+      expect(tool.description, `${name} 的描述要说清它不改画布`).toMatch(/不会改|不改|只读/);
+    }
   });
 
   it('ALL_TOOLS 的 name 和 TOOL_NAMES 对得上，一个不多一个不少', () => {
@@ -137,10 +140,17 @@ describe('工具装配 · 注册表', () => {
     expect(expectFail(r).code).toBe('TOOL_NOT_FOUND');
   });
 
-  it('每个工具都能真的被调起来（用空参数，应当得到校验错误而不是崩溃）', async () => {
+  it('每个工具都能真的被调起来（空参数下要么校验报错、要么正常执行，绝不崩溃）', async () => {
     const reg = createDefaultToolRegistry();
+    // review_canvas 是**无参**工具：空参数是它的正常用法，会真的跑完并返回结果。
+    // 其余工具都要必填参数，空参数必须得到 VALIDATION_FAILED 而不是抛异常。
+    const argless = new Set(['review_canvas']);
     for (const name of TOOL_NAMES) {
       const r = await reg.invoke({ id: `c-${name}`, name, arguments: {} }, makeCtx());
+      if (argless.has(name)) {
+        expect(r.ok, `${name} 空参数应当正常执行`).toBe(true);
+        continue;
+      }
       expect(r.ok, `${name} 用空参数竟然成功了`).toBe(false);
       if (!r.ok) {
         expect(r.error.code, `${name} 的错误码`).toBe('VALIDATION_FAILED');
