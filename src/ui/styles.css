@@ -219,6 +219,30 @@ button.ghost:hover:not(:disabled) {
   z-index: 2;
 }
 
+/* 一组同类操作共用一个浅槽：比一条 1px 竖线更能说明「它们是一伙的」 */
+.tool-set {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-lg);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+}
+
+.tool-set button {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.tool-set button:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--surface);
+  color: var(--accent-hover);
+  box-shadow: var(--shadow-sm);
+}
+
 /* 按钮里带 14px 图标：图标跟着文字色走，禁用时一起变淡 */
 .toolbar button,
 .chat-input button {
@@ -240,8 +264,8 @@ button.ghost:hover:not(:disabled) {
 
 .toolbar-divider {
   width: 1px;
-  height: 18px;
-  margin: 0 7px;
+  height: 20px;
+  margin: 0 10px;
   background: var(--line-strong);
 }
 
@@ -623,10 +647,24 @@ button.ghost:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  /* 内容贴底：对话为空时那一大片空白就跑到上方，像是有意的留白；
+     直接留 `flex-start` 的话，空白夹在提示语和输入框中间，看着像漏排了。
+     margin-top: auto 而不是 justify-content: flex-end —— 后者在内容溢出后
+     往上滚会把开头几行裁掉。 */
   overflow-y: auto;
   min-height: 0;
   flex: 1;
   padding-right: 2px;
+}
+
+/* 上下都给 auto：内容在剩余空间里居中，空白平摊到两头，
+   不会全堆在一边看着像漏排。内容满了之后 auto 自动变 0，不影响滚动。 */
+.chat-log > *:first-child {
+  margin-top: auto;
+}
+
+.chat-log > *:last-child {
+  margin-bottom: auto;
 }
 
 .bubble {

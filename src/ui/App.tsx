@@ -123,26 +123,29 @@ export function App({ backend, initialDoc, restoredFrom }: AppProps) {
       </header>
 
       <div className="toolbar">
-        <button type="button" onClick={() => addElement('text')} title="加一段文字">
-          <TextIcon />
-          文本
-        </button>
-        <button type="button" onClick={() => addElement('note')} title="加一张便签">
-          <NoteIcon />
-          便签
-        </button>
-        <button type="button" onClick={() => addElement('shape', 'rect')} title="加一个矩形">
-          <RectIcon />
-          矩形
-        </button>
-        <button type="button" onClick={() => addElement('shape', 'ellipse')} title="加一个椭圆">
-          <EllipseIcon />
-          椭圆
-        </button>
-        <button type="button" onClick={() => addElement('shape', 'diamond')} title="加一个菱形">
-          <DiamondIcon />
-          菱形
-        </button>
+        {/* 新建元素这五个是一组：给它们一个共同的底，一眼看出是同类操作 */}
+        <div className="tool-set">
+          <button type="button" onClick={() => addElement('text')} title="加一段文字">
+            <TextIcon />
+            文本
+          </button>
+          <button type="button" onClick={() => addElement('note')} title="加一张便签">
+            <NoteIcon />
+            便签
+          </button>
+          <button type="button" onClick={() => addElement('shape', 'rect')} title="加一个矩形">
+            <RectIcon />
+            矩形
+          </button>
+          <button type="button" onClick={() => addElement('shape', 'ellipse')} title="加一个椭圆">
+            <EllipseIcon />
+            椭圆
+          </button>
+          <button type="button" onClick={() => addElement('shape', 'diamond')} title="加一个菱形">
+            <DiamondIcon />
+            菱形
+          </button>
+        </div>
 
         <span className="toolbar-divider" />
 
