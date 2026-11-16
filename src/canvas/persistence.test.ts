@@ -2,13 +2,17 @@ import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CANVAS_DOC_KEY,
+  CANVAS_LOG_KEY,
   attachAutosave,
   clearDoc,
   createIndexedDbBackend,
   createMemoryBackend,
   loadDoc,
+  loadLog,
   parseDoc,
+  parseLog,
   saveDoc,
+  saveLog,
   type DocBackend,
 } from './persistence';
 import {
@@ -17,6 +21,7 @@ import {
   isGeometric,
   type CanvasDoc,
   type CanvasElement,
+  type CanvasPatch,
   type ShapeElement,
 } from '../types/canvas';
 import { createCanvasStore } from './store';
@@ -297,7 +302,8 @@ describe('attachAutosave（改了就往库里落，但不该每动一下都写�
     store.createElements([{ type: 'note', ref: 'n3' }], 'user');
     expect(spy).not.toHaveBeenCalled(); // 防抖还没到点
     await flush();
-    expect(spy).toHaveBeenCalledTimes(1);
+    // 文档只落了最后那一版。日志另外占一个 key，所以看文档的写入次数。
+    expect(spy.mock.calls.filter((call) => call[0] === CANVAS_DOC_KEY)).toHaveLength(1);
     expect((await loadDoc(backend, docWith('fallback'))).doc.elements).toHaveLength(4);
   });
 
@@ -340,7 +346,7 @@ describe('attachAutosave（改了就往库里落，但不该每动一下都写�
     await flush(); // 这一次要能成功
 
     // 两次都试了 —— 第一次失败没有让它从此放弃自动保存
-    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls.filter((call) => call[0] === CANVAS_DOC_KEY)).toHaveLength(2);
     expect((await loadDoc(backend, docWith('fallback'))).doc.elements).toHaveLength(3);
     stop();
   });
@@ -351,5 +357,172 @@ describe('attachAutosave（改了就往库里落，但不该每动一下都写�
     store.setSelection(['s1']);
     await flush();
     expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+function patch(id: string, summary = '创建 1 个元素：1 个形状'): CanvasPatch {
+  return {
+    id,
+    ops: [{ kind: 'add', element: shape('s1') }],
+    source: 'user',
+    summary,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+}
+
+describe('操作日志的存取', () => {
+  it('日志和文档存在两个不同的 key 上', () => {
+    expect(CANVAS_LOG_KEY).not.toBe(CANVAS_DOC_KEY);
+  });
+
+  it('parseLog 不认非数组', () => {
+    expect(parseLog(undefined)).toBeNull();
+    expect(parseLog({ entries: [] })).toBeNull();
+    expect(parseLog('[]')).toBeNull();
+  });
+
+  it('parseLog 认空数组', () => {
+    expect(parseLog([])).toEqual([]);
+  });
+
+  it('parseLog 返回的是副本', () => {
+    const raw = [patch('p1')];
+    const parsed = parseLog(raw);
+    expect(parsed).toHaveLength(1);
+    expect(parsed![0]).not.toBe(raw[0]);
+    expect(parsed![0]!.summary).toBe('创建 1 个元素：1 个形状');
+  });
+
+  it('遇到坏条目只丢那一条，不丢掉整份日志', () => {
+    const parsed = parseLog([patch('p1'), { nope: true }, 'x', patch('p2')]);
+    // 日志是履历：坏掉一条不该让用户看见的历史全部消失。
+    expect(parsed!.map((p) => p.id)).toEqual(['p1', 'p2']);
+  });
+
+  it('缺 id / ops 不是数组 / summary 不是字符串都算坏条目', () => {
+    const parsed = parseLog([
+      { ...patch('p1'), id: '' },
+      { ...patch('p2'), ops: 'nope' },
+      { ...patch('p3'), summary: 7 },
+      patch('p4'),
+    ]);
+    expect(parsed!.map((p) => p.id)).toEqual(['p4']);
+  });
+
+  it('saveLog / loadLog 能往返', async () => {
+    const backend = createMemoryBackend();
+    await saveLog(backend, [patch('p1'), patch('p2', '更新 1 个元素')]);
+    const loaded = await loadLog(backend);
+    expect(loaded.map((p) => p.id)).toEqual(['p1', 'p2']);
+    expect(loaded[1]!.summary).toBe('更新 1 个元素');
+  });
+
+  it('没存过日志时给空数组，不是报错', async () => {
+    expect(await loadLog(createMemoryBackend())).toEqual([]);
+  });
+
+  it('存的是垃圾时给空数组，不是报错', async () => {
+    const backend = createMemoryBackend({ [CANVAS_LOG_KEY]: 'not json at all' });
+    expect(await loadLog(backend)).toEqual([]);
+  });
+
+  it('clearDoc 把日志一起清掉', async () => {
+    const backend = createMemoryBackend();
+    await saveDoc(backend, docWith('t'));
+    await saveLog(backend, [patch('p1')]);
+    await clearDoc(backend);
+    expect(await loadLog(backend)).toEqual([]);
+  });
+
+  it('saveLog 不抛异常，即使后端坏了', async () => {
+    const backend = createMemoryBackend();
+    backend.write = () => Promise.reject(new Error('炸了'));
+    await expect(saveLog(backend, [patch('p1')])).resolves.toBeUndefined();
+  });
+});
+
+describe('自动保存也管日志', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('写一次画布，日志也跟着落盘', async () => {
+    const backend = createMemoryBackend();
+    const store = createCanvasStore({ doc: createEmptyDoc('doc-1', 't') });
+    const stop = attachAutosave(store, backend, { delay: 10 });
+
+    store.createElements([{ type: 'note', x: 0, y: 0 }], 'user');
+    await vi.advanceTimersByTimeAsync(20);
+    stop();
+
+    const loaded = await loadLog(backend);
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0]!.source).toBe('user');
+  });
+
+  it('只改选中态不会写日志', async () => {
+    const backend = createMemoryBackend();
+    const store = createCanvasStore({ doc: createEmptyDoc('doc-1', 't') });
+    const stop = attachAutosave(store, backend, { delay: 10 });
+
+    store.setSelection(['s1']);
+    await vi.advanceTimersByTimeAsync(20);
+    stop();
+
+    expect(await loadLog(backend)).toEqual([]);
+  });
+
+  it('日志没有变长时不重复写盘', async () => {
+    const backend = createMemoryBackend();
+    const store = createCanvasStore({ doc: createEmptyDoc('doc-1', 't') });
+    store.createElements([{ type: 'note', x: 0, y: 0 }], 'user');
+
+    const spy = vi.spyOn(backend, 'write');
+    const stop = attachAutosave(store, backend, { delay: 10 });
+    await vi.advanceTimersByTimeAsync(20);
+    await vi.advanceTimersByTimeAsync(20);
+    stop();
+
+    // 一次文档 + 一次日志，没有第三、第四次。
+    expect(spy.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+});
+
+describe('store 可以从日志恢复', () => {
+  it('建 store 时传进去的历史马上就能读到', () => {
+    const store = createCanvasStore({
+      doc: createEmptyDoc('doc-1', 't'),
+      log: [patch('p1'), patch('p2', '删掉了 1 个元素')],
+    });
+    expect(store.getLog().map((p) => p.id)).toEqual(['p1', 'p2']);
+  });
+
+  it('恢复出来的日志不占撤销栈 —— 它们早就撤不回去了', () => {
+    const store = createCanvasStore({
+      doc: createEmptyDoc('doc-1', 't'),
+      log: [patch('p1')],
+    });
+    expect(store.getHistory()).toEqual([]);
+    expect(store.undo()).toBeNull();
+  });
+
+  it('恢复之后新写的一笔记在同一条时间线上', () => {
+    const store = createCanvasStore({
+      doc: createEmptyDoc('doc-1', 't'),
+      log: [patch('p1')],
+    });
+    store.createElements([{ type: 'note', x: 0, y: 0 }], 'user');
+    expect(store.getLog().map((p) => p.id)).toEqual(['p1', expect.any(String)]);
+  });
+
+  it('传进来的日志会被复制，外部改不动 store', () => {
+    const log = [patch('p1')];
+    const store = createCanvasStore({ doc: createEmptyDoc('doc-1', 't'), log });
+    log.push(patch('p2'));
+    expect(store.getLog()).toHaveLength(1);
   });
 });

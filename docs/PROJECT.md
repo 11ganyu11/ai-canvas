@@ -4,7 +4,7 @@
 
 **技术栈**：TypeScript + React 19 + Vite 5 + Fabric-free 的纯 DOM/SVG 渲染层。
 **Agent**：自建 `AgentRuntime` 抽象，可插拔真实大模型（OpenAI 兼容协议）与本地 Mock。
-**测试**：878 个用例 / 27 个文件，全绿。
+**测试**：896 个用例 / 27 个文件，全绿。
 **仓库**：<https://github.com/11ganyu11/ai-canvas>
 
 ---
@@ -29,7 +29,7 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify     # 应该看到 Tests 878 passed (27)
+npm run verify     # 应该看到 Tests 896 passed (27)
 npm run dev        # 打开 http://localhost:5173/
 ```
 
@@ -439,6 +439,9 @@ getLog():     CanvasPatch[]   // 履历：append-only，撤销自己也写一条
 
 界面上的「操作日志」面板读 `getLog()`。因为它是 append-only 的，它同时支撑了三件事：**谁改了什么**（`patch.actor` + `patch.source` 标「Agent / 用户」）、**撤销留痕**、**基于历史做版本总结**。
 
+**日志也落盘**（`log:current`，和文档是两个 key）。这一点是浏览器实测逼出来的：只存文档的话，刷新一次「总结改动历史」就什么都说不出来 —— 而那张画布明明是被一点点改出来的。
+两个刻意的细节：①**坏条目只丢那一条**，不像文档那样整份作废（文档坏了要回退，履历坏了不该让整段历史凭空消失）；②日志在**落盘时**才比对有没有变，不在收到通知时比对 —— store 是先改文档、通知出去、再记日志，监听器里读到的日志比文档慢一拍。
+
 ### 6.3 高风险操作要二次确认
 
 ```
@@ -530,7 +533,7 @@ interface ConnectorElement {
 
 ### 8.1 测试
 
-**878 个用例 / 27 个文件**，`npm run verify` 一把跑完（类型检查 + 测试）。
+**896 个用例 / 27 个文件**，`npm run verify` 一把跑完（类型检查 + 测试）。
 
 | 层 | 文件数 | 用例 |
 | --- | --- | --- |
@@ -540,7 +543,7 @@ interface ConnectorElement {
 | Agent（会话 / 两个 Runtime / 历史汇总） | 4 | 159 |
 | 上下文与体检（构建器 / 检索器 / 分析） | 3 | 117 |
 | UI（配置 / 富文本 / 执行方式） | 3 | 42 |
-| **合计** | **27** | **878** |
+| **合计** | **27** | **896** |
 
 **关键链路都有测试**：真实 Runtime 用注入的假 `fetch` 测（70+ 用例覆盖 SSE 分片、工具调用累加、401/429/500、中止、非流式兜底）；持久化用 `fake-indexeddb` 测真 IDB 路径（事务生命周期、`onupgradeneeded`）。
 
@@ -595,6 +598,7 @@ interface ConnectorElement {
 | **没有对齐吸附** | 拖动时不吸附到其他元素的边。`nearly_aligned` 能*发现*没对齐，但不能*预防*。 |
 | **单张画布** | 没有多画布 / 多层 / 分组。 |
 | **撤销栈有上限** | 默认 100 条（操作日志 200 条）。超出丢最老的。 |
+| **操作日志只有本机、只有一份** | 它和画布一起存在 IndexedDB 里，刷新之后还在（`log:current`）。但它没有云端备份，换台电脑打开就只剩画布、没有履历了。 |
 
 ### 没做的 P1（按性价比排队）
 

@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { createDefaultBackend, loadDoc } from '../canvas/persistence';
+import { createDefaultBackend, loadDoc, loadLog } from '../canvas/persistence';
 import { loadDemoDoc } from './demo-doc';
 
 const container = document.getElementById('root');
@@ -21,10 +21,18 @@ if (container === null) throw new Error('找不到 #root —— index.html 被�
 async function bootstrap(): Promise<void> {
   const backend = createDefaultBackend();
   const restored = await loadDoc(backend, loadDemoDoc());
+  // 操作日志也要恢复：它和文档是两个 key。不恢复的话，刷新一次
+  // 「总结改动历史」就什么都说不出——而那张画布明明是被一点点改出来的。
+  const restoredLog = await loadLog(backend);
 
   createRoot(container!).render(
     <StrictMode>
-      <App backend={backend} initialDoc={restored.doc} restoredFrom={restored.source} />
+      <App
+        backend={backend}
+        initialDoc={restored.doc}
+        initialLog={restoredLog}
+        restoredFrom={restored.source}
+      />
     </StrictMode>,
   );
 }

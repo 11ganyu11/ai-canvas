@@ -17,7 +17,7 @@
  * 宁可用户看到示例画布，也不能看到白屏。
  * ========================================================================== */
 import { CANVAS_SCHEMA_VERSION, createEmptyDoc, type CanvasDoc, type CanvasElement } from '../types/canvas';
-import type { CanvasStoreApi } from '../types/canvas';
+import type { CanvasPatch, CanvasStoreApi } from '../types/canvas';
 
 /* -------------------------------------------------------------- 常量 ---- */
 
@@ -26,6 +26,13 @@ export const DB_VERSION = 1;
 export const STORE_NAME = 'canvas';
 /** 整个文档就一条记录。多画布是以后的事，现在别提前设计。 */
 export const CANVAS_DOC_KEY = 'doc:current';
+
+/**
+ * 操作日志单独存一个 key。**它和文档不是一回事**：文档是「现在长什么样」，
+ * 日志是「怎么变成这样的」。只存文档的话，刷新一次「总结改动历史」就什么都说不出来
+ * —— 而那张画布明明是被一点点改出来的。
+ */
+export const CANVAS_LOG_KEY = 'log:current';
 /** 改动停下多久才落盘。太短会在拖拽时疯狂写，太长又怕用户直接关标签页。 */
 export const DEFAULT_AUTOSAVE_DELAY = 300;
 
@@ -283,6 +290,62 @@ export async function clearDoc(backend: DocBackend): Promise<void> {
   } catch {
     /* 删不掉没什么后果：下次 saveDoc 会覆盖它 */
   }
+  try {
+    await backend.remove(CANVAS_LOG_KEY);
+  } catch {
+    /* 同上 */
+  }
+}
+
+/* ---------------------------------------------------------- 操作日志 ---- */
+
+function parsePatch(raw: unknown): CanvasPatch | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw['id'] !== 'string' || raw['id'] === '') return null;
+  if (!Array.isArray(raw['ops'])) return null;
+  if (typeof raw['summary'] !== 'string') return null;
+  if (typeof raw['createdAt'] !== 'string') return null;
+  if (typeof raw['source'] !== 'string') return null;
+  return clone(raw as unknown as CanvasPatch);
+}
+
+/**
+ * 校验一份存下来的操作日志。
+ *
+ * **和 `parseDoc` 的失败策略相反**：文档坏一条就整份不要（宁可回退到示例，
+ * 也不能把半张画布画出来）；日志是履历，**坏掉一条只丢那一条** ——
+ * 因为有人手改过存储，就让用户看见的整段历史凭空消失，那是更糟的结果。
+ */
+export function parseLog(raw: unknown): CanvasPatch[] | null {
+  if (!Array.isArray(raw)) return null;
+  const patches: CanvasPatch[] = [];
+  for (const item of raw) {
+    const parsed = parsePatch(item);
+    if (parsed !== null) patches.push(parsed);
+  }
+  return patches;
+}
+
+/** 存一份操作日志。和 `saveDoc` 一样不抛异常。 */
+export async function saveLog(backend: DocBackend, patches: readonly CanvasPatch[]): Promise<void> {
+  const clean = parseLog(patches);
+  if (clean === null) return;
+  try {
+    await backend.write(CANVAS_LOG_KEY, clean);
+  } catch {
+    /* 同上：存不下就算了，日志还在内存里 */
+  }
+}
+
+/** 读操作日志。读不到、读坏了 —— 一律给空数组，不报错也不影响画布。 */
+export async function loadLog(backend: DocBackend): Promise<CanvasPatch[]> {
+  let raw: unknown;
+  try {
+    raw = await backend.read(CANVAS_LOG_KEY);
+  } catch {
+    return [];
+  }
+  return parseLog(raw) ?? [];
 }
 
 /* ---------------------------------------------------------- 自动保存 ---- */
@@ -311,14 +374,26 @@ export function attachAutosave(
   const delay = Math.max(0, options.delay ?? DEFAULT_AUTOSAVE_DELAY);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastDoc = store.getDoc();
+  // 日志只比最后一条的 id：id 是自增的，最后一条没变就说明整段没变。
+  // 比长度不够 —— 日志有上限，写满之后长度就定住了。
+  let lastLogId = store.getLog()[store.getLog().length - 1]?.id;
 
   function flush(): void {
     timer = undefined;
     void saveDoc(backend, store.getDoc());
+    // 日志在**落盘时**才比对，不在收到通知时比对：store 是先改文档、
+    // 通知出去、再记日志，所以在监听器里读到的日志比文档慢一拍。
+    const entries = store.getLog();
+    const logId = entries[entries.length - 1]?.id;
+    if (logId === lastLogId) return;
+    lastLogId = logId;
+    void saveLog(backend, entries);
   }
 
   const unsubscribe = store.subscribe(() => {
     const current = store.getDoc();
+    // 只看文档的引用：选中态、视口、操作者变化时文档对象没换，不该触发落盘。
+    // 日志一定伴随一次文档变化（appendLog 紧跟在 setDoc 后面），所以不用单独判。
     if (current === lastDoc) return;
     lastDoc = current;
     if (timer !== undefined) clearTimeout(timer);

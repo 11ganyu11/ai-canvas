@@ -116,6 +116,12 @@ export interface CanvasStoreOptions {
   maxHistory?: number;
   /** 操作日志上限，默认 200。和撤销栈无关：pop 撤销栈不会动日志。 */
   maxLog?: number;
+  /**
+   * 从存储里恢复出来的操作日志。**只进日志，不进撤销栈** ——
+   * 上次会话里那次改动早就撤不回去了，把它塞进撤销栈会让第一次点撤销
+   * 撤掉一个用户根本不记得的操作。
+   */
+  log?: readonly CanvasPatch[];
 }
 
 export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStoreApi {
@@ -127,8 +133,9 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
   let actor: ActorId = options.actor ?? 'user:local';
   const history: CanvasPatch[] = [];
   const maxHistory = Math.max(1, options.maxHistory ?? DEFAULT_MAX_HISTORY);
-  const log: CanvasPatch[] = [];
+  const log: CanvasPatch[] = [...(options.log ?? [])];
   const maxLog = Math.max(1, options.maxLog ?? DEFAULT_MAX_LOG);
+  if (log.length > maxLog) log.splice(0, log.length - maxLog);
   let idSeq = 0;
   let patchSeq = 0;
 

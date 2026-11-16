@@ -6,6 +6,7 @@ import { attachAutosave, clearDoc, type DocBackend } from '../canvas/persistence
 import {
   ELEMENT_SIZE_DEFAULTS,
   type CanvasDoc,
+  type CanvasPatch,
   type CanvasStoreApi,
   type CreateElementSpec,
   type ElementType,
@@ -32,14 +33,18 @@ const ZOOM_STEP = 1.25;
 export interface AppProps {
   backend: DocBackend;
   initialDoc: CanvasDoc;
+  /** 上次会话留下的操作日志。它进的是日志，不是撤销栈。 */
+  initialLog: readonly CanvasPatch[];
   /** 这份画布是从哪儿来的，显示在标题栏上 —— 演示视频里要能一眼看出「刷新还在」。 */
   restoredFrom: 'stored' | 'fallback';
 }
 
-export function App({ backend, initialDoc, restoredFrom }: AppProps) {
+export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps) {
   // store 只建一次。放 useState 的惰性初始化里，别在渲染里直接 createCanvasStore()，
   // 那样每次渲染都会把画布清空重建。
-  const [store] = useState<CanvasStoreApi>(() => createCanvasStore({ doc: initialDoc }));
+  const [store] = useState<CanvasStoreApi>(() =>
+    createCanvasStore({ doc: initialDoc, log: initialLog }),
+  );
   const { doc, selection } = useCanvasState(store);
 
   const shellRef = useRef<HTMLDivElement | null>(null);

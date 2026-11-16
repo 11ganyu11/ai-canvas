@@ -696,3 +696,30 @@ P0 里唯一完全没做的一条：「持久化刷新可恢复」。做完之�
 另外两个类型事实：`ToolDefinition.validate(args, ctx)` 是**两个参数**（测试里也得传 ctx）；
 `ElementMeta` 的 `createdAt` / `updatedAt` 是必填。
 
+
+### v2.5 —— 操作日志跟着画布一起存
+
+浏览器实测发现：`summarize_history` 刷新之后什么都总结不出来 —— 操作日志只在内存里。
+
+| # | 改动 | 为什么 |
+| --- | --- | --- |
+| 42 | `src/canvas/persistence.ts` 新增 `CANVAS_LOG_KEY = 'log:current'` | 日志和文档是两个 key：文档是「现在长什么样」，日志是「怎么变成这样的」 |
+| 43 | 新增 `parseLog` / `saveLog` / `loadLog` | 和 `parseDoc` **失败策略相反**：文档坏一条整份作废（宁可回退示例也不能画半张），日志**坏一条只丢那一条**（履历不该整段消失） |
+| 44 | `clearDoc` 把日志一起清掉 | 「重置画布」之后还留着上次的履历，下次总结会讲一个不存在的画布 |
+| 45 | `attachAutosave` 顺带落盘日志 | 日志只比**最后一条的 id**，不比长度 —— 日志有上限，写满之后长度就定住了 |
+| 46 | `CanvasStoreOptions.log` 新增 | 恢复出来的日志**只进日志、不进撤销栈**：上次那笔早就撤不回去了，塞进撤销栈会让第一次点撤销撤掉一个用户不记得的操作 |
+| 47 | `AppProps.initialLog` + `main.tsx` 读日志 | 装配层改动 |
+
+**一个必须记住的坑：日志要在「落盘时」比对，不能在「收到通知时」比对。**
+store 的写入顺序是 `setDoc`（顺带通知）→ `record(patch)` → `appendLog(patch)`。
+所以在订阅回调里读 `getLog()` 拿到的是**上一拍**的日志 —— 按那个判断「日志变了吗」会得到「没变」，结果画布存了、履历一条都没存。
+改成在 `flush()` 里比对就对了。
+
+**另一个教训（这一轮踩得最疼的）：变异脚本结尾不要写 `git checkout -- <file>`。**
+我为了「跑完恢复原样」在脚本末尾加了一句 `git checkout -- src/canvas/persistence.ts src/canvas/store.ts`，
+它把**还没提交的实现改动一起还原掉了**（脚本内部逐条用内存里的原文恢复是够的）。
+写完实现先 commit，或者让脚本只用内存里的原文恢复，永远不要在这时候碰 git。
+
+测试：`persistence.test.ts` 36 → 54；全量 **896 passed / 27 files**，`tsc` exit 0。
+变异 7/7 全抓住（坏条目整份作废 / parsePatch 不复制 / 不校验 ops / clearDoc 不清日志 /
+自动保存不管日志 / store 忽略 options.log / 恢复的日志进了撤销栈）。
