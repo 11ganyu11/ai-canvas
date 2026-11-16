@@ -1,0 +1,111 @@
+/**
+ * 工具栏图标。
+ *
+ * 都是 14px 的线性图标，颜色跟着 currentColor 走 —— 按钮的文字色改了，
+ * 图标自动跟着改，不用为 hover / disabled 各写一套。
+ *
+ * 单独一个文件是为了 App.tsx 别被几十行 <path> 淹掉。
+ */
+import type { ReactElement, SVGProps } from 'react';
+
+type IconProps = SVGProps<SVGSVGElement>;
+
+function Icon({ children, ...rest }: IconProps): ReactElement {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+      {...rest}
+    >
+      {children}
+    </svg>
+  );
+}
+
+/** 文本：一个「T」。 */
+export function TextIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M3 4h10M8 4v9M6 13h4" />
+    </Icon>
+  );
+}
+
+/** 便签：折角的小方块。 */
+export function NoteIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M3 3h7l3 3v7H3z" />
+      <path d="M10 3v3h3" />
+    </Icon>
+  );
+}
+
+export function RectIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <rect x="2.5" y="4" width="11" height="8" rx="1.5" />
+    </Icon>
+  );
+}
+
+export function EllipseIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <ellipse cx="8" cy="8" rx="5.5" ry="4" />
+    </Icon>
+  );
+}
+
+export function DiamondIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M8 2.5 13.5 8 8 13.5 2.5 8z" />
+    </Icon>
+  );
+}
+
+export function UndoIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M3 8h7a3 3 0 0 1 0 6H7" />
+      <path d="M5.5 5.5 3 8l2.5 2.5" />
+    </Icon>
+  );
+}
+
+export function TrashIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M3 4.5h10M6.5 4.5V3h3v1.5" />
+      <path d="M4.5 4.5 5 13h6l.5-8.5" />
+    </Icon>
+  );
+}
+
+export function RefreshIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M13 8a5 5 0 1 1-1.6-3.7" />
+      <path d="M13 2.5V5h-2.5" />
+    </Icon>
+  );
+}
+
+/** 发送：纸飞机。 */
+export function SendIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M14 2 7 9" />
+      <path d="M14 2 9.5 14 7 9 2 6.5z" />
+    </Icon>
+  );
+}

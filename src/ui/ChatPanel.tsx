@@ -5,6 +5,7 @@ import { createAgentSession, type AgentSession } from '../agent/session';
 import { createDefaultToolRegistry } from '../agent/tools/index';
 import type { CanvasStoreApi } from '../types/canvas';
 import { ModelSettings } from './ModelSettings';
+import { SendIcon } from './icons';
 import { describeExecutionMode, loadExecutionMode, saveExecutionMode } from './execution-mode';
 import { parseInline } from './rich-text';
 import {
@@ -344,6 +345,7 @@ export function ChatPanel({ store }: { store: CanvasStoreApi }) {
           }}
         />
         <button type="button" onClick={send} disabled={busy || input.trim() === ''}>
+          <SendIcon />
           发送
         </button>
       </div>

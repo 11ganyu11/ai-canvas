@@ -11,6 +11,16 @@ import {
   type ElementType,
 } from '../types/canvas';
 import { CanvasView } from './CanvasView';
+import {
+  DiamondIcon,
+  EllipseIcon,
+  NoteIcon,
+  RectIcon,
+  RefreshIcon,
+  TextIcon,
+  TrashIcon,
+  UndoIcon,
+} from './icons';
 import { ChatPanel } from './ChatPanel';
 import { useCanvasState } from './useCanvasState';
 import './styles.css';
@@ -113,19 +123,24 @@ export function App({ backend, initialDoc, restoredFrom }: AppProps) {
       </header>
 
       <div className="toolbar">
-        <button type="button" onClick={() => addElement('text')}>
+        <button type="button" onClick={() => addElement('text')} title="加一段文字">
+          <TextIcon />
           文本
         </button>
-        <button type="button" onClick={() => addElement('note')}>
+        <button type="button" onClick={() => addElement('note')} title="加一张便签">
+          <NoteIcon />
           便签
         </button>
-        <button type="button" onClick={() => addElement('shape', 'rect')}>
+        <button type="button" onClick={() => addElement('shape', 'rect')} title="加一个矩形">
+          <RectIcon />
           矩形
         </button>
-        <button type="button" onClick={() => addElement('shape', 'ellipse')}>
+        <button type="button" onClick={() => addElement('shape', 'ellipse')} title="加一个椭圆">
+          <EllipseIcon />
           椭圆
         </button>
-        <button type="button" onClick={() => addElement('shape', 'diamond')}>
+        <button type="button" onClick={() => addElement('shape', 'diamond')} title="加一个菱形">
+          <DiamondIcon />
           菱形
         </button>
 
@@ -149,6 +164,7 @@ export function App({ backend, initialDoc, restoredFrom }: AppProps) {
           disabled={store.getHistory().length === 0}
           title="撤销最近一次改动"
         >
+          <UndoIcon />
           撤销
         </button>
         <button
@@ -157,7 +173,9 @@ export function App({ backend, initialDoc, restoredFrom }: AppProps) {
             if (selection.length > 0) store.deleteElements(selection, 'user');
           }}
           disabled={selection.length === 0}
+          title="删掉当前选中的元素"
         >
+          <TrashIcon />
           删除选中
         </button>
         <button
@@ -169,6 +187,7 @@ export function App({ backend, initialDoc, restoredFrom }: AppProps) {
           }}
           title="清掉本地保存，重新加载示例画布"
         >
+          <RefreshIcon />
           重置画布
         </button>
       </div>
