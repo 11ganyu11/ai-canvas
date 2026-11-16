@@ -237,6 +237,18 @@ describe('端到端：一句话 → 画布真的变', () => {
     expect(patchesOf(events)[0]!.source).toBe('agent');
   });
 
+  it('工具改画布产生的 patch 带着工具名 —— 刷新之后日志里还说得清是谁干的', async () => {
+    const { session } = harness();
+    const events = await collect(session, '帮我画个流程图');
+    const patches = patchesOf(events);
+
+    expect(patches.length).toBeGreaterThan(0);
+    // toolCallId 只对当次会话有意义，重启之后对话没了就认不出来。
+    // 名字跟着 patch 一起存进 IndexedDB，昨天的日志今天翻出来还认得出。
+    expect(patches.every((patch) => typeof patch.toolName === 'string' && patch.toolName !== '')).toBe(true);
+    expect(patches[0]!.toolName).toBe('创建元素');
+  });
+
   it('新增形状的坐标是 relativeTo 算出来的，不是模型瞎猜的', async () => {
     const { session, store } = harness();
     const events = await collect(session, '帮我画个流程图');

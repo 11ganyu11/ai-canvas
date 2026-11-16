@@ -419,6 +419,14 @@ export interface CanvasPatch {
   actor?: ActorId;
   /** Agent 发起时带上对应的工具调用 id，用于把日志和对话消息串起来。 */
   toolCallId?: string;
+  /**
+   * Agent 发起时带上工具的中文名（「创建元素」「删除元素」…）。
+   *
+   * 和 toolCallId 的区别：id 只对**当次会话**有意义 —— 重启之后对话没了，
+   * 光看 id 谁也不知道那是什么工具干的。名字跟着 patch 一起存进 IndexedDB，
+   * 昨天的日志今天翻出来仍然说得清「这一条是哪个功能干的」。
+   */
+  toolName?: string;
   /** 一句人类可读的摘要，直接给界面和操作日志用。 */
   summary: string;
   createdAt: string;

@@ -252,6 +252,9 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
         // 工具自己填不了 toolCallId（ToolContext 里没有这个字段），由 session 补上 ——
         // 操作日志要靠它把「哪次调用改了画布」连起来。
         result.patch.toolCallId = call.id;
+        // 名字也一起盖上：id 只有本次会话认得，重启之后日志里就只剩一句
+        // 「创建 7 个元素」，看不出那是哪个功能。名字跟着 patch 存下去。
+        result.patch.toolName = registry.get(call.name)?.title ?? call.name;
         s.record.patches.push(result.patch);
       }
       if (view !== undefined) {

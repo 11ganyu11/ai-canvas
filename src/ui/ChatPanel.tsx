@@ -7,10 +7,12 @@ import type { CanvasStoreApi } from '../types/canvas';
 import { ModelSettings } from './ModelSettings';
 import { SendIcon } from './icons';
 import { describeExecutionMode, loadExecutionMode, saveExecutionMode } from './execution-mode';
-import { STEP_LIMIT_CHOICES, describeStepLimit, loadStepLimit, saveStepLimit } from './step-limit';
+import { loadStepLimit, saveStepLimit } from './step-limit';
 import { parseInline } from './rich-text';
+import { MAX_LOG_GROUPS, clockOf, describeGroupBody, detailOf, groupLog, sourceLabel } from './log-groups';
 import {
   createSwitchableRuntime,
+  describeModel,
   loadModelConfig,
   saveModelConfig,
   type ModelConfig,
@@ -33,11 +35,18 @@ const SUGGESTIONS = [
   '这张画布上有什么',
 ];
 
+/**
+ * `turn` 是第几轮对话（每次点发送 +1）。
+ *
+ * 加它是为了让气泡上的问号说得清「这一轮」用了什么：一轮里可能有
+ * 好几段文字和好几个工具卡片，靠相邻关系猜是不可靠的 —— 中间可能
+ * 插了错误提示或者审批卡片。
+ */
 type Block =
-  | { kind: 'user'; id: number; text: string }
-  | { kind: 'agent'; id: number; text: string }
-  | { kind: 'error'; id: number; text: string }
-  | { kind: 'tools'; id: number; calls: ToolCallView[] };
+  | { kind: 'user'; id: number; turn: number; text: string }
+  | { kind: 'agent'; id: number; turn: number; text: string }
+  | { kind: 'error'; id: number; turn: number; text: string }
+  | { kind: 'tools'; id: number; turn: number; calls: ToolCallView[] };
 
 const STATUS_LABEL: Record<ToolCallView['status'], string> = {
   pending_approval: '待确认',
@@ -63,24 +72,24 @@ function renderInline(text: string): ReactNode[] {
   });
 }
 
-function appendAgentText(blocks: Block[], id: number, text: string): Block[] {
+function appendAgentText(blocks: Block[], id: number, turn: number, text: string): Block[] {
   const last = blocks[blocks.length - 1];
-  if (last !== undefined && last.kind === 'agent') {
+  if (last !== undefined && last.kind === 'agent' && last.turn === turn) {
     const copy = blocks.slice();
     copy[copy.length - 1] = { ...last, text: last.text + text };
     return copy;
   }
-  return [...blocks, { kind: 'agent', id, text }];
+  return [...blocks, { kind: 'agent', id, turn, text }];
 }
 
-function upsertCall(blocks: Block[], id: number, view: ToolCallView): Block[] {
+function upsertCall(blocks: Block[], id: number, turn: number, view: ToolCallView): Block[] {
   const last = blocks[blocks.length - 1];
-  if (last !== undefined && last.kind === 'tools') {
+  if (last !== undefined && last.kind === 'tools' && last.turn === turn) {
     const copy = blocks.slice();
-    copy[copy.length - 1] = { kind: 'tools', id: last.id, calls: [...last.calls, view] };
+    copy[copy.length - 1] = { kind: 'tools', id: last.id, turn, calls: [...last.calls, view] };
     return copy;
   }
-  return [...blocks, { kind: 'tools', id, calls: [view] }];
+  return [...blocks, { kind: 'tools', id, turn, calls: [view] }];
 }
 
 function patchCall(blocks: Block[], callId: string, result: ToolResult): Block[] {
@@ -92,7 +101,7 @@ function patchCall(blocks: Block[], callId: string, result: ToolResult): Block[]
       touched = true;
       return { ...call, status: result.ok ? ('succeeded' as const) : ('failed' as const), result };
     });
-    return touched ? { kind: 'tools' as const, id: block.id, calls } : block;
+    return touched ? { kind: 'tools' as const, id: block.id, turn: block.turn, calls } : block;
   });
   return touched ? next : blocks;
 }
@@ -151,6 +160,11 @@ export function ChatPanel({ store, canvasSize }: ChatPanelProps) {
   );
 
   const [execMode, setExecMode] = useState<ExecutionMode>(() => loadExecutionMode());
+  // 第几轮对话。用 ref 不用 state：事件回调里要读到「刚加过 1」的值，
+  // state 在同一批事件里还是旧的。
+  const turnRef = useRef(0);
+  const [explainOpen, setExplainOpen] = useState<readonly number[]>([]);
+  const [expandedGroups, setExpandedGroups] = useState<readonly string[]>([]);
   const [stepLimit, setStepLimit] = useState<number>(() => loadStepLimit());
 
   // 不重建会话：AgentSession 的 mode 和步数上限都是运行时可切的
@@ -184,6 +198,7 @@ export function ChatPanel({ store, canvasSize }: ChatPanelProps) {
   const [doneReason, setDoneReason] = useState<string | null>(null);
 
   async function pump(stream: AsyncIterable<AgentEvent>): Promise<void> {
+    const turn = turnRef.current;
     setBusy(true);
     try {
       for await (const event of stream) {
@@ -195,10 +210,10 @@ export function ChatPanel({ store, canvasSize }: ChatPanelProps) {
             setPlan(event.steps);
             break;
           case 'text_delta':
-            setBlocks((prev) => appendAgentText(prev, (uid += 1), event.text));
+            setBlocks((prev) => appendAgentText(prev, (uid += 1), turn, event.text));
             break;
           case 'tool_call':
-            setBlocks((prev) => upsertCall(prev, (uid += 1), event.view));
+            setBlocks((prev) => upsertCall(prev, (uid += 1), turn, event.view));
             break;
           case 'tool_result':
             setBlocks((prev) => patchCall(prev, event.callId, event.result));
@@ -210,7 +225,7 @@ export function ChatPanel({ store, canvasSize }: ChatPanelProps) {
             setPending(null);
             break;
           case 'error':
-            setBlocks((prev) => [...prev, { kind: 'error', id: (uid += 1), text: event.error.message }]);
+            setBlocks((prev) => [...prev, { kind: 'error', id: (uid += 1), turn, text: event.error.message }]);
             break;
           case 'done':
             setDoneReason(event.reason);
@@ -231,7 +246,9 @@ export function ChatPanel({ store, canvasSize }: ChatPanelProps) {
     setInput('');
     setPlan([]);
     setDoneReason(null);
-    setBlocks((prev) => [...prev, { kind: 'user', id: (uid += 1), text }]);
+    turnRef.current += 1;
+    const turn = turnRef.current;
+    setBlocks((prev) => [...prev, { kind: 'user', id: (uid += 1), turn, text }]);
     void pump(session.send(text));
   }
 
@@ -242,58 +259,97 @@ export function ChatPanel({ store, canvasSize }: ChatPanelProps) {
     void pump(session.resolveApproval(decision));
   }
 
+  function toggleExplain(id: number): void {
+    setExplainOpen((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  }
+
+  function toggleGroup(id: string): void {
+    setExpandedGroups((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  }
+
   // 每次 store 变化都会让这个组件重渲染，所以直接读就是最新的。
   // 读的是 getLog() 而不是 getHistory()：前者只增不减，撤销也会留一条。
   // 读撤销栈的话，点一次撤销，日志里那次改动会跟着消失。
-  const history = store.getLog().slice(-8).reverse();
+  const log = store.getLog();
+
+  // patch 身上只有 toolCallId，工具的中文名在会话这边（Runtime 手里没有注册表）。
+  // 建一张桥表，日志里才说得出「这条是『创建元素』干的」而不只是「改了 5 个元素」。
+  const toolTitles = new Map<string, string>();
+  for (const block of blocks) {
+    if (block.kind !== 'tools') continue;
+    for (const call of block.calls) toolTitles.set(call.callId, call.title);
+  }
+
+  const logGroups = groupLog(log);
+  const recentGroups = logGroups.slice(-MAX_LOG_GROUPS).reverse();
+
+  /**
+   * 气泡上那个问号点开之后的内容：这一轮到底发生了什么。
+   *
+   * 「Agent 回了句话」和「Agent 动了我的画布」是两件事，用户看到气泡时
+   * 分不清刚才那些变化是哪来的。这里把工具调用和它造成的改动对起来 ——
+   * 靠 toolCallId 精确配对，不是靠「大概在这附近」。
+   */
+  function explainFor(turn: number): ReactNode {
+    const calls = blocks.flatMap((block) => (block.kind === 'tools' && block.turn === turn ? block.calls : []));
+    const callIds = new Set(calls.map((call) => call.callId));
+    const touched = log.filter((patch) => patch.toolCallId !== undefined && callIds.has(patch.toolCallId));
+    const elements = new Set<string>();
+    for (const patch of touched) {
+      for (const op of patch.ops) elements.add(op.kind === 'update' ? op.after.id : op.element.id);
+    }
+
+    return (
+      <>
+        <dl className="explain-facts">
+          <dt>模型</dt>
+          <dd>{describeModel(config)}</dd>
+          <dt>执行方式</dt>
+          <dd>{describeExecutionMode(execMode)}</dd>
+          <dt>工具调用</dt>
+          <dd>{calls.length === 0 ? '这一轮没动工具，只是回答' : `${calls.length} 次`}</dd>
+          <dt>画布改动</dt>
+          <dd>
+            {touched.length === 0
+              ? '没有改动画布'
+              : `${touched.length} 条记录，共影响 ${elements.size} 个元素`}
+          </dd>
+        </dl>
+
+        {calls.length > 0 && (
+          <ul className="explain-tools">
+            {calls.map((call) => (
+              <li key={call.callId}>
+                <strong>{call.title}</strong>
+                <span className="muted"> · {STATUS_LABEL[call.status]}</span>
+                {call.result !== undefined && <div className="muted small">{call.result.message}</div>}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <p className="muted small">
+          Agent 只能通过上面这些工具改画布，每个工具都会返回一条可撤销的改动记录；
+          改坏了点「撤销」就能退回去。
+        </p>
+      </>
+    );
+  }
 
   return (
     <section className="panel-section chat">
       <h2>对话</h2>
 
-      <ModelSettings config={config} onSave={applyConfig} />
-
-      {/* 执行方式开关。放在这里而不是塞进「模型设置」里：
-          换模型和「Agent 能不能直接改我的画布」是两件事，风险等级也不一样。 */}
-      <div className="exec-bar">
-        <span className="muted">执行方式</span>
-        <div className="exec-switch" role="group" aria-label="执行方式">
-          {(['auto_with_rollback', 'plan_then_execute'] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              className={execMode === mode ? 'exec-btn active' : 'exec-btn'}
-              aria-pressed={execMode === mode}
-              onClick={() => applyExecMode(mode)}
-            >
-              {mode === 'auto_with_rollback' ? '自动执行' : '先确认'}
-            </button>
-          ))}
-        </div>
-        <span className="exec-hint muted">{describeExecutionMode(execMode)}</span>
-      </div>
-
-      {/* 步数上限。它调的是成本不是权限，所以和执行方式分开写：
-          用户想「更小心」时会点「先确认」，想「一次做完」时会调大这个数。 */}
-      <div className="exec-bar">
-        <label className="step-field">
-          <span className="muted">单轮上限</span>
-          <select
-            aria-label="单轮工具调用上限"
-            value={stepLimit}
-            onChange={(event) => applyStepLimit(Number(event.target.value))}
-          >
-            {STEP_LIMIT_CHOICES.map((steps) => (
-              <option key={steps} value={steps}>
-                {describeStepLimit(steps)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <span className="exec-hint muted">
-          一步 = 一次工具调用。复杂流程图可能要几十步，画不完就调大一点。
-        </span>
-      </div>
+      {/* 模型、执行方式、单轮上限放在一起 —— 都是「这台机器怎么跑 Agent」的设定，
+          摊在对话栏里占三行会把消息挤得没地方。收起那一行仍然写着当前值。 */}
+      <ModelSettings
+        config={config}
+        onSave={applyConfig}
+        execMode={execMode}
+        onExecMode={applyExecMode}
+        stepLimit={stepLimit}
+        onStepLimit={applyStepLimit}
+      />
 
       <div className="chat-log">
         {blocks.length === 0 && (
@@ -338,9 +394,30 @@ export function ChatPanel({ store, canvasSize }: ChatPanelProps) {
               </div>
             );
           }
+          if (block.kind === 'agent') {
+            const open = explainOpen.includes(block.id);
+            return (
+              <div className="bubble-wrap" key={block.id}>
+                <div className="bubble is-agent">
+                  {renderInline(block.text)}
+                  <button
+                    type="button"
+                    className="explain-toggle"
+                    aria-expanded={open}
+                    title="这一轮 Agent 具体做了什么"
+                    aria-label="这一轮 Agent 具体做了什么"
+                    onClick={() => toggleExplain(block.id)}
+                  >
+                    ?
+                  </button>
+                </div>
+                {open && <div className="explain-box">{explainFor(block.turn)}</div>}
+              </div>
+            );
+          }
           return (
             <div className={`bubble is-${block.kind}`} key={block.id}>
-              {block.kind === 'agent' ? renderInline(block.text) : block.text}
+              {block.text}
             </div>
           );
         })}
@@ -404,17 +481,58 @@ export function ChatPanel({ store, canvasSize }: ChatPanelProps) {
         </button>
       </div>
 
-      <h2 className="log-title">操作日志</h2>
-      {history.length === 0 ? (
+      <h2 className="log-title">
+        操作日志
+        {logGroups.length > 0 && <span className="muted small">最近 {recentGroups.length} / {logGroups.length} 段</span>}
+      </h2>
+      {recentGroups.length === 0 ? (
         <p className="muted">还没有改动</p>
       ) : (
         <ul className="log-list">
-          {history.map((patch) => (
-            <li key={patch.id}>
-              <span className={`log-source is-${patch.source}`}>{patch.source === 'agent' ? 'Agent' : '用户'}</span>
-              <span className="log-summary">{patch.summary}</span>
-            </li>
-          ))}
+          {recentGroups.map((group) => {
+            const open = expandedGroups.includes(group.id);
+            return (
+              <li className={`log-group is-${group.source}`} key={group.id}>
+                {/* 连着的一类改动折成一段。用户拖一下要挪三个框是三条 patch，
+                    一条条铺出来十几行之后就没人看得下去了。 */}
+                <button
+                  type="button"
+                  className="log-group-head"
+                  aria-expanded={open}
+                  onClick={() => toggleGroup(group.id)}
+                >
+                  <span className="log-caret" aria-hidden="true">
+                    {open ? '▾' : '▸'}
+                  </span>
+                  <span className={`log-source is-${group.source}`}>{sourceLabel(group.source)}</span>
+                  <span className="log-summary">{describeGroupBody(group)}</span>
+                </button>
+
+                {open && (
+                  <ul className="log-entries">
+                    {[...group.entries].reverse().map((patch) => {
+                      // 先信 patch 自带的名字（它是持久化的，刷新后还在）；
+                      // 老数据没有这个字段时才回退到本次会话的工具卡片。
+                      const tool =
+                        patch.toolName ??
+                        (patch.toolCallId === undefined ? undefined : toolTitles.get(patch.toolCallId));
+                      const { detail } = detailOf(patch);
+                      return (
+                        <li key={patch.id}>
+                          <div className="log-line">
+                            {tool !== undefined && <strong className="log-tool">{tool}</strong>}
+                            <span>{patch.summary}</span>
+                          </div>
+                          {detail !== '' && <div className="muted small">{detail}</div>}
+                          <div className="muted small">{clockOf(patch.createdAt)}</div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>

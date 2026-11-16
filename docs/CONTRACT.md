@@ -877,3 +877,80 @@ const contentHeight = Math.max(Math.ceil(range.getBoundingClientRect().height + 
 **测试**：新建 `marquee.test.ts` 16 个、`resize.test.ts` 20 个、`text-fit.test.ts` 8 个；`tool-mode.test.ts` 22 → 32；`connector-path.test.ts` 27 → 35；`builder.test.ts` 44 → 48；`update-elements.test.ts` 里拿 `'triangle'` 当非法形状的那条改成 `'star'`。全量 **1005 passed / 32 files**，`tsc` exit 0，`npm run build` 通过。
 
 **「重置画布」不用 `window.confirm` 了。** 原生弹窗会把整个标签页卡住 —— 弹窗没被点掉之前页面完全不响应任何事件（自动化点它会直接超时，实测过两次）。改成自己画的两拍确认：第一下变成红色的「确定重置？」，3 秒没人理就自己收回去，第二下才真的清空。好处不只是好看：**一次不可撤销的操作，问一句的成本是两次点击，而卡住整个页面不是**。
+
+---
+
+## §8 v2.10 · 操作日志分组折叠 / 气泡问号 / 设置合并（第 71–76 条）
+
+用户提的三件事：**日志要能展开看详细**（连续同类合并）、**对话里加个问号解释一下**、**执行方式和单轮上限并进模型设置**。
+
+### 第 71 条 · `CanvasPatch.toolName?: string` —— 让「用了什么功能」刷新之后还认得出来
+
+日志里「这条是哪个工具干的」，本来靠 `patch.toolCallId` 去会话的工具卡片里查。**但对话不持久化** —— 刷新之后所有历史条目都丢了工具名，同一份日志里有些有标签有些没有，看着就是坏的。
+
+修法零工具层改动：`session.ts` 里已经有一处替工具补 `toolCallId` 的地方（工具自己填不了，`ToolContext` 里没这个字段），在那里顺手加一行
+
+```ts
+result.patch.toolName = registry.get(call.name)?.title ?? call.name;
+```
+
+`persistence.ts` 的 `parsePatch` 是整体 clone 过去的，新字段自动跟着存。UI 读的时候先信 `patch.toolName`，老数据没有才回退到本次会话的 `toolTitles` 表。
+
+**实测证据**：`window.location.reload()` 之后 `bubbles: 0`（对话是内存的，正常），但 `.log-tool` 标签仍然是「创建元素」。
+
+### 第 72 条 · 日志分组是纯函数，和界面无关
+
+`src/ui/log-groups.ts` 只做一件事：把 `CanvasPatch[]` 折成 `LogGroup[]`。**只合并连着的同类 `source`** —— 中间夹一条别的就断开；`system`（撤销）单独成组，不并进相邻的 Agent 组。分组的 `id` 用第一条的 patch.id（React key 要稳定）。函数**不改传入数组**（测试专门断言 `JSON.stringify` 不变）。
+
+`describeGroupBody(group)` 返回的文案**不含来源** —— 左边已经有个小标，重复写会变成「Agent Agent · 2 次改动」，看着像渲染坏了。
+
+`detailOf(patch)` 把 add / remove / update 三种 op 的 id 分别列出来，同类超过 6 个写「等 N 个」。没有 op 时 `detail` 是空串，而不是「0 个」——「0 个」看起来像出了错。
+
+### 第 73 条 · 气泡的 `?` 按「第几轮」配对，不靠相邻关系猜
+
+`Block` 的每个变体都带 `turn: number`。一轮里可能有好几段文字和好几个工具卡片，中间还可能插错误提示或审批卡片，**靠相邻关系推断「这几条是同一轮的」不可靠**。
+
+`turnRef.current += 1` 用 **ref 不用 state**：事件回调里要读到「刚加过 1」的值，而 state 在同一批事件里还是旧的。
+
+`explainFor(turn)` 收集这一轮的所有工具调用，再用 `toolCallId` **精确配对**出这一轮造成的 patch，算出影响的元素数。文案里那句「Agent 只能通过上面这些工具改画布，每个工具都会返回一条可撤销的改动记录」是有用的 —— 它把「它凭什么能改我的画布」这个问题当场回答了。
+
+### 第 74 条 · 设置合并：安全的开关要一直看得见
+
+「执行方式」和「单轮上限」搬进 `ModelSettings` 之后，**收起那一行仍然把当前值写出来**（`自动执行 · 10 步`）。收起来不等于藏起来 ——「现在是自动执行还是先确认」是安全相关的，用户得随时能瞥见。
+
+这两个控件**即时生效**，不进 `draft`、不走「保存」：它们不需要重建会话（`setMode` / `setMaxToolSteps` 都是运行时可切的），走保存反而让人觉得「没保存就不算数」。
+
+用 `30 步` 而不是「最多 30 步」：360px 的侧栏里多两个字就会被截成「最多 10…」。
+
+### 第 75 条 · 嵌套 li 的样式要显式覆盖
+
+`.log-list li { display: flex; align-items: baseline }` 是给「一行一条」写的。分组之后外层 `<li>` 里装的是「表头 + 明细」两坨，不覆盖就会并排挤在一起，明细里每条也会被拉成一行横排（第一版截图就是歪歪扭扭的多列）。
+
+加两条覆盖：`.log-list > .log-group { display: block; align-items: stretch; gap: 0 }` 和 `.log-entries > li { display: block; padding: 0; border: none; border-radius: 0; background: transparent }`。
+
+**教训：给一个已经存在的列表加一层 wrapper 时，先去读那个列表的 `li` 规则** —— `flex` 会沿着 DOM 树往下传，而它本来只打算管一层。
+
+### 第 76 条 · ⚠️ `flex: 1` 是 `flex: 1 1 0%`，侧栏内容一多就会把聊天记录压成 0 高
+
+`.chat` 原来是 `flex: 1`。侧栏里内容一多（把日志展开），剩余空间变成负数，它就按「基准 0」被压到 0 高 —— **消息还在 DOM 里，`bubbles: 2`，但一条也看不见**。实测 `.chat-log` 的 `clientHeight: 0`，`scrollHeight: 727`。
+
+改成 `.chat { flex: 1 1 auto; min-height: 260px }` + `.chat-log { flex: 1 1 auto; min-height: 120px; max-height: 40vh }`：可以让位给下面的日志，但有下限；聊天记录自己有滚动条，不会把整个侧栏撑成一根长条。
+
+**教训：写 `flex: 1` 之前先问「这个容器的高度是确定的吗，里面的内容会不会超过它」。** 会的话，`min-height` 不是可选项。
+
+### 测试与验证
+
+新增 `src/ui/log-groups.test.ts` 20 个；`session.test.ts` 加 1 条（patch 带工具名）。全量 **1026 passed / 33 files**，`tsc` exit 0。
+
+浏览器实测（真模型）：
+
+| 看什么 | 结果 |
+| --- | --- |
+| 设置条（收起） | `模型：deepseek-v4-flash  自动执行 · 10 步  设置` |
+| 对话栏里还有没有 exec-bar | `.chat > .exec-bar` 数量 **0** |
+| 展开设置 | 模型 / API Key / Base URL / 执行方式 / 单轮上限 |
+| 一轮之后的问号 | 每个 agent 气泡一个（2 个） |
+| 展开问号 | `模型 deepseek-v4-flash`、`执行方式 自动执行（随时可撤销）`、`工具调用 1 次`、`画布改动 没有改动画布` + 工具列表 |
+| 日志组表头 | `▾ Agent 4 次改动 · 12:20` |
+| 展开日志组 | `修改元素 / 更新 1 个元素：1 个图形 / 更新 s-1 / 12:20` |
+| **刷新之后** | 对话清空（内存），但日志从 IndexedDB 恢复，`.log-tool` 仍是「创建元素」 |
