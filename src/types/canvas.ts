@@ -537,6 +537,8 @@ export interface CreateElementSpec {
   text?: string;
   shape?: ShapeElement['shape'];
   label?: string;
+  /** 只对 text 有意义。见 `TextElement.autoSize`；复制一个文本时要一起带过去。 */
+  autoSize?: boolean;
 
   /* 连线端点 */
   from?: EndpointSpec;

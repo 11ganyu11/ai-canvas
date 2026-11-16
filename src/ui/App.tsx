@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import { createCanvasStore } from '../canvas/store';
 import { actorIdFor, loadActorName, saveActorName } from './identity';
+import { buildMenu, clampMenuPosition, selectionAfterContextMenu, type MenuItem } from './context-menu';
+import { duplicateSpecs, reorderZ, zSpecs } from '../canvas/element-ops';
 import { screenToWorld, zoomAt } from '../canvas/viewport';
 import { findFreeSpot } from '../canvas/placement';
 import { edgeAnchors } from '../canvas/connector-path';
@@ -47,6 +49,11 @@ import {
 import { ChatPanel } from './ChatPanel';
 import { useCanvasState } from './useCanvasState';
 import './styles.css';
+
+/* 右键菜单的估算尺寸。真实值在挂上去之后由 `menuRef` 量，这里只是第一帧的兜底。 */
+const MENU_WIDTH = 208;
+const MENU_ROW_HEIGHT = 38;
+const MENU_PADDING = 16;
 
 
 const ZOOM_STEP = 1.25;
@@ -116,10 +123,128 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   // 会莫名其妙带着一个上一轮的起点。
   const [connectFrom, setConnectFrom] = useState<ElementId | null>(null);
 
+  // 右键菜单。`origin` 是相对画布容器的坐标（不是 client 坐标）——
+  // 菜单是画布的子元素，跟着画布走才不会错位。
+  // 位置在渲染时才夹一次（`clampMenuPosition`），因为那要用到真实的容器尺寸。
+  const [menu, setMenu] = useState<{
+    origin: { x: number; y: number };
+    size: { width: number; height: number };
+    items: MenuItem[];
+  } | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  // 菜单里点了「编辑文字」之后递给 CanvasView 的目标，它接手后回调清空。
+  const [editTarget, setEditTarget] = useState<ElementId | null>(null);
+
   function pickTool(mode: ToolMode): void {
     saveToolMode(mode);
     setTool(mode);
     if (mode !== 'connect') setConnectFrom(null);
+  }
+
+  /**
+   * 右键菜单。`clickedId` 是 null 表示点在空白处。
+   *
+   * **先按 `selectionAfterContextMenu` 把选中定下来，再生成菜单** ——
+   * 顺序反过来的话，菜单里「删除」针对的还是上一次的选中，
+   * 用户右键点一个没选中的元素再点删除，删掉的是别的东西。
+   */
+  function openMenu(clickedId: ElementId | null, at: { x: number; y: number }): void {
+    const next = selectionAfterContextMenu(store.getSelection(), clickedId);
+    if (next.join('\u0000') !== store.getSelection().join('\u0000')) store.setSelection(next);
+
+    const targets = next
+      .map((id) => store.getElement(id))
+      .filter((el): el is NonNullable<typeof el> => el !== undefined);
+    const proposed = buildMenu({
+      targets,
+      elementCount: store.listElements().length,
+      canUndo: store.getHistory().length > 0,
+    });
+
+    const rect = shellRef.current?.getBoundingClientRect();
+    const origin = rect === undefined ? at : { x: at.x - rect.left, y: at.y - rect.top };
+    // 菜单还没渲染出来，尺寸只能估。提示文字常常换行，估得偏小 ——
+    // 所以挂上去之后有一个 layout effect 会用真实尺寸再夹一次。
+    const size = { width: MENU_WIDTH, height: proposed.length * MENU_ROW_HEIGHT + MENU_PADDING };
+    setMenu({ origin, size, items: proposed });
+  }
+
+  function closeMenu(): void {
+    setMenu(null);
+  }
+
+  /**
+   * 菜单挂上去之后，用真实尺寸把位置再夹一次。
+   *
+   * 为什么不能一次算准：菜单还没渲染出来，宽度只能按 208 估、每行高度只能按 38 估。
+   * 变灰的项会多带一行「为什么点不了」，那行字在 208px 里常常折成两行 ——
+   * 于是实际比估计的高几十像素，原本贴着下边缘的菜单就会露出画布外面。
+   *
+   * 用 `useLayoutEffect` 而不是 `useEffect`：它在浏览器绘制前跑，
+   * 所以不会看到菜单先跳一下再回位。
+   */
+  useLayoutEffect(() => {
+    const node = menuRef.current;
+    const shell = shellRef.current;
+    if (menu === null || node === null || shell === null) return;
+    const box = shell.getBoundingClientRect();
+    const measured = { width: node.offsetWidth, height: node.offsetHeight };
+    if (Math.abs(measured.width - menu.size.width) < 2 && Math.abs(measured.height - menu.size.height) < 2) return;
+    if (menu.size.width >= box.width || menu.size.height >= box.height) return; // 本来就没地方放，不用再算
+    setMenu({ ...menu, size: measured });
+  }, [menu, size]);
+
+  // 菜单位置在渲染时才算：`clampMenuPosition` 要用真实的容器尺寸，
+  // 而容器尺寸在 ResizeObserver 里（`size`）。
+  const menuAt = menu === null ? null : clampMenuPosition(menu.origin, menu.size, size);
+
+  function runMenuAction(item: MenuItem): void {
+    if (item.disabled) return;
+    const ids = store.getSelection();
+    closeMenu();
+
+    switch (item.id) {
+      case 'edit-text': {
+        const only = ids[0];
+        if (only !== undefined) setEditTarget(only);
+        break;
+      }
+      case 'connect': {
+        const only = ids[0];
+        if (only !== undefined) {
+          pickTool('connect');
+          setConnectFrom(only);
+        }
+        break;
+      }
+      case 'duplicate': {
+        const originals = ids
+          .map((id) => store.getElement(id))
+          .filter((el): el is NonNullable<typeof el> => el !== undefined);
+        if (originals.length === 0) break;
+        const patch = store.createElements(duplicateSpecs(originals), 'user');
+        // 复制完选中落在新的一份上：接着拖走或者接着复制都顺手。
+        const added: ElementId[] = [];
+        for (const op of patch.ops) if (op.kind === 'add') added.push(op.element.id);
+        store.setSelection(added);
+        break;
+      }
+      case 'bring-front':
+      case 'send-back': {
+        const changes = reorderZ(store.listElements(), ids, item.id === 'bring-front' ? 'front' : 'back');
+        if (changes.length > 0) store.updateElements(zSpecs(changes), 'user');
+        break;
+      }
+      case 'delete':
+        if (ids.length > 0) store.deleteElements(ids, 'user');
+        break;
+      case 'select-all':
+        store.setSelection(store.listElements().map((el) => el.id));
+        break;
+      case 'undo':
+        store.undo();
+        break;
+    }
   }
 
   /**
@@ -176,6 +301,12 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
         return;
       }
       if (event.key === 'Escape') {
+        // 菜单开在最上面，Esc 先关它。不然按 Esc 是「工具切回选择」，
+        // 菜单还杵在那儿，看着像没反应。
+        if (menu !== null) {
+          setMenu(null);
+          return;
+        }
         // 连线选了一半时 Esc 应该是「放掉起点」，不是「把整个模式切回选择」——
         // 后者会让用户以为 Esc 把连线模式整个退掉了。
         if (connectFrom !== null) {
@@ -192,7 +323,25 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [connectFrom]);
+  }, [connectFrom, menu]);
+
+  // 点别处、或者滚轮缩放，都把菜单收掉。用 capture 阶段监听 window：
+  // 画布里的元素会 stopPropagation，冒泡阶段收不到那些点。
+  useEffect(() => {
+    if (menu === null) return;
+    const onDown = (event: PointerEvent): void => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('.context-menu') !== null) return;
+      setMenu(null);
+    };
+    const onWheel = (): void => setMenu(null);
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('wheel', onWheel, true);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('wheel', onWheel, true);
+    };
+  }, [menu]);
 
   useEffect(() => {
     const node = shellRef.current;
@@ -424,9 +573,37 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
             onConnectPick={connectPick}
             connectFrom={connectFrom}
             onConnectCancel={() => setConnectFrom(null)}
+            onContextElement={openMenu}
+            onContextBlank={(at) => openMenu(null, at)}
+            editTarget={editTarget}
+            onEditStarted={() => setEditTarget(null)}
           />
+          {menu !== null && (
+            <div
+              ref={menuRef}
+              className="context-menu"
+              role="menu"
+              style={{ left: menuAt?.x ?? 0, top: menuAt?.y ?? 0 }}
+              onContextMenu={(event) => event.preventDefault()}
+            >
+              {menu.items.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="menuitem"
+                  className={`context-item${item.danger === true ? ' is-danger' : ''}`}
+                  disabled={item.disabled}
+                  title={item.hint}
+                  onClick={() => runMenuAction(item)}
+                >
+                  <span className="context-label">{item.label}</span>
+                  {item.hint !== undefined && <span className="context-hint">{item.hint}</span>}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="canvas-hint">
-            拖动空白处框选 · 滚轮缩放 · 双击元素改文字 · Shift 点击多选
+            拖动空白处框选 · 滚轮缩放 · 双击元素改文字 · 右键更多操作 · Shift 点击多选
           </div>
         </div>
 

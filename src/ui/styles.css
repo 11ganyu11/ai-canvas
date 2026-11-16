@@ -1582,3 +1582,63 @@ button.ghost:hover:not(:disabled) {
 .field .exec-switch {
   margin-bottom: 4px;
 }
+
+/* ---------- 右键菜单 ---------- */
+/**
+ * 菜单用绝对定位挂在 `.canvas-shell` 里（那一条已经有 `position: relative`），
+ * 坐标由 App 的 `clampMenuPosition` 算好，所以这里只管长相。
+ *
+ * 每一项都是两行：上面是动作名，下面是「为什么现在点不了」。
+ * 变灰的项不删掉而是留着并显示理由 —— 菜单项跟着状态跳来跳去
+ * 比灰着难用得多（用户第二次右键闭眼点「删除」的位置，跳走的可能是「撤销」）。
+ */
+.context-menu {
+  position: absolute;
+  z-index: 30;
+  min-width: 208px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.context-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: none;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.context-item:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+
+.context-item:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+/* 红色在这个界面上只出现过两次：重置画布，和菜单里的删除。
+   两处都是不可撤销的操作，配色一致才算「同一个意思用同一个颜色」。 */
+.context-item.is-danger:not(:disabled) {
+  color: var(--danger);
+}
+
+.context-label {
+  font-size: 13px;
+}
+
+.context-hint {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.3;
+}

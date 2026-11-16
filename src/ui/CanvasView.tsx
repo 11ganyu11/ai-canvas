@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from 'react';
@@ -15,6 +16,7 @@ import { screenToWorld, zoomAt } from '../canvas/viewport';
 import {
   endpointPoint,
   isConnector,
+  isGeometric,
   type CanvasElement,
   type CanvasStoreApi,
   type ElementId,
@@ -42,6 +44,20 @@ interface CanvasViewProps {
   connectFrom?: ElementId | null;
   /** 连线中途点了空白处 —— 放掉已经选好的起点。 */
   onConnectCancel?: () => void;
+  /**
+   * 右键点了一个元素。视图只回答「点了谁、点在屏幕哪儿」，
+   * 「要不要顺手选中它、菜单里放什么」由 App 决定。
+   */
+  onContextElement?: (id: ElementId, at: { x: number; y: number }) => void;
+  /** 右键点在空白处（或者连线之间的空隙）。 */
+  onContextBlank?: (at: { x: number; y: number }) => void;
+  /**
+   * 菜单里选了「编辑文字」时由 App 递进来。视图看到它就把那个元素切进编辑态，
+   * 然后立刻用 onEditStarted 报告「已经进去了」—— App 那边把它清掉，
+   * 否则下次再点同一个元素（值没变）就不会有反应。
+   */
+  editTarget?: ElementId | null;
+  onEditStarted?: () => void;
 }
 
 interface DragState {
@@ -145,6 +161,10 @@ export function CanvasView({
   onConnectPick,
   connectFrom = null,
   onConnectCancel,
+  onContextElement,
+  onContextBlank,
+  editTarget,
+  onEditStarted,
 }: CanvasViewProps) {
   const { doc, selection } = useCanvasState(store);
   const viewport = doc.viewport;
@@ -155,6 +175,14 @@ export function CanvasView({
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
   const [resize, setResize] = useState<ResizeState | null>(null);
   const [editing, setEditing] = useState<ElementId | null>(null);
+
+  // 菜单递进来的「编辑文字」。连线没有可编辑的文字，所以这里挡一道。
+  useEffect(() => {
+    if (editTarget === null || editTarget === undefined) return;
+    const target = store.getElement(editTarget);
+    if (target !== undefined && isGeometric(target)) setEditing(editTarget);
+    onEditStarted?.();
+  }, [editTarget, store, onEditStarted]);
 
   // 滚轮缩放必须用原生监听器：React 的 onWheel 是被动的，preventDefault() 不生效，
   // 结果就是缩放的同时页面还在滚。
@@ -284,6 +312,17 @@ export function CanvasView({
     // 一格都没动就别产生 patch —— 否则撤销栈里全是「什么都没发生」。
     if (x === drag.originX && y === drag.originY) return;
     store.updateElements([{ id: drag.id, patch: { x, y } }], 'user');
+  }
+
+  /**
+   * 右键。**一定要 preventDefault** —— 不然浏览器自己的菜单会盖在我们的上面，
+   * 用户看到的是「复制图片地址」而不是「删除」。
+   */
+  function contextAt(event: ReactMouseEvent<Element>, id: ElementId | null): void {
+    if (editing !== null) return;
+    event.preventDefault();
+    if (id === null) onContextBlank?.({ x: event.clientX, y: event.clientY });
+    else onContextElement?.(id, { x: event.clientX, y: event.clientY });
   }
 
   function beginPan(event: ReactPointerEvent<HTMLDivElement>): void {
@@ -508,6 +547,7 @@ export function CanvasView({
       onPointerMove={movePan}
       onPointerUp={endPan}
       onPointerCancel={endPan}
+      onContextMenu={(event) => contextAt(event, null)}
       onDoubleClick={handleDoubleClick}
     >
       <div className="cv-world" style={worldStyle}>
@@ -527,6 +567,10 @@ export function CanvasView({
                     // 放置模式下不抢这一下：用户指的是「在这里放东西」，
                     // stopPropagation 会让容器收不到，点了没反应。
                     if (mode === 'select') selectElement(event, connector.id);
+                  }}
+                  onContextMenu={(event) => {
+                    event.stopPropagation();
+                    contextAt(event, connector.id);
                   }}
                 />
                 <path
@@ -599,6 +643,10 @@ export function CanvasView({
               onPointerMove={moveDrag}
               onPointerUp={endDrag}
               onPointerCancel={endDrag}
+              onContextMenu={(event) => {
+                event.stopPropagation();
+                contextAt(event, el.id);
+              }}
               onDoubleClick={(event) => {
                 event.stopPropagation();
                 setEditing(el.id);
