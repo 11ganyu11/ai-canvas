@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { createCanvasStore } from '../canvas/store';
 import { screenToWorld, zoomAt } from '../canvas/viewport';
 import { findFreeSpot } from '../canvas/placement';
@@ -9,12 +9,13 @@ import {
   type CanvasPatch,
   type CanvasStoreApi,
   type CreateElementSpec,
-  type ElementType,
 } from '../types/canvas';
 import { CanvasView } from './CanvasView';
 import {
+  CursorIcon,
   DiamondIcon,
   EllipseIcon,
+  HandIcon,
   NoteIcon,
   RectIcon,
   RefreshIcon,
@@ -22,13 +23,34 @@ import {
   TrashIcon,
   UndoIcon,
 } from './icons';
+import {
+  DEFAULT_TOOL_MODE,
+  TOOL_LABELS,
+  TOOL_SHORTCUTS,
+  describeToolMode,
+  loadToolMode,
+  modeForShortcut,
+  saveToolMode,
+  type ToolMode,
+} from './tool-mode';
 import { ChatPanel } from './ChatPanel';
 import { useCanvasState } from './useCanvasState';
 import './styles.css';
 
-type ShapeKind = 'rect' | 'ellipse' | 'diamond';
 
 const ZOOM_STEP = 1.25;
+
+/** 会新建元素的那些模式，按工具栏上的顺序。 */
+const CREATE_TOOLS = ['text', 'note', 'rect', 'ellipse', 'diamond'] as const;
+
+/** 图标跟模式走。写成表而不是一堆内联 if，加一个模式只用改两行。 */
+const TOOL_ICONS: Record<(typeof CREATE_TOOLS)[number], ReactElement> = {
+  text: <TextIcon />,
+  note: <NoteIcon />,
+  rect: <RectIcon />,
+  ellipse: <EllipseIcon />,
+  diamond: <DiamondIcon />,
+};
 
 export interface AppProps {
   backend: DocBackend;
@@ -50,6 +72,36 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   const shellRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
   const [saved, setSaved] = useState(false);
+  // 鼠标现在干什么。存起来是为了刷新之后还在 —— 演示时切到「平移」再刷新，
+  // 回来看见又变回「选择」会以为设置没生效。
+  const [tool, setTool] = useState<ToolMode>(() => loadToolMode());
+
+  function pickTool(mode: ToolMode): void {
+    saveToolMode(mode);
+    setTool(mode);
+  }
+
+  // 快捷键：V/H/T/N/R/O/D 切模式，Esc 回选择。
+  // 输入框里打字时一律不拦 —— 否则在便签里打一个 v 就被拽走了。
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent): void {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target !== null && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/u.test(target.tagName))) {
+        return;
+      }
+      if (event.key === 'Escape') {
+        pickTool(DEFAULT_TOOL_MODE);
+        return;
+      }
+      const mode = modeForShortcut(event.key);
+      if (mode === null) return;
+      event.preventDefault();
+      pickTool(mode);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     const node = shellRef.current;
@@ -80,21 +132,15 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
 
   const centerScreen = { x: size.width / 2, y: size.height / 2 };
 
-  function addElement(type: ElementType, shape?: ShapeKind): void {
-    const center = screenToWorld(centerScreen, doc.viewport);
-    const box = ELEMENT_SIZE_DEFAULTS[type];
-    // 落在视口正中附近，省得用户建完还得满画布找。
-    // 用 findFreeSpot 而不是直接写中心：连点三次矩形/椭圆/菱形会精确重叠，
-    // 用户只看得见最上面那个，会以为按钮坏了。
-    const at = findFreeSpot(box, center, doc.elements);
-
-    const spec: CreateElementSpec =
-      type === 'text'
-        ? { type: 'text', text: '双击编辑文字', ...at }
-        : type === 'note'
-          ? { type: 'note', text: '双击编辑便签', ...at }
-          : { type: 'shape', shape: shape ?? 'rect', text: '形状', ...at };
-
+  /**
+   * 双击画布空白处：就地放一张便签（Excalidraw / Miro 的习惯）。
+   *
+   * 位置还是过一遍 findFreeSpot —— 双击的地方可能正好压着别的元素，
+   * 直接落上去会把它盖住，用户只会觉得「双击没反应」。
+   */
+  function quickAddNote(world: { x: number; y: number }): void {
+    const at = findFreeSpot(ELEMENT_SIZE_DEFAULTS.note, world, doc.elements);
+    const spec: CreateElementSpec = { type: 'note', text: '双击编辑便签', ...at };
     store.createElements([spec], 'user');
   }
 
@@ -128,28 +174,47 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
       </header>
 
       <div className="toolbar">
-        {/* 新建元素这五个是一组：给它们一个共同的底，一眼看出是同类操作 */}
-        <div className="tool-set">
-          <button type="button" onClick={() => addElement('text')} title="加一段文字">
-            <TextIcon />
-            文本
+        {/* 鼠标模式：选择 / 平移。这两个不新建元素，改的是「拖动会发生什么」。 */}
+        <div className="tool-set" role="group" aria-label="鼠标模式">
+          <button
+            type="button"
+            className={tool === 'select' ? 'active' : undefined}
+            aria-pressed={tool === 'select'}
+            onClick={() => pickTool('select')}
+            title={`选择和移动（${TOOL_SHORTCUTS.select.toUpperCase()}）`}
+          >
+            <CursorIcon />
+            选择
           </button>
-          <button type="button" onClick={() => addElement('note')} title="加一张便签">
-            <NoteIcon />
-            便签
+          <button
+            type="button"
+            className={tool === 'pan' ? 'active' : undefined}
+            aria-pressed={tool === 'pan'}
+            onClick={() => pickTool('pan')}
+            title={`平移画布（${TOOL_SHORTCUTS.pan.toUpperCase()}）`}
+          >
+            <HandIcon />
+            平移
           </button>
-          <button type="button" onClick={() => addElement('shape', 'rect')} title="加一个矩形">
-            <RectIcon />
-            矩形
-          </button>
-          <button type="button" onClick={() => addElement('shape', 'ellipse')} title="加一个椭圆">
-            <EllipseIcon />
-            椭圆
-          </button>
-          <button type="button" onClick={() => addElement('shape', 'diamond')} title="加一个菱形">
-            <DiamondIcon />
-            菱形
-          </button>
+        </div>
+
+        <span className="toolbar-divider" />
+
+        {/* 放置模式这五个是一组：选中之后去画布上点一下，东西落在你点的地方。 */}
+        <div className="tool-set" role="group" aria-label="新建元素">
+          {CREATE_TOOLS.map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              className={tool === mode ? 'active' : undefined}
+              aria-pressed={tool === mode}
+              onClick={() => pickTool(mode)}
+              title={`${TOOL_LABELS[mode]}：在画布上点一下放置（${TOOL_SHORTCUTS[mode].toUpperCase()}）`}
+            >
+              {TOOL_ICONS[mode]}
+              {TOOL_LABELS[mode]}
+            </button>
+          ))}
         </div>
 
         <span className="toolbar-divider" />
@@ -200,9 +265,16 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
         </button>
       </div>
 
+      <div className="tool-hint">{describeToolMode(tool)}</div>
+
       <main className="app-body">
         <div className="canvas-shell" ref={shellRef}>
-          <CanvasView store={store} />
+          <CanvasView
+            store={store}
+            mode={tool}
+            onPlaced={() => pickTool(DEFAULT_TOOL_MODE)}
+            onQuickAdd={quickAddNote}
+          />
           <div className="canvas-hint">
             拖动空白处平移 · 滚轮缩放 · 双击元素改文字 · Shift 点击多选
           </div>

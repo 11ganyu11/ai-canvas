@@ -243,6 +243,26 @@ button.ghost:hover:not(:disabled) {
   box-shadow: var(--shadow-sm);
 }
 
+/* 当前选中的鼠标模式。工具栏上必须一眼看得出「现在手里是什么」，
+   否则用户会以为画布卡住了 —— 明明点的是元素，怎么在挪画布。 */
+.tool-set button.active,
+.tool-set button.active:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+/* 模式说明条：工具栏和画布之间的一行字 */
+.tool-hint {
+  padding: 5px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
 /* 按钮里带 14px 图标：图标跟着文字色走，禁用时一起变淡 */
 .toolbar button,
 .chat-input button {
@@ -313,6 +333,37 @@ button.ghost:hover:not(:disabled) {
 
 .cv-viewport.is-panning {
   cursor: grabbing;
+}
+
+/* 平移模式：整块画布都是抓手，元素上也是（指针落在元素上时不要变成移动光标） */
+.cv-viewport.is-mode-pan,
+.cv-viewport.is-mode-pan .cv-el,
+.cv-viewport.is-mode-pan .cv-connector-hit {
+  cursor: grab;
+}
+
+.cv-viewport.is-mode-pan.is-panning,
+.cv-viewport.is-mode-pan.is-panning .cv-el {
+  cursor: grabbing;
+}
+
+/* 放置模式：十字线，并在元素上保持十字线 —— 这一下点击不会碰元素 */
+.cv-viewport.is-mode-text,
+.cv-viewport.is-mode-note,
+.cv-viewport.is-mode-rect,
+.cv-viewport.is-mode-ellipse,
+.cv-viewport.is-mode-diamond,
+.cv-viewport.is-mode-text .cv-el,
+.cv-viewport.is-mode-note .cv-el,
+.cv-viewport.is-mode-rect .cv-el,
+.cv-viewport.is-mode-ellipse .cv-el,
+.cv-viewport.is-mode-diamond .cv-el,
+.cv-viewport.is-mode-text .cv-connector-hit,
+.cv-viewport.is-mode-note .cv-connector-hit,
+.cv-viewport.is-mode-rect .cv-connector-hit,
+.cv-viewport.is-mode-ellipse .cv-connector-hit,
+.cv-viewport.is-mode-diamond .cv-connector-hit {
+  cursor: crosshair;
 }
 
 /* 世界层只负责坐标系和整体平移缩放，事件一律穿透到容器上 */

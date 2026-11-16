@@ -39,6 +39,24 @@ export function TextIcon(props: IconProps): ReactElement {
   );
 }
 
+/** 选择：标准箭头光标。 */
+export function CursorIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M4 2.5v10l2.6-2.6h3.9z" />
+    </Icon>
+  );
+}
+
+/** 平移：一只张开的手。 */
+export function HandIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M5 9V4.5a1 1 0 0 1 2 0V8M7 8V3.5a1 1 0 0 1 2 0V8M9 8V4.5a1 1 0 0 1 2 0V9M11 9V7a1 1 0 0 1 2 0v3.5a3.5 3.5 0 0 1-3.5 3.5h-1A4.5 4.5 0 0 1 4 9.5V9a1 1 0 0 1 1-1" />
+    </Icon>
+  );
+}
+
 /** 便签：折角的小方块。 */
 export function NoteIcon(props: IconProps): ReactElement {
   return (

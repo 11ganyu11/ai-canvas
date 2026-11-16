@@ -750,3 +750,42 @@ RED 证据：先加两条测试，得到 `expected 'patch-1' to be 'patch-8'` �
 
 **测试**：`session.test.ts` 37 → 44（新增 `describe('步数上限')` 7 个 + 模块级辅助 `collectAssistantText`）；`openai.test.ts` 74 → 78；`store.test.ts` 107 → 109；新建 `src/ui/step-limit.test.ts` 8 个。全量 **917 passed / 28 files**，`tsc` exit 0，`npm run build` 通过。
 **浏览器实测**：把「单轮上限」调到 10 → `localStorage['ai-canvas.steps.v1'] = '10'`；让它画一张 12 个节点的注册流程图（含 3 个判断节点的失败分支），**4 次工具调用就画完了，没有撞上限**；再让它画三张独立流程图（下单支付 / 退款 / 发货，共 55 个图形元素），**也没有撞上限**。
+
+### v2.7 —— 工具模式：可以选择鼠标在画布上干什么（2026-11-16）
+
+用户的原话是「鼠标不止能调节大小，应该修改成可以选择的方式」—— 在此之前画布只有**一种**鼠标行为：左键点元素 = 选中并拖动，点空白 = 平移。想放新元素只能点工具栏，而它替你决定落在哪（视口正中）。
+
+| # | 改动 | 位置 | 为什么 |
+| --- | --- | --- | --- |
+| 54 | `src/ui/tool-mode.ts` 新建 | 新文件 | 「选择 / 平移 / 放文本 / 放便签 / 放矩形 / 放椭圆 / 放菱形」七种模式，外加 `TOOL_SHORTCUTS`（v / h / t / n / r / o / d） |
+| 55 | `CanvasView` 加 `mode` / `onPlaced` / `onQuickAdd` 三个 props | `src/ui/CanvasView.tsx` | 视图只负责「现在是哪个模式、我点在哪」，**落在哪、放什么东西由 `specAt()` 算** |
+| 56 | `beginDrag` 开头 `if (mode !== 'select') return;` | `src/ui/CanvasView.tsx` | 手里拿着「矩形」时在元素上按下再拖，用户想挪的是画布不是元素 |
+| 57 | `beginPan` 开头加放置分支 | `src/ui/CanvasView.tsx` | 放置模式点一下就落一个元素，然后**自动切回选择**（放完接着放第二个是少数情况，一直挂在放置模式更容易误触） |
+| 58 | `#8` 工具栏拆成 `鼠标模式` + `新建元素` 两组 | `src/ui/App.tsx` | 两组语义不同：一组决定**这一下点击是什么意思**，一组决定**要造什么**。混在一起用户看不出「当前手里是什么」 |
+| 59 | 工具栏下面加一条 `.tool-hint` | `src/ui/App.tsx` / `styles.css` | 模式是隐式状态，光靠图标高亮不够；一句话说清「现在拖动会发生什么」 |
+
+**四条语义决定**
+
+1. **`tool-mode.ts` 放在 `src/ui/` 不放 `src/canvas/`。** 这是「界面怎么操作」，不是「画布是什么」—— `CanvasDoc` 里没有任何字段跟它有关，持久化的也是 UI 偏好（`ai-canvas.tool.v1`）不是文档内容。
+2. **落点是元素中心，不是左上角。** 用户心里的「放这里」指的是他指着的那一点。`specAt(mode, at)` 收到世界坐标后减去半个 `ELEMENT_SIZE_DEFAULTS`，再 `Math.round`。
+3. **`normalizeToolMode` 不认识的一律回落 `select`，`modeForShortcut` 不认识的键返回 `null`。** 两者相反是有意的：存储里的脏值不该让整个画布打不开；而多按一个键就跳回选择，会把正在放形状的人弹出去。
+4. **平移模式不清空选中，选择模式点空白才清空。** 挪一下视角看看别处，回来还想接着改刚才选的东西。
+
+**两个容易写错的点**
+
+- **输入框里必须放过快捷键。** `keydown` 监听要判 `target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/u.test(target.tagName)` 再 return —— 否则在便签里打一个 `v`，正在编辑的文字就被拽走了。
+- **双击放便签的位置仍然要过一遍 `findFreeSpot`。** 双击的地方可能正好压着别的元素，直接落上去会把它盖住，用户只会觉得「双击没反应」。这也是 `findFreeSpot` 现在唯一的调用点。
+
+**测试**：新建 `src/ui/tool-mode.test.ts` 22 个（RED 确认 `Failed to load url ./tool-mode`）。全量 **939 passed / 29 files**，`tsc` exit 0。
+**浏览器实测（量的，不是目测）**
+
+| 测的东西 | 结果 |
+| --- | --- |
+| 初始状态 | 两个 `.tool-set` = `鼠标模式(选择*, 平移)` + `新建元素(文本, 便签, 矩形, 椭圆, 菱形)`；hint = `拖动可以移动元素，空白处拖动平移画布` |
+| 点「平移」 | `is-mode-pan`；viewport 和 `.cv-el` 的 cursor 都是 `grab`；`localStorage = 'pan'` |
+| **元素上拖动（平移模式）** | `.cv-world` `translate(0,0)` → `translate(160px, 80px)`（与拖拽位移 +160/+80 **精确一致**）；元素世界坐标仍是 `(80,40)`；`is-selected` = 0 |
+| **元素上拖动（选择模式）** | 元素 `(80,40)` → `(130,70)`（+50/+30 精确一致）；`.cv-world` 不动；`is-selected` = 1；日志 `用户 更新 1 个元素：1 个文本` |
+| 放置模式 | 点「矩形」→ `is-mode-rect` / cursor `crosshair` / hint `在画布上点一下放置矩形 · Esc 取消`；在 client `(900,500)` 点一下 → 元素 55 → 56，新元素 `x:610px; y:234px; 160×60`，而该点世界坐标 `(690,264)` 减去半个宽高正好 `(610,234)`；**模式自动切回 `select`** |
+| 快捷键 | `h` → `pan`；`Escape` → `select` |
+
+**一个量坐标时踩的坑**：`.cv-world` 的 transform 作用在 `.cv-viewport` **内部**，而 `.cv-viewport` 的 top 是 126px（header + toolbar + tool-hint）。把世界坐标当 client 坐标直接算会**每次都点到空白处**，看起来像「选择模式坏了」。要用 `getBoundingClientRect()` 量。

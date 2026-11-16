@@ -4,7 +4,7 @@
 
 **技术栈**：TypeScript + React 19 + Vite 5 + Fabric-free 的纯 DOM/SVG 渲染层。
 **Agent**：自建 `AgentRuntime` 抽象，可插拔真实大模型（OpenAI 兼容协议）与本地 Mock。
-**测试**：917 个用例 / 28 个文件，全绿。
+**测试**：939 个用例 / 29 个文件，全绿。
 **仓库**：<https://github.com/11ganyu11/ai-canvas>
 
 ---
@@ -29,7 +29,7 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify     # 应该看到 Tests 917 passed (28)
+npm run verify     # 应该看到 Tests 939 passed (29)
 npm run dev        # 打开 http://localhost:5173/
 ```
 
@@ -48,7 +48,7 @@ npm run dev        # 打开 http://localhost:5173/
 
 ### 怎么用
 
-- **画布**：工具栏加文本 / 便签 / 矩形 / 椭圆 / 菱形；拖动移动；滚轮缩放；拖空白处平移；双击元素改字；Shift 点击多选。
+- **画布**：工具栏左边是**鼠标模式**（选择 / 平移，快捷键 `V` / `H`），右边是**新建元素**（文本 / 便签 / 矩形 / 椭圆 / 菱形，`T` / `N` / `R` / `O` / `D`）。选一个放置模式，在画布上点一下就把元素放在**你指的那一点**，放完自动切回选择；`Esc` 随时取消。拖动移动、滚轮缩放、拖空白处平移、双击元素改字、双击空白处就地放一张便签、Shift 点击多选。
 - **对话**：右下角输入框说人话。「画一个登录流程图」「把画布上的元素排整齐」「把标题和进入首页连起来」「这张画布有什么问题」。
 - **安全**：右上「执行方式」可切「自动执行 / 先确认」；工具栏「撤销」回到上一步；「操作日志」看谁在什么时候改了什么。
 - **持久化**：改动 300ms 后自动存到 IndexedDB，刷新页面还在。工具栏「重置画布」清掉本地存档。
@@ -557,7 +557,7 @@ interface ConnectorElement {
 
 ### 8.1 测试
 
-**917 个用例 / 28 个文件**，`npm run verify` 一把跑完（类型检查 + 测试）。
+**939 个用例 / 29 个文件**，`npm run verify` 一把跑完（类型检查 + 测试）。
 
 | 层 | 文件数 | 用例 |
 | --- | --- | --- |
@@ -566,8 +566,8 @@ interface ConnectorElement {
 | 工具（8 个 + 注册表 + 装配） | 10 | 318 |
 | Agent（会话 / 两个 Runtime / 历史汇总） | 4 | 170 |
 | 上下文与体检（构建器 / 检索器 / 分析） | 3 | 117 |
-| UI（配置 / 富文本 / 执行方式 / 步数上限） | 4 | 50 |
-| **合计** | **28** | **917** |
+| UI（配置 / 富文本 / 执行方式 / 步数上限 / 工具模式） | 5 | 72 |
+| **合计** | **29** | **939** |
 
 **关键链路都有测试**：真实 Runtime 用注入的假 `fetch` 测（70+ 用例覆盖 SSE 分片、工具调用累加、401/429/500、中止、非流式兜底）；持久化用 `fake-indexeddb` 测真 IDB 路径（事务生命周期、`onupgradeneeded`）。
 
@@ -658,14 +658,19 @@ src/
     context/retriever.ts   关键词检索，中文二元组切词（167 行）
     tools/*.ts             8 个工具 + 注册表 + 装配（2320 行）
   ui/
-    App.tsx                外壳、工具栏、选中面板、自动保存（240 行）
-    CanvasView.tsx         画布渲染、拖拽、缩放、文字编辑（307 行）
-    ChatPanel.tsx          对话、工具卡片、审批、操作日志（368 行）
+    App.tsx                外壳、工具栏、快捷键、选中面板、自动保存（317 行）
+    CanvasView.tsx         画布渲染、工具模式、拖拽、缩放、文字编辑（352 行）
+    ChatPanel.tsx          对话、工具卡片、审批、操作日志（402 行）
     ModelSettings.tsx      模型设置面板（128 行）
-    icons.tsx              手写线性图标（111 行）
-    styles.css             设计令牌 + 全部样式（770 行）
+    tool-mode.ts           七种鼠标模式、快捷键、落点计算（144 行）
+    step-limit.ts          单轮步数上限的存取（59 行）
+    execution-mode.ts      自动执行 / 先确认的存取（51 行）
+    model-config.ts        模型设置的存取与 Runtime 切换（158 行）
+    rich-text.ts           气泡里的 **粗体** 和 `代码`（47 行）
+    icons.tsx              手写线性图标（129 行）
+    styles.css             设计令牌 + 全部样式（1260 行）
 docs/
-  CONTRACT.md              团队契约与每一次接口改动（808 行）
+  CONTRACT.md              团队契约与每一次接口改动（791 行）
   PROJECT.md               本文档
 fixtures/
   sample-canvas.json       7 元素样例画布

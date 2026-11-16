@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { connectorLabelPoint, connectorPath, type ConnectorRouting } from '../canvas/connector-path';
-import { zoomAt } from '../canvas/viewport';
+import { screenToWorld, zoomAt } from '../canvas/viewport';
 import {
   endpointPoint,
   isConnector,
@@ -9,10 +9,17 @@ import {
   type ElementId,
   type GeometricElement,
 } from '../types/canvas';
+import { creationFor, specAt, type ToolMode } from './tool-mode';
 import { useCanvasState } from './useCanvasState';
 
 interface CanvasViewProps {
   store: CanvasStoreApi;
+  /** 鼠标现在干什么 —— 见 `src/ui/tool-mode.ts`。 */
+  mode: ToolMode;
+  /** 放置模式点完一下之后回调，让 App 把模式切回「选择」。 */
+  onPlaced?: () => void;
+  /** 双击空白处，把世界坐标交给 App，由它决定放什么。 */
+  onQuickAdd?: (world: { x: number; y: number }) => void;
 }
 
 interface DragState {
@@ -43,7 +50,7 @@ interface PanState {
  *      用户按一次撤销只退回一格就再也退不回去了。所以拖动期间只改本地 state，
  *      松手时才落一次 updateElements —— 一次拖动 = 一条撤销记录。
  */
-export function CanvasView({ store }: CanvasViewProps) {
+export function CanvasView({ store, mode, onPlaced, onQuickAdd }: CanvasViewProps) {
   const { doc, selection } = useCanvasState(store);
   const viewport = doc.viewport;
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -101,6 +108,9 @@ export function CanvasView({ store }: CanvasViewProps) {
 
   function beginDrag(event: ReactPointerEvent<HTMLDivElement>, el: GeometricElement): void {
     if (editing === el.id) return;
+    // 非选择模式下不碰元素：让事件冒到容器上，交给平移。
+    // 手里拿着「矩形」的时候在元素上按下又拖动，用户想要的是挪画布，不是移动那个元素。
+    if (mode !== 'select') return;
     selectElement(event, el.id);
     event.currentTarget.setPointerCapture(event.pointerId);
     setDrag({
@@ -138,8 +148,24 @@ export function CanvasView({ store }: CanvasViewProps) {
 
   function beginPan(event: ReactPointerEvent<HTMLDivElement>): void {
     if (editing !== null) return;
+
+    // 放置模式：点一下，元素落在鼠标底下。落点用世界坐标算 ——
+    // 屏幕坐标只在渲染层换算，别的层一律不碰（契约 §2-①）。
+    if (creationFor(mode) !== null) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const at = screenToWorld(
+        { x: event.clientX - rect.left, y: event.clientY - rect.top },
+        viewport,
+      );
+      const spec = specAt(mode, at);
+      if (spec !== null) store.createElements([spec], 'user');
+      onPlaced?.();
+      return;
+    }
+
     event.currentTarget.setPointerCapture(event.pointerId);
-    store.setSelection([]);
+    // 平移模式不清空选中：挪一下视角看看别处，回来还想接着改刚才选的东西。
+    if (mode === 'select') store.setSelection([]);
     setPan({
       pointerId: event.pointerId,
       startClientX: event.clientX,
@@ -164,18 +190,33 @@ export function CanvasView({ store }: CanvasViewProps) {
     setPan(null);
   }
 
+  /**
+   * 双击空白处 —— 在鼠标底下放一张便签。
+   *
+   * 只在「选择」模式下生效：手里正拿着矩形的时候双击，用户想的是
+   * 放两个矩形，不是被塞一张便签。
+   */
+  function handleDoubleClick(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (mode !== 'select' || editing !== null) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    onQuickAdd?.(
+      screenToWorld({ x: event.clientX - rect.left, y: event.clientY - rect.top }, viewport),
+    );
+  }
+
   const worldStyle: CSSProperties = {
     transform: `translate(${-viewport.x * viewport.zoom}px, ${-viewport.y * viewport.zoom}px) scale(${viewport.zoom})`,
   };
 
   return (
     <div
-      className={`cv-viewport${pan ? ' is-panning' : ''}`}
+      className={`cv-viewport is-mode-${mode}${pan ? ' is-panning' : ''}`}
       ref={viewportRef}
       onPointerDown={beginPan}
       onPointerMove={movePan}
       onPointerUp={endPan}
       onPointerCancel={endPan}
+      onDoubleClick={handleDoubleClick}
     >
       <div className="cv-world" style={worldStyle}>
         <svg className="cv-connectors">
@@ -190,7 +231,11 @@ export function CanvasView({ store }: CanvasViewProps) {
                 <path
                   className="cv-connector-hit"
                   d={d}
-                  onPointerDown={(event) => selectElement(event, connector.id)}
+                  onPointerDown={(event) => {
+                    // 放置模式下不抢这一下：用户指的是「在这里放东西」，
+                    // stopPropagation 会让容器收不到，点了没反应。
+                    if (mode === 'select') selectElement(event, connector.id);
+                  }}
                 />
                 <path
                   className={active ? 'cv-connector is-selected' : 'cv-connector'}
