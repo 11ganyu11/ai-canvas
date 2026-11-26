@@ -148,6 +148,18 @@ export function DownloadIcon(props: IconProps): ReactElement {
   );
 }
 
+/** 一键整理：三条长短不一的横线，右边各对齐到一个栅格 —— 「摆整齐」的记号。 */
+export function TidyIcon(props: SVGProps<SVGSVGElement>): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M3 4h6" />
+      <path d="M3 8h9" />
+      <path d="M3 12h5" />
+      <path d="M12.5 3.5v9" />
+    </Icon>
+  );
+}
+
 export function RedoIcon(props: IconProps): ReactElement {
   return (
     <Icon {...props}>

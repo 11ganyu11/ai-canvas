@@ -48,18 +48,25 @@ describe('工具装配 · 清单', () => {
     );
   });
 
-  it('多出来的四个工具都是只读的（plan / search / review / summarize），不参与撤销栈', () => {
+  it('多出来的工具：四个只读的 + 一个「只挪位置」的', () => {
     const extra = TOOL_NAMES.filter(
       (n) =>
         !['arrange_elements', 'connect_elements', 'create_elements', 'delete_elements', 'update_elements'].includes(n),
     );
-    expect(extra).toEqual(['set_plan', 'search_elements', 'review_canvas', 'summarize_history']);
-    for (const name of extra) {
+    expect(extra).toEqual(['set_plan', 'search_elements', 'review_canvas', 'summarize_history', 'tidy_canvas']);
+    // tidy_canvas 会挪元素（返回可撤销的 patch），所以它不属于「只读」那一组 ——
+    // 但它也不增不删，风险仍是 low、也不该弹二次确认。
+    const readOnly = extra.filter((n) => n !== 'tidy_canvas');
+    for (const name of readOnly) {
       const tool = ALL_TOOLS.find((t) => t.name === name)!;
       expect(tool.risk, `${name} 的风险等级`).toBe('low');
       expect(tool.requiresConfirmation, `${name} 要不要二次确认`).toBe(false);
       expect(tool.description, `${name} 的描述要说清它不改画布`).toMatch(/不会改|不改|只读/);
     }
+    const tidy = ALL_TOOLS.find((t) => t.name === 'tidy_canvas')!;
+    expect(tidy.risk).toBe('low');
+    expect(tidy.requiresConfirmation).toBe(false);
+    expect(tidy.description).toMatch(/不增不删/);
   });
 
   it('ALL_TOOLS 的 name 和 TOOL_NAMES 对得上，一个不多一个不少', () => {
@@ -90,10 +97,15 @@ describe('工具装配 · 清单', () => {
     }
   });
 
-  it('每个工具的入参都是对象 schema', () => {
+  it('每个工具的入参都是对象 schema（无参工具也要显式关掉多余字段）', () => {
     for (const t of ALL_TOOLS) {
       expect(t.parameters.type, `${t.name}`).toBe('object');
-      expect(Object.keys(t.parameters.properties).length, `${t.name} 没有入参字段`).toBeGreaterThan(0);
+      const fields = Object.keys(t.parameters.properties).length;
+      if (fields === 0) {
+        // review_canvas 之外的无参工具：必须是「没有必填、也不接受多余字段」
+        expect(t.parameters.required, `${t.name}`).toEqual([]);
+        expect(t.parameters.additionalProperties, `${t.name}`).toBe(false);
+      }
     }
   });
 
@@ -147,7 +159,7 @@ describe('工具装配 · 注册表', () => {
     const reg = createDefaultToolRegistry();
     // review_canvas 是**无参**工具：空参数是它的正常用法，会真的跑完并返回结果。
     // 其余工具都要必填参数，空参数必须得到 VALIDATION_FAILED 而不是抛异常。
-    const argless = new Set(['review_canvas', 'summarize_history']);
+    const argless = new Set(['review_canvas', 'summarize_history', 'tidy_canvas']);
     for (const name of TOOL_NAMES) {
       const r = await reg.invoke({ id: `c-${name}`, name, arguments: {} }, makeCtx());
       if (argless.has(name)) {

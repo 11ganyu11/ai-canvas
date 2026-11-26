@@ -3,6 +3,7 @@ import { createCanvasStore } from '../canvas/store';
 import { actorIdFor, loadActorName, saveActorName } from './identity';
 import { buildMenu, clampMenuPosition, selectionAfterContextMenu, type MenuItem } from './context-menu';
 import { duplicateSpecs, reorderZ, zSpecs } from '../canvas/element-ops';
+import { planTidy } from '../canvas/tidy';
 import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/viewport';
 import { findFreeSpot } from '../canvas/placement';
 import { edgeAnchors } from '../canvas/connector-path';
@@ -46,6 +47,7 @@ import {
   DownloadIcon,
   TriangleIcon,
   RedoIcon,
+  TidyIcon,
   UndoIcon,
 } from './icons';
 import {
@@ -414,6 +416,25 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
       if (!open) setExportScope(store.getSelection().length > 0 ? 'selection' : 'all');
       return !open;
     });
+  }
+
+  /**
+   * 一键整理：按关系分组 → 组内排成网格 → 组与组拉开距离。
+   * 整件事落成**一条** patch，按一次撤销就全回去 —— 这种「大动干戈」的功能
+   * 必须能一步反悔，否则用户不敢按。
+   */
+  function tidyCanvas(): void {
+    const plan = planTidy(store.listElements());
+    if (plan.moves.length === 0) {
+      setFileNote('已经很整齐了，没找到要挪的东西。');
+      return;
+    }
+    store.updateElements(
+      plan.moves.map((move) => ({ id: move.id, patch: { x: move.x, y: move.y } })),
+      'user',
+    );
+    const groups = plan.clusters.length;
+    setFileNote(`整理好了：${plan.moves.length} 个元素重新摆过，分成 ${groups} 组。按 Ctrl+Z 可以回去。`);
   }
 
   function runExport(kind: 'png' | 'svg' | 'json'): void {
@@ -900,6 +921,15 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
           >
             <RedoIcon />
             重做
+          </button>
+          <button
+            type="button"
+            onClick={tidyCanvas}
+            disabled={store.listElements().length === 0}
+            title="把相关的东西摆到一起，不相关的分开（整张画布，不分选中）"
+          >
+            <TidyIcon />
+            一键整理
           </button>
           <button
             type="button"

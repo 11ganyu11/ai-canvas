@@ -13,6 +13,7 @@ import { deleteElementsTool } from './delete-elements';
 import { reviewCanvasTool } from './review-canvas';
 import { searchElementsTool } from './search-elements';
 import { setPlanTool } from './set-plan';
+import { tidyCanvasTool } from './tidy-canvas';
 import { summarizeHistoryTool } from './summarize-history';
 import { createToolRegistry } from './registry';
 import { updateElementsTool } from './update-elements';
@@ -30,6 +31,7 @@ export const ALL_TOOLS: readonly ToolDefinition<never, never>[] = [
   updateElementsTool,
   connectElementsTool,
   arrangeElementsTool,
+  tidyCanvasTool,
   deleteElementsTool,
 ] as unknown as readonly ToolDefinition<never, never>[];
 
@@ -51,6 +53,7 @@ export { connectElementsTool } from './connect-elements';
 export { createElementsTool } from './create-elements';
 export { deleteElementsTool } from './delete-elements';
 export { MAX_SEARCH_RESULTS, createSearchElementsTool } from './search-elements';
+export { TIDY_TOOL_NAME, createTidyCanvasTool, tidyCanvasTool } from './tidy-canvas';
 export {
   MAX_PLAN_STEPS,
   MAX_PLAN_STEP_CHARS,
