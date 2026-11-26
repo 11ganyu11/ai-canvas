@@ -923,3 +923,34 @@ describe('buildSystemPrompt · 步数快用完', () => {
     expect(buildSystemPrompt(makeContext())).not.toMatch(/步数快用完/);
   });
 });
+
+describe('buildSystemPrompt · 这一次照着哪份做法来', () => {
+  const skill = {
+    id: 'flowchart',
+    title: '流程图',
+    summary: '测试用',
+    when: { keywords: ['流程'] },
+    body: '主干从上往下一条线。',
+  };
+
+  it('不传技能时，提示词里不该冒出「参考做法」这一节', () => {
+    expect(buildSystemPrompt(makeContext())).not.toContain('参考做法');
+  });
+
+  it('传了技能就把标题和正文都写进去', () => {
+    const prompt = buildSystemPrompt(makeContext(), undefined, undefined, [skill]);
+    expect(prompt).toContain('参考做法');
+    expect(prompt).toContain('【流程图】');
+    expect(prompt).toContain('主干从上往下一条线');
+  });
+
+  it('技能排在「怎么做事」之后、「步数快用完」之前 —— 规矩在前，做法其次，收尾最后', () => {
+    const prompt = buildSystemPrompt(makeContext(), 2, undefined, [skill]);
+    const how = prompt.indexOf('## 怎么做事');
+    const skills = prompt.indexOf('参考做法');
+    const steps = prompt.indexOf('步数快用完');
+    expect(how).toBeGreaterThan(-1);
+    expect(skills).toBeGreaterThan(how);
+    expect(steps).toBeGreaterThan(skills);
+  });
+});

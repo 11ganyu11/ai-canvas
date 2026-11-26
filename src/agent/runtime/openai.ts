@@ -1,3 +1,4 @@
+import { renderSkills, type AgentSkill } from '../skills';
 import type {
   AgentError,
   AgentEvent,
@@ -137,7 +138,12 @@ function renderElementList(context: CanvasContext): string[] {
  * 不写进提示词模型也看不见。所以每条事实都要写成模型能直接用的中文句子，
  * 而不是把 JSON 塞进去让它自己猜。
  */
-export function buildSystemPrompt(context: CanvasContext, stepsLeft?: number, actor?: string): string {
+export function buildSystemPrompt(
+  context: CanvasContext,
+  stepsLeft?: number,
+  actor?: string,
+  skills: readonly AgentSkill[] = [],
+): string {
   const s = context.summary;
   const lines: string[] = [];
 
@@ -225,6 +231,8 @@ export function buildSystemPrompt(context: CanvasContext, stepsLeft?: number, ac
   lines.push('4. 工具报错时，错误信息里写了「哪个字段错了、该改成什么」，照着改再试一次。');
   lines.push('5. 回复用中文，简短。说清楚你改了什么，不要复述工具返回值。');
   lines.push('6. 用纯文本说话，不要写 Markdown（`**`、`#`、`-` 这些符号会原样显示给用户看）。');
+
+  lines.push(...renderSkills(skills));
 
   if (stepsLeft !== undefined && stepsLeft <= LOW_STEP_WARNING) {
     lines.push('');
@@ -620,7 +628,7 @@ export function createOpenAIRuntime(
         return;
       }
 
-      const body = buildRequestBody(input, config, buildSystemPrompt(input.context, input.maxToolSteps, input.actor));
+      const body = buildRequestBody(input, config, buildSystemPrompt(input.context, input.maxToolSteps, input.actor, input.skills));
       const url = joinUrl(baseUrl, '/chat/completions');
 
       let response: Response;

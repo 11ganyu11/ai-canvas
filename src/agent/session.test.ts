@@ -7,6 +7,7 @@ import { createCanvasStore } from '../canvas/store';
 import type { CanvasDoc, CanvasElement, CanvasStoreApi, ElementId, GeometricElement } from '../types/canvas';
 import { createContextBuilder } from './context/builder';
 import type {
+  AgentRunInput,
   AgentEvent,
   AgentRuntime,
   ApprovalDecision,
@@ -828,5 +829,42 @@ describe('步数上限', () => {
     const { session } = harness({ rules: [threeCallRule()], maxToolSteps: 8 });
     const events = await collect(session, '三连');
     expect(collectAssistantText(events).filter((text) => /步数/.test(text))).toHaveLength(0);
+  });
+});
+
+describe('技能 · 这一轮该照着哪份做法', () => {
+  /** 只记下 runtime 收到了什么，什么也不做。 */
+  function recordingRuntime(): { runtime: AgentRuntime; inputs: AgentRunInput[] } {
+    const inputs: AgentRunInput[] = [];
+    const runtime: AgentRuntime = {
+      id: 'recording',
+      kind: 'mock',
+      displayName: '记录用',
+      capabilities: { streaming: false, toolCalling: true },
+      async *run(input) {
+        inputs.push(input);
+        yield { type: 'done', reason: 'complete' } as AgentEvent;
+      },
+    };
+    return { runtime, inputs };
+  }
+
+  it('用户说「画一个登录流程图」，会话会把流程图那份挑好交给 runtime', async () => {
+    const rec = recordingRuntime();
+    const { session } = harness({ runtime: rec.runtime });
+
+    await collect(session, '画一个登录流程图');
+
+    expect(rec.inputs).toHaveLength(1);
+    expect(rec.inputs[0]?.skills?.map((s) => s.id)).toContain('flowchart');
+  });
+
+  it('说一句和画布无关的话，一份都不给 —— 别拿「流程图怎么画」去回答「你好」', async () => {
+    const rec = recordingRuntime();
+    const { session } = harness({ runtime: rec.runtime });
+
+    await collect(session, '你好');
+
+    expect(rec.inputs[0]?.skills ?? []).toEqual([]);
   });
 });

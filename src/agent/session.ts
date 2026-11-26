@@ -1,4 +1,5 @@
 import type { ActorId, CanvasStoreApi } from '../types/canvas';
+import { selectSkills } from './skills';
 import type {
   AgentEvent,
   AgentMessage,
@@ -278,9 +279,19 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
     const calls: ToolCall[] = [];
     let done: DoneReason = 'complete';
 
+    // 「这次要做什么」决定给它看哪一两份做法。挑错还不如不给，
+    // 所以 skill 的选择只认用户这句话里的词 + 画布现状，不猜意图。
+    const skills = selectSkills(s.text, {
+      elementCount: context.summary.elementCount,
+      connectorCount: context.summary.countsByType.connector,
+      selectedCount: context.summary.selectedCount,
+      findingCount: context.analysis?.findings.length ?? 0,
+    });
+
     const input: AgentRunInput = {
       messages,
       context,
+      skills,
       tools: registry.toModelSpec(),
       mode: s.mode,
       maxToolSteps: Math.max(1, s.maxToolSteps - s.steps),

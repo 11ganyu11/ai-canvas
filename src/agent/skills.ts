@@ -1,0 +1,289 @@
+/**
+ * AI 的「技能库」。
+ *
+ * 为什么需要它：系统提示词里讲的是**规矩**（只能通过工具改画布、别自己估坐标、
+ * 别写 Markdown）。规矩解决「不犯错」，解决不了「做得好不好看」——
+ * 一张流程图该不该从上往下、判断节点的两个出口怎么标、框里最多几个字，
+ * 这些是**做法**，不是规矩。全塞进系统提示词有两个坏处：一是每轮都占
+ * 一千多个 token，二是十条规范平铺在一段话里，模型只会记住最后三条。
+ *
+ * 所以拆成一份份技能：**按这次要做什么挑一两份**注入，其余的留在库里。
+ *
+ * 两道闸：`MAX_SKILLS`（最多注几份）和 `MAX_SKILL_CHARS`（一共多少字）。
+ * 两者都是为了防止「技能把用户真正的要求挤掉」——提示词里最贵的位置
+ * 是离用户那句话最近的地方。
+ */
+
+/** 画布状态信号。和关键词命中一起决定要不要注入某份技能。 */
+export type SkillSignal =
+  /** 画布是空的 —— 这次多半是从零开始画，排版规范最有用。 */
+  | 'empty-canvas'
+  /** 已经有连线 —— 大概率在改一张流程图，而不是摆几个孤立的框。 */
+  | 'has-connectors'
+  /** 元素很多 —— 已经画乱了，整理/对齐那套比新建那套更该说。 */
+  | 'crowded-canvas'
+  /** 有选中 —— 用户在对着某几个元素说话。 */
+  | 'has-selection'
+  /** 体检结论不为空 —— 画布上已经有毛病了。 */
+  | 'has-findings';
+
+export interface SkillTrigger {
+  /** 用户这句话里出现任意一个就当命中。中文按子串匹配，不切词。 */
+  keywords?: readonly string[];
+  /** 画布状态命中任意一个。 */
+  signals?: readonly SkillSignal[];
+}
+
+export interface AgentSkill {
+  id: string;
+  title: string;
+  /** 一句话说清它管什么。用在文档和测试里，不进提示词。 */
+  summary: string;
+  when: SkillTrigger;
+  /** 注入提示词的正文。纯文本，不要用 Markdown —— 它会原样出现在对话里。 */
+  body: string;
+  /** 同分时先注大的。默认 0。 */
+  priority?: number;
+}
+
+/** 一次最多注几份技能。两份以上就开始互相抢注意力了。 */
+export const MAX_SKILLS = 2;
+
+/** 注入技能正文的总字数上限。超了就按分数从低往高丢。 */
+export const MAX_SKILL_CHARS = 1400;
+
+/** 关键词每命中一个记 2 分，状态信号记 1 分。 */
+const KEYWORD_WEIGHT = 2;
+const SIGNAL_WEIGHT = 1;
+
+export const SKILL_LIBRARY: readonly AgentSkill[] = [
+  {
+    id: 'flowchart',
+    title: '流程图',
+    summary: '主干一条竖直的线，判断节点两个出口，失败分支往右下走。',
+    when: {
+      keywords: ['流程', '步骤', '审批', '登录', '注册', '下单', '支付', '退款', '判断', '分支', '走一遍'],
+      signals: ['has-connectors'],
+    },
+    priority: 5,
+    body: `这张图多半是流程图，按这个做法来：
+· 主干从上往下一条线：开始 → 步骤 → 结束。别绕成 S 形，人的眼睛走竖直方向最省力。
+· 判断节点用菱形，只有两个出口，线上的标签写「是」和「否」（或者具体条件），不要写「通过/不通过/成功/失败」四选一。
+· 失败、异常这类分支往右下拖出去，挂在主干侧边；它们不该打断主干那条直线。
+· 每个框里的字控制在十来个字，长句子拆成两个框。框里的字是给人扫的，不是给人读的。
+· 相邻两层的竖直间距一致（60 到 90 之间挑一个数，全图用同一个），同层元素左边缘或中心对齐。
+· 连线一律用 orthogonal（直角折线），端点用 bottom / top，不要从框的中心连出去。
+· 画布上已经有别的图时，新图要隔开：中间至少留一整个框的空白，并加一行标题说清这是另一张图。两张图贴在一起，人会以为它们是一张。
+· 「是」「否」这类标签在不同图里重复是正常的。体检提示「内容重复」时先看清是不是不同的图，不要为了消除提示去改标签。`,
+  },
+  {
+    id: 'mindmap',
+    title: '思维导图',
+    summary: '中心节点在左，一级分支横向展开，最多三层。',
+    when: {
+      keywords: ['思维导图', '脑图', '大纲', '拆解', '头脑风暴', '要点'],
+    },
+    priority: 5,
+    body: `这张图多半是思维导图，按这个做法来：
+· 中心主题放左边或者正中，一级分支横向展开（人读横向的一行字比竖排快）。
+· 最多三层：中心 → 分支 → 叶子。第四层开始要么并进叶子的文字里，要么就别要了。
+· 同一层的节点竖直方向等距排列，父节点竖直居中于它那几个子节点之间。
+· 节点里的字越靠近主干越短（2 到 4 个字），越往外可以越长。
+· 连线用 curve（曲线），不要用直角折线 —— 导图是发散的，折线会读成流程。`,
+  },
+  {
+    id: 'architecture',
+    title: '架构图 / 信息架构',
+    summary: '分层摆放，同一层对齐，从上到下读。',
+    when: {
+      keywords: ['架构', '信息架构', '模块', '目录', '站点', '分层', '系统设计'],
+    },
+    priority: 4,
+    body: `这张图多半是架构图或信息架构图，按这个做法来：
+· 按层摆：从上往下一层一层排（用户层 / 应用层 / 数据层，或者一级栏目 / 二级栏目）。
+· 同一层的元素顶边对齐、等间距，间距是全图统一的一个数。
+· 层与层之间的竖直间距要比同层的水平间距大一点，眼睛才看得出「这是两段」。
+· 跨层的连线尽量短，别横穿整个画布；实在要横穿，就换个摆法。
+· 每层可以配一个文字标签标出这一层是什么。`,
+  },
+  {
+    id: 'layout',
+    title: '排版基础',
+    summary: '网格、等距、不重叠、留白 —— 新建任何东西都适用。',
+    when: {
+      signals: ['empty-canvas', 'crowded-canvas'],
+    },
+    priority: 3,
+    body: `摆位置的时候守住这几条，画布就不会显得乱：
+· 元素之间不留重叠。新建之前想一下这块地方是不是已经有东西了。
+· 间距取一个数就一直用它（比如 60）。混用 40、75、110 会显得随手摆的。
+· 同类的元素对齐同一条边（左对齐或中心对齐，二选一）。
+· 画布四周留白，别把内容顶到边缘 —— 顶到边缘的图看起来像被裁掉的。`,
+  },
+  {
+    id: 'tidy',
+    title: '整理旧画布',
+    summary: '先体检再动手，整理用 arrange 一次做完，别一个个拖。',
+    when: {
+      keywords: ['整理', '排齐', '对齐', '乱', '重叠', '收拾', '规整'],
+      signals: ['has-findings', 'crowded-canvas'],
+    },
+    priority: 4,
+    body: `要整理一张已经画了点东西的画布：
+· 先 review_canvas 看一眼到底哪儿乱（重叠、孤立、差一点对齐），别上来就挪。
+· 能一次做完就用 arrange_elements 一次做完 —— 用户按一次撤销就能整体退回去。
+· 挪之前想清楚目标位置，挪完不要再挪回第二遍：两笔改动就是两条撤销记录。
+· 孤立节点不要擅自删，提一句让用户决定。
+· 整理完用一句话说清你动了什么，别把每个坐标都念一遍。`,
+  },
+  {
+    id: 'revise',
+    title: '改已有的元素',
+    summary: '先定位（search_elements 拿 id），再改；不确定就点名的问。',
+    when: {
+      keywords: ['改一下', '改成', '删掉', '删除', '重命名', '换成', '这个', '那个'],
+      signals: ['has-selection'],
+    },
+    priority: 4,
+    body: `用户在说画布上已经有的东西：
+· 先把 id 定位准。有选中的就用选中的那几个；不确定就 search_elements 查一下，别猜。
+· 用户说「这个」「那个」而你手上没有选中信息时，问一句是哪几个，不要凭位置猜 —— 猜错了改的是别的东西。
+· 只改用户要求的那一处。顺手把旁边的也对齐、顺便改个名字，都是要挨骂的。
+· 改完说清改了哪个（用它的文字说，别只报 id）。`,
+  },
+  {
+    id: 'wording',
+    title: '框里的字怎么写',
+    summary: '动词开头、短句、别写句号、同一层保持同一词性。',
+    when: {
+      keywords: ['文案', '命名', '标题', '写点什么', '文字'],
+    },
+    priority: 2,
+    body: `框里和连线上的文字：
+· 步骤用动宾短语（「校验凭证」「写入订单」），不要写一整句话。
+· 判断节点的文字是一个问题或条件（「凭证有效？」），不要写成「判断凭证是否有效」。
+· 同一层保持同一词性 —— 三个框里两个是动词短语、一个是名词，读起来就断了。
+· 不加句号。框里的字短，句号只会让排版难看。
+· 连线标签两个字以内：「是」「否」「超时」「重试」。`,
+  },
+  {
+    id: 'bigtask',
+    title: '大任务怎么分步',
+    summary: '先想清楚骨架再动手，分批创建，别一口气建五十个元素。',
+    when: {
+      keywords: ['完整', '一整套', '全部', '整个', '详细', '一步步'],
+    },
+    priority: 3,
+    body: `用户要的东西比较大（一整套流程、一整张导图）：
+· 先在脑子里定骨架（几层、每层几个），骨架错了摆得再齐也得重来。
+· 分批创建：先主干，再分支。一次工具调用建十来个元素是舒服的量，五十个容易撞错误也难改。
+· 每批建完看一眼结果（位置对不对、有没有叠），再建下一批。
+· 全部做完再讲一句总结。中途不要每一步都汇报一次进度。`,
+  },
+];
+
+/** 出现这些情况说明画布「已经画乱了」，不用等用户说。 */
+const CROWDED_ELEMENT_COUNT = 25;
+
+export interface SkillCanvasFacts {
+  elementCount: number;
+  connectorCount: number;
+  selectedCount: number;
+  findingCount: number;
+}
+
+export function factsFromContext(facts: SkillCanvasFacts): readonly SkillSignal[] {
+  const signals: SkillSignal[] = [];
+  if (facts.elementCount === 0) signals.push('empty-canvas');
+  if (facts.connectorCount > 0) signals.push('has-connectors');
+  if (facts.elementCount >= CROWDED_ELEMENT_COUNT) signals.push('crowded-canvas');
+  if (facts.selectedCount > 0) signals.push('has-selection');
+  if (facts.findingCount > 0) signals.push('has-findings');
+  return signals;
+}
+
+function scoreSkill(skill: AgentSkill, text: string, signals: readonly SkillSignal[]): number {
+  let score = 0;
+  let keywordHits = 0;
+  for (const keyword of skill.when.keywords ?? []) {
+    if (text.includes(keyword.toLowerCase())) {
+      score += KEYWORD_WEIGHT;
+      keywordHits += 1;
+    }
+  }
+
+  /**
+   * 有触发词的技能，**必须真的说到它**才入选。
+   *
+   * 只靠画布状态是不够的：桌面上有两条连线，用户说一句「你好」，不该因此
+   * 收到一整段「流程图怎么画」——他没打算画流程图。状态只负责在说得沾边时
+   * 加分，不负责自己把人叫起来。
+   * 反过来，没有触发词的技能（比如「排版基础」）本来就是在任何新建动作下
+   * 都该守的几条，状态命中就够。
+   */
+  const keywords = skill.when.keywords ?? [];
+  if (keywords.length > 0 && keywordHits === 0) return 0;
+
+  for (const signal of skill.when.signals ?? []) {
+    if (signals.includes(signal)) score += SIGNAL_WEIGHT;
+  }
+  return score;
+}
+
+/**
+ * 挑出这次该注入哪几份技能。
+ *
+ * 没有命中就返回空数组 —— **不要「没命中就全给」**：那等于回到「十条规范
+ * 平铺」，而且会让模型以为用户在说这些技能里的东西。
+ */
+export function selectSkills(
+  query: string,
+  facts: SkillCanvasFacts,
+  limit: number = MAX_SKILLS,
+): AgentSkill[] {
+  const text = query.toLowerCase();
+  const signals = factsFromContext(facts);
+
+  const scored = SKILL_LIBRARY.map((skill) => ({
+    skill,
+    score: scoreSkill(skill, text, signals),
+  })).filter((entry) => entry.score > 0);
+
+  // 分数高的先；同分按 priority；再同分按库里的顺序（稳定，同样的输入永远给同样的结果）。
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const pa = a.skill.priority ?? 0;
+    const pb = b.skill.priority ?? 0;
+    if (pb !== pa) return pb - pa;
+    return SKILL_LIBRARY.indexOf(a.skill) - SKILL_LIBRARY.indexOf(b.skill);
+  });
+
+  const picked: AgentSkill[] = [];
+  let chars = 0;
+  for (const entry of scored) {
+    if (picked.length >= limit) break;
+    const size = entry.skill.body.length;
+    // 永远允许第一份进来：一份都不给的话这段提示词就白算了。
+    if (picked.length > 0 && chars + size > MAX_SKILL_CHARS) continue;
+    picked.push(entry.skill);
+    chars += size;
+  }
+  return picked;
+}
+
+/**
+ * 把技能渲染进提示词。
+ *
+ * 标题特意写成「参考做法」而不是「技能」：模型对「技能」这个词没有概念，
+ * 容易当成一个要调用的工具；「参考做法」它知道是照着做的意思。
+ */
+export function renderSkills(skills: readonly AgentSkill[]): string[] {
+  if (skills.length === 0) return [];
+  const lines: string[] = ['', '## 参考做法（照着做，做完不用汇报你用了哪一条）'];
+  for (const skill of skills) {
+    lines.push('');
+    lines.push(`【${skill.title}】`);
+    lines.push(skill.body);
+  }
+  return lines;
+}

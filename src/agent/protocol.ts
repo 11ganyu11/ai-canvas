@@ -28,6 +28,7 @@ import type {
   Viewport,
 } from '../types/canvas';
 import type { AnalysisReport } from './analysis';
+import type { AgentSkill } from './skills';
 
 /* ============================================================ 1. 上下文 ==== */
 
@@ -405,6 +406,13 @@ export interface AgentRunInput {
   context: CanvasContext;
   /** 可用工具（已由 ToolRegistry 转成模型格式）。 */
   tools: Array<{ name: string; description: string; parameters: JsonSchema }>;
+  /**
+   * 这一轮该照着做的「做法」（见 src/agent/skills.ts）。
+   *
+   * 由会话层按「用户这句话 + 画布现状」挑好再传进来 —— runtime 不认识
+   * 技能库，它只负责把给定的一两份拼进提示词。Mock runtime 忽略它。
+   */
+  skills?: readonly AgentSkill[];
   mode: ExecutionMode;
   /** 模型调用工具的硬上限，防止无限循环。默认 8。 */
   maxToolSteps?: number;
