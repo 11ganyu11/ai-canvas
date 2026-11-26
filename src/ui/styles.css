@@ -1720,3 +1720,21 @@ button.ghost:hover:not(:disabled) {
   color: var(--muted);
   line-height: 1.3;
 }
+
+/* 吸附参考线：拖元素时「和谁对齐了」的一条细线。
+   用 accent 而不是 danger —— 它是提示，不是警告。 */
+.cv-snap-guide {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+  background: var(--accent);
+  opacity: 0.55;
+}
+
+.cv-snap-guide.is-x {
+  width: 1px;
+}
+
+.cv-snap-guide.is-y {
+  height: 1px;
+}

@@ -11,6 +11,7 @@ import {
 import { connectorLabelPoint, connectorPath, type ConnectorRouting } from '../canvas/connector-path';
 import { elementsInRect, normalizeRect } from '../canvas/marquee';
 import { RESIZE_HANDLES, resizeBounds, type ResizeHandle } from '../canvas/resize';
+import { SNAP_THRESHOLD, snapBounds, type SnapGuide } from '../canvas/snap';
 import { fitTextBox } from '../canvas/text-fit';
 import { screenToWorld, zoomAt } from '../canvas/viewport';
 import {
@@ -69,6 +70,10 @@ interface DragState {
   originY: number;
   dx: number;
   dy: number;
+  /** 吸附带来的额外偏移（拖到差一点点对齐时自动补上的那几像素）。 */
+  snapDx: number;
+  snapDy: number;
+  guides: SnapGuide[];
 }
 
 interface PanState {
@@ -290,16 +295,44 @@ export function CanvasView({
       originY: el.y,
       dx: 0,
       dy: 0,
+      snapDx: 0,
+      snapDy: 0,
+      guides: [],
     });
   }
 
   function moveDrag(event: ReactPointerEvent<HTMLDivElement>): void {
     if (!drag || drag.pointerId !== event.pointerId) return;
-    setDrag({
-      ...drag,
-      dx: (event.clientX - drag.startClientX) / viewport.zoom,
-      dy: (event.clientY - drag.startClientY) / viewport.zoom,
-    });
+    const dx = (event.clientX - drag.startClientX) / viewport.zoom;
+    const dy = (event.clientY - drag.startClientY) / viewport.zoom;
+    const snap = snapDrag(drag, dx, dy);
+    setDrag({ ...drag, dx, dy, snapDx: snap.dx, snapDy: snap.dy, guides: snap.guides });
+  }
+
+  /**
+   * 拖到一半时算吸附：拿「如果现在松手会在哪」这个盒子去比别的元素。
+   *
+   * 阈值跟着缩放走 —— 手感应该是「差三四个屏幕像素就吸」，
+   * 世界坐标里的距离得除以 zoom 才是它。
+   */
+  function snapDrag(
+    current: DragState,
+    dx: number,
+    dy: number,
+  ): { dx: number; dy: number; guides: SnapGuide[] } {
+    const self = store.getElement(current.id);
+    if (self === undefined || !isGeometric(self)) return { dx: 0, dy: 0, guides: [] };
+    const moving = {
+      x: current.originX + dx,
+      y: current.originY + dy,
+      width: self.width,
+      height: self.height,
+    };
+    const targets = store
+      .listElements()
+      .filter((el): el is GeometricElement => isGeometric(el) && el.id !== current.id)
+      .map((el) => ({ x: el.x, y: el.y, width: el.width, height: el.height }));
+    return snapBounds(moving, targets, SNAP_THRESHOLD / viewport.zoom);
   }
 
   function endDrag(event: ReactPointerEvent<HTMLDivElement>): void {
@@ -307,8 +340,8 @@ export function CanvasView({
     setDrag(null);
 
     // 取整，否则拖一下画布上就全是 137.4218753 这种坐标。
-    const x = Math.round(drag.originX + drag.dx);
-    const y = Math.round(drag.originY + drag.dy);
+    const x = Math.round(drag.originX + drag.dx + drag.snapDx);
+    const y = Math.round(drag.originY + drag.dy + drag.snapDy);
     // 一格都没动就别产生 patch —— 否则撤销栈里全是「什么都没发生」。
     if (x === drag.originX && y === drag.originY) return;
     store.updateElements([{ id: drag.id, patch: { x, y } }], 'user');
@@ -632,8 +665,8 @@ export function CanvasView({
               className={className}
               data-element-id={el.id}
               style={{
-                left: (preview?.x ?? el.x) + (offset?.dx ?? 0),
-                top: (preview?.y ?? el.y) + (offset?.dy ?? 0),
+                left: (preview?.x ?? el.x) + (offset?.dx ?? 0) + (offset?.snapDx ?? 0),
+                top: (preview?.y ?? el.y) + (offset?.dy ?? 0) + (offset?.snapDy ?? 0),
                 width: preview?.width ?? el.width,
                 height: preview?.height ?? el.height,
                 zIndex: el.z,
@@ -696,6 +729,31 @@ export function CanvasView({
       {marqueeBox !== null && (marqueeBox.width > 0 || marqueeBox.height > 0) && (
         <div className="cv-marquee" style={marqueeScreenStyle} />
       )}
+      {/* 吸附参考线：拖到和谁对齐了，就把那条线画出来。
+          也画在屏幕坐标里 —— 世界坐标画的话线宽会跟着缩放变粗。 */}
+      {drag?.guides.map((guide) => {
+        return guide.axis === 'x' ? (
+          <div
+            key={`${guide.axis}-${guide.at}`}
+            className="cv-snap-guide is-x"
+            style={{
+              left: (guide.at - viewport.x) * viewport.zoom,
+              top: (guide.from - viewport.y) * viewport.zoom,
+              height: (guide.to - guide.from) * viewport.zoom,
+            }}
+          />
+        ) : (
+          <div
+            key={`${guide.axis}-${guide.at}`}
+            className="cv-snap-guide is-y"
+            style={{
+              top: (guide.at - viewport.y) * viewport.zoom,
+              left: (guide.from - viewport.x) * viewport.zoom,
+              width: (guide.to - guide.from) * viewport.zoom,
+            }}
+          />
+        );
+      })}
       {handleStyle !== null && resizeTarget !== undefined && (
         <div className="cv-resize" style={handleStyle}>
           {RESIZE_HANDLES.map((handle) => (
