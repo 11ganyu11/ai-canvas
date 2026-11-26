@@ -579,40 +579,47 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
           ))}
         </div>
 
+        {/* 这一条撑开的空白就是工具栏的分区线：左边「手里拿什么」，
+            右边「看的角度」和「对整体做的事」。不加的话十几颗按钮连成
+            一片，找缩放要横着扫一遍。 */}
+        <span className="toolbar-spacer" />
+
+        <div className="tool-set" role="group" aria-label="缩放">
+          <button type="button" onClick={() => zoomBy(1 / ZOOM_STEP)} title="缩小">
+            −
+          </button>
+          <button type="button" onClick={resetZoom} title="回到 100%">
+            {Math.round(doc.viewport.zoom * 100)}%
+          </button>
+          <button type="button" onClick={() => zoomBy(ZOOM_STEP)} title="放大">
+            +
+          </button>
+        </div>
+
         <span className="toolbar-divider" />
 
-        <button type="button" onClick={() => zoomBy(1 / ZOOM_STEP)} title="缩小">
-          −
-        </button>
-        <button type="button" onClick={resetZoom} title="回到 100%">
-          {Math.round(doc.viewport.zoom * 100)}%
-        </button>
-        <button type="button" onClick={() => zoomBy(ZOOM_STEP)} title="放大">
-          +
-        </button>
-
-        <span className="toolbar-divider" />
-
-        <button
-          type="button"
-          onClick={() => store.undo()}
-          disabled={store.getHistory().length === 0}
-          title="撤销最近一次改动"
-        >
-          <UndoIcon />
-          撤销
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (selection.length > 0) store.deleteElements(selection, 'user');
-          }}
-          disabled={selection.length === 0}
-          title="删掉当前选中的元素"
-        >
-          <TrashIcon />
-          删除选中
-        </button>
+        <div className="tool-set" role="group" aria-label="编辑">
+          <button
+            type="button"
+            onClick={() => store.undo()}
+            disabled={store.getHistory().length === 0}
+            title="撤销最近一次改动"
+          >
+            <UndoIcon />
+            撤销
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (selection.length > 0) store.deleteElements(selection, 'user');
+            }}
+            disabled={selection.length === 0}
+            title="删掉当前选中的元素"
+          >
+            <TrashIcon />
+            删除选中
+          </button>
+        </div>
       </div>
 
       <div className="tool-hint">{describeToolMode(tool, connectFrom !== null)}</div>
