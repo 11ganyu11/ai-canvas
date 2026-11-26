@@ -841,6 +841,14 @@ button.ghost:hover:not(:disabled) {
   margin-bottom: auto;
 }
 
+/* 还没开始聊的时候，那几条示例句要贴着输入框，别飘在半空。
+   上下都 auto 是「居中」，对于一整段空白对话很对；但示例句是「点一下就能发」
+   的东西，离手越近越好用 —— 所以只保留 margin-top: auto（把它压到底），
+   把下面那份空白收掉。 */
+.chat-log > .suggest {
+  margin-bottom: 2px;
+}
+
 .bubble {
   padding: 9px 12px;
   border-radius: var(--r-lg);
