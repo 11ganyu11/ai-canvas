@@ -150,6 +150,9 @@ interface MarqueeState {
  * 或者事件是程序造出来的）。捕获失败顶多是拖出画布时收不到事件，
  * 不该让整个按下处理中断 —— 那一断用户会觉得「点了没反应」。
  */
+/** 鼠标中键。`event.button` 的编号：0 左键、1 中键、2 右键。 */
+const MIDDLE_BUTTON = 1;
+
 function capture(node: Element, pointerId: number): void {
   try {
     node.setPointerCapture(pointerId);
@@ -338,6 +341,9 @@ export function CanvasView({
 
   function beginDrag(event: ReactPointerEvent<HTMLDivElement>, el: GeometricElement): void {
     if (editing === el.id) return;
+    // 中键在元素上按下也要平移，不是拖这个元素。
+    // 这里【不能 stopPropagation】—— 让它冒到容器上，由 beginPan 接住。
+    if (event.button === MIDDLE_BUTTON) return;
     // 连线模式下，点元素是「选端点」而不是「拖动它」。
     // 交给 App 去判断这一下是选起点、还是和上一个起点连起来。
     if (mode === 'connect') {
@@ -435,6 +441,18 @@ export function CanvasView({
   function beginPan(event: ReactPointerEvent<HTMLDivElement>): void {
     if (editing !== null) return;
 
+    // 中键拖动 = 平移画布，不管现在手里拿着什么工具。
+    //
+    // 这是 Figma / Excalidraw 的通用手势：想挪一下视角，不必先按 H 换到平移工具、
+    // 挪完再换回来 —— 那两下切换比平移本身还费事。
+    // 放在所有模式分支之前，所以「手里拿着矩形」时中键拖动也是平移，不会掉出一个矩形。
+    if (event.button === MIDDLE_BUTTON) {
+      // 不 preventDefault 的话 Windows 会出「自动滚屏」那个十字箭头。
+      event.preventDefault();
+      startPan(event);
+      return;
+    }
+
     // 放置模式：点一下，元素落在鼠标底下。落点用世界坐标算 ——
     // 屏幕坐标只在渲染层换算，别的层一律不碰（契约 §2-①）。
     if (creationFor(mode) !== null) {
@@ -477,6 +495,11 @@ export function CanvasView({
       return;
     }
 
+    startPan(event);
+  }
+
+  /** 开始平移。中键和「平移」工具共用这一段，免得两份状态初始化慢慢跑偏。 */
+  function startPan(event: ReactPointerEvent<HTMLDivElement>): void {
     capture(event.currentTarget, event.pointerId);
     setPan({
       pointerId: event.pointerId,
@@ -666,6 +689,15 @@ export function CanvasView({
       className={`cv-viewport is-mode-${mode}${pan ? ' is-panning' : ''}${marquee !== null ? ' is-marquee' : ''}`}
       ref={viewportRef}
       onPointerDown={beginPan}
+      // 中键的默认动作要拦掉：Windows 的「自动滚屏」十字箭头、Linux 的中键粘贴，
+      // 都会在中键按下的瞬间抢走这一下。pointerdown 里 preventDefault 不一定够，
+      // 这里再补一道 mousedown（浏览器开始自动滚屏是在 mousedown 的默认动作里）。
+      onMouseDown={(event) => {
+        if (event.button === MIDDLE_BUTTON) event.preventDefault();
+      }}
+      onAuxClick={(event) => {
+        if (event.button === MIDDLE_BUTTON) event.preventDefault();
+      }}
       onPointerMove={movePan}
       onPointerUp={endPan}
       onPointerCancel={endPan}
