@@ -941,6 +941,69 @@ button.ghost:hover:not(:disabled) {
   gap: 6px;
 }
 
+/* 收起来的那一行：整行就是按钮，箭头在右。它替掉了原来一直摊着的
+   黑底轨迹卡 + 每张工具卡 —— 跑完的过程是背景信息，不该占对话的地盘。 */
+.run-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.run-toggle:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.run-toggle.is-failed {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+}
+
+.run-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--text-3);
+}
+
+.run-dot.is-done {
+  background: #10b981;
+}
+
+.run-dot.is-live {
+  background: #3b82f6;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #3b82f6 22%, transparent);
+}
+
+.run-dot.is-failed {
+  background: var(--danger);
+}
+
+.run-text {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-chevron {
+  flex: none;
+  color: var(--text-3);
+}
+
+.tool-group.is-open .trace-card {
+  margin-top: 2px;
+}
+
 .tool-card {
   border: 1px solid var(--line);
   border-left: 3px solid var(--text-3);

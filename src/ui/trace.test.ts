@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { describeStep, hiddenStepCount, shorten, traceHeadline, traceStep, traceSteps } from './trace';
+import {
+  describeStep,
+  hiddenStepCount,
+  shorten,
+  summarizeRun,
+  traceHeadline,
+  traceStep,
+  traceSteps,
+} from './trace';
 import type { ToolCallView, ToolResult } from '../agent/protocol';
 
 function call(over: Partial<ToolCallView> = {}): ToolCallView {
@@ -111,5 +119,51 @@ describe('shorten · 一行别太长', () => {
   it('轨迹里的每一步都受过这道闸', () => {
     const step = traceStep(call({ status: 'succeeded', result: succeeded('一'.repeat(200)) }));
     expect(step.text.length).toBeLessThanOrEqual(73);
+  });
+});
+
+describe('summarizeRun · 收起时那一行写什么', () => {
+  const call = (over: Partial<ToolCallView> = {}): ToolCallView => ({
+    callId: 'c1',
+    name: 'create_elements',
+    title: '创建元素',
+    arguments: {},
+    status: 'succeeded',
+    ...over,
+  });
+
+  it('正常跑完：步数 + 改动处数', () => {
+    const s = summarizeRun([
+      call({ patch: { ops: [{}, {}] } as never }),
+      call({ callId: 'c2' }),
+    ]);
+    expect(s.steps).toBe(2);
+    expect(s.changes).toBe(2);
+    expect(s.text).toContain('2 步');
+    expect(s.text).toContain('2 处');
+  });
+
+  it('只查没改：说「只查看了画布」，而不是「0 处改动」', () => {
+    expect(summarizeRun([call()]).text).toMatch(/只查看/);
+    expect(summarizeRun([call()]).text).not.toContain('0 处');
+  });
+
+  it('还在跑的时候写成「执行中」，不假装已完成', () => {
+    const s = summarizeRun([call(), call({ callId: 'c2', status: 'running' })]);
+    expect(s.running).toBe(1);
+    expect(s.text).toMatch(/执行中|正在/);
+    expect(s.text).not.toContain('已完成');
+  });
+
+  it('有步失败要说出来 —— 收起来也不能把失败藏掉', () => {
+    const s = summarizeRun([call(), call({ callId: 'c2', status: 'failed' })]);
+    expect(s.failed).toBe(1);
+    expect(s.text).toContain('失败');
+  });
+
+  it('一步都没走时不会写成「0 步」这种废话', () => {
+    const s = summarizeRun([]);
+    expect(s.steps).toBe(0);
+    expect(s.text).toMatch(/没有|没/);
   });
 });

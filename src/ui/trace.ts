@@ -99,3 +99,44 @@ export function traceHeadline(total: number, shown: number): string {
 export function hiddenStepCount(total: number, shown: number): number {
   return Math.max(0, total - shown);
 }
+
+/* ------------------------------------------------------ 收起来写什么 ---- */
+
+/**
+ * 一次工具过程在**收起状态**下要说的那句话。
+ *
+ * 为什么需要它：执行过程（轨迹卡 + 每张工具卡）跑完就没用了，
+ * 一直摊在对话里会把真正要看的那段回答顶到很远的地方。
+ * 但「藏起来」和「藏掉失败」是两件事 —— 有步失败、还在跑，都必须写在这一行上。
+ */
+export interface RunSummary {
+  steps: number;
+  /** 一共改了几处（所有 patch 的 ops 之和）。 */
+  changes: number;
+  failed: number;
+  running: number;
+  text: string;
+}
+
+export function summarizeRun(calls: readonly ToolCallView[]): RunSummary {
+  const steps = calls.length;
+  const changes = calls.reduce((sum, call) => sum + (call.patch?.ops.length ?? 0), 0);
+  const failed = calls.filter((call) => call.status === 'failed').length;
+  const running = calls.filter(
+    (call) => call.status === 'running' || call.status === 'pending_approval',
+  ).length;
+
+  let text: string;
+  if (steps === 0) {
+    text = '没有调用工具';
+  } else if (running > 0) {
+    text = `执行中 · 已走 ${steps} 步`;
+  } else {
+    const parts = [`已完成 · ${steps} 步`];
+    parts.push(changes > 0 ? `改动 ${changes} 处` : '只查看了画布');
+    if (failed > 0) parts.push(`${failed} 步失败`);
+    text = parts.join(' · ');
+  }
+
+  return { steps, changes, failed, running, text };
+}

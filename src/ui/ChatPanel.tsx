@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createContextBuilder } from '../agent/context/builder';
-import { hiddenStepCount, traceHeadline, traceSteps } from './trace';
+import { hiddenStepCount, summarizeRun, traceHeadline, traceSteps } from './trace';
 import { describePatch, type AgentEvent, type ContextBuilder, type ApprovalDecision, type ExecutionMode, type PendingAction, type PlanStep, type ToolCallView, type ToolResult } from '../agent/protocol';
 import { createAgentSession, type AgentSession } from '../agent/session';
 import { createDefaultToolRegistry } from '../agent/tools/index';
@@ -29,10 +29,10 @@ import {
 let uid = 0;
 
 const SUGGESTIONS = [
-  '画一个登录流程图',
-  '把画布上的元素排整齐',
-  '加一条便签：记得改密码',
-  '这张画布上有什么',
+  '画一张用户登录流程图，要有失败分支',
+  '把这张画布上重叠的东西排开',
+  '给「凭证有效？」补一条「否」到「锁定账号」',
+  '说说这张画布在讲什么',
 ];
 
 /**
@@ -166,6 +166,9 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
   // state 在同一批事件里还是旧的。
   const turnRef = useRef(0);
   const [explainOpen, setExplainOpen] = useState<readonly number[]>([]);
+  // 执行过程默认收起：跑完就没用了，摊在对话里会把真正要看的那段回答顶远。
+  // 跑的时候自动展开（那会儿过程就是有用信息），跑完自动收回。
+  const [openRuns, setOpenRuns] = useState<readonly number[]>([]);
   const [stepLimit, setStepLimit] = useState<number>(() => loadStepLimit());
 
   // 不重建会话：AgentSession 的 mode 和步数上限都是运行时可切的
@@ -258,6 +261,10 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
     setPending(null);
     setDoneReason(null);
     void pump(session.resolveApproval(decision));
+  }
+
+  function toggleRun(id: number): void {
+    setOpenRuns((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
   function toggleExplain(id: number): void {
@@ -373,8 +380,25 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
           if (block.kind === 'tools') {
             const steps = traceSteps(block.calls);
             const hidden = hiddenStepCount(block.calls.length, steps.length);
+            const summary = summarizeRun(block.calls);
+            // 跑的时候自动摊开 —— 这时候「它走到哪儿了」就是用户最想看的；
+            // 跑完自动收起，只留一行「已完成 · N 步 · 改动 M 处」。
+            const live = summary.running > 0;
+            const expanded = live || openRuns.includes(block.id);
             return (
-              <div className="tool-group" key={block.id}>
+              <div className={`tool-group${expanded ? ' is-open' : ''}`} key={block.id}>
+                <button
+                  type="button"
+                  className={`run-toggle${summary.failed > 0 ? ' is-failed' : ''}`}
+                  aria-expanded={expanded}
+                  onClick={() => toggleRun(block.id)}
+                >
+                  <span className={`run-dot is-${live ? 'live' : summary.failed > 0 ? 'failed' : 'done'}`} />
+                  <span className="run-text">{summary.text}</span>
+                  <span className="run-chevron">{expanded ? '▾' : '›'}</span>
+                </button>
+                {expanded && (
+                <>
                 {/* 过程用黑底一条条滚，结果用白卡一张张摆：用户要的是
                     「它现在走到哪儿了」，白卡一张张长大反而看不清节奏。 */}
                 <div className="trace-card">
@@ -410,15 +434,21 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
                     {call.patch != null && <div className="muted">{describePatch(call.patch)}</div>}
                   </div>
                 ))}
+                </>
+                )}
               </div>
             );
           }
           if (block.kind === 'agent') {
             const open = explainOpen.includes(block.id);
+            // 没调过工具的回复没什么可解释的 —— 一个点了什么也不多说的问号
+            // 比没有更糟，用户会以为漏了什么。
+            const explained = blocks.some((b) => b.kind === 'tools' && b.turn === block.turn);
             return (
               <div className="bubble-wrap" key={block.id}>
                 <div className="bubble is-agent">
                   {renderInline(block.text)}
+                  {explained && (
                   <button
                     type="button"
                     className="explain-toggle"
@@ -429,6 +459,7 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
                   >
                     ?
                   </button>
+                  )}
                 </div>
                 {open && <div className="explain-box">{explainFor(block.turn)}</div>}
               </div>
