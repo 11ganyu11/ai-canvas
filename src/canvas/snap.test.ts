@@ -12,7 +12,7 @@
  * ========================================================================== */
 import { describe, expect, it } from 'vitest';
 import type { Bounds } from '../types/canvas';
-import { SNAP_THRESHOLD, snapBounds } from './snap';
+import { SNAP_THRESHOLD, snapBounds, snapResize } from './snap';
 
 function box(x: number, y: number, width = 160, height = 60): Bounds {
   return { x, y, width, height };
@@ -86,5 +86,50 @@ describe('snapBounds · 差一点点就对齐', () => {
   it('阈值可以调 —— 放大到 200% 时界面会传更小的世界阈值', () => {
     expect(snapBounds(box(112, 400), [box(100, 0)], 2).dx).toBe(0);
     expect(snapBounds(box(102, 400), [box(100, 0)], 2).dx).toBe(-2);
+  });
+});
+
+describe('snapResize · 改大小时也吸', () => {
+  const other = { x: 200, y: 0, width: 100, height: 100 };
+
+  it('拖右边过去，差 3 像素就吸到对方左边缘', () => {
+    const r = snapResize({ x: 0, y: 200, width: 197, height: 50 }, 'e', [other]);
+    expect(r.box.x).toBe(0);
+    expect(r.box.width).toBe(200);
+    expect(r.guides.some((g) => g.axis === 'x' && g.at === 200)).toBe(true);
+  });
+
+  it('拖左上角时，右边和下边一点都不许动', () => {
+    const r = snapResize({ x: 203, y: 3, width: 100, height: 100 }, 'nw', [other]);
+    expect(r.box.x).toBe(200);
+    expect(r.box.y).toBe(0);
+    // 右边缘 = x + width 保持不变
+    expect(r.box.x + r.box.width).toBeCloseTo(303, 6);
+    expect(r.box.y + r.box.height).toBeCloseTo(103, 6);
+  });
+
+  it('差得远就不吸，盒子原样返回', () => {
+    const box = { x: 0, y: 200, width: 100, height: 50 };
+    const r = snapResize(box, 'e', [other]);
+    expect(r.box).toEqual(box);
+    expect(r.guides).toHaveLength(0);
+  });
+
+  it('只改上边和下边时不做横向吸附', () => {
+    const r = snapResize({ x: 0, y: 0, width: 100, height: 97 }, 's', [other]);
+    expect(r.box.x).toBe(0);
+    expect(r.box.width).toBe(100);
+    expect(r.box.height).toBe(100);
+  });
+
+  it('吸到中心线也算 —— 六条参考线都认', () => {
+    const r = snapResize({ x: 0, y: 0, width: 100, height: 47 }, 's', [other]);
+    expect(r.box.height).toBe(50); // other 的水平中心线 y=50
+    expect(r.guides[0]!.at).toBe(50);
+  });
+
+  it('没有别的元素时不吸', () => {
+    const box = { x: 0, y: 0, width: 100, height: 100 };
+    expect(snapResize(box, 'se', []).box).toEqual(box);
   });
 });

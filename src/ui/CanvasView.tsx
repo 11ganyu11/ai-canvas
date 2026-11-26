@@ -13,7 +13,7 @@ import { connectorLabelPoint, connectorPath, type ConnectorRouting } from '../ca
 import { elementsInRect, normalizeRect } from '../canvas/marquee';
 import { RESIZE_HANDLES, resizeBounds, type ResizeHandle } from '../canvas/resize';
 import { textStyleOf } from '../canvas/text-style';
-import { SNAP_THRESHOLD, snapBounds, type SnapGuide } from '../canvas/snap';
+import { SNAP_THRESHOLD, snapBounds, snapResize, type SnapGuide } from '../canvas/snap';
 import { fitTextBox } from '../canvas/text-fit';
 import { screenToWorld, wheelZoomFactor, zoomAt, type Point } from '../canvas/viewport';
 import {
@@ -64,13 +64,41 @@ interface CanvasViewProps {
   onEditStarted?: () => void;
 }
 
+/**
+ * 拖动中的整组包围盒（按这次拖出来的位移平移后）。
+ * 吸附要对着「整组的外框」算 —— 对着单个元素算的话，组里靠里的那个
+ * 会先吸上，整个组就被拉散了。
+ */
+function unionOfDrag(
+  group: DragState['group'],
+  dx: number,
+  dy: number,
+): { x: number; y: number; width: number; height: number } | null {
+  if (group.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const item of group) {
+    minX = Math.min(minX, item.x + dx);
+    minY = Math.min(minY, item.y + dy);
+    maxX = Math.max(maxX, item.x + dx + item.width);
+    maxY = Math.max(maxY, item.y + dy + item.height);
+  }
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
 interface DragState {
+  /** 抓住的那一个（用来判断「点的是谁」）。 */
   id: ElementId;
+  /**
+   * 跟着一起走的整组。选中了六个再拖其中一个，六个都得动 ——
+   * 只动一个的话，多选唯一能做的事就是「批量删」，很反直觉。
+   */
+  group: Array<{ id: ElementId; x: number; y: number; width: number; height: number }>;
   pointerId: number;
   startClientX: number;
   startClientY: number;
-  originX: number;
-  originY: number;
   dx: number;
   dy: number;
   /** 吸附带来的额外偏移（拖到差一点点对齐时自动补上的那几像素）。 */
@@ -97,6 +125,8 @@ interface ResizeState {
   startBounds: { x: number; y: number; width: number; height: number };
   /** 预览用的盒子。拖动期间只改它，松手才落一次 store。 */
   box: { x: number; y: number; width: number; height: number };
+  /** 这一下吸到了谁的对齐线（画出来给用户看）。 */
+  guides: SnapGuide[];
   moved: boolean;
 }
 
@@ -296,13 +326,19 @@ export function CanvasView({
     if (mode !== 'select') return;
     selectElement(event, el.id);
     event.currentTarget.setPointerCapture(event.pointerId);
+    // selectElement 已经把选中定下来了，这里照着它建组：
+    // 被抓住的那个一定在里面（点一个没选中的元素时它就是唯一选中）。
+    const ids = store.getSelection();
+    const group = (ids.includes(el.id) ? ids : [el.id])
+      .map((id) => store.getElement(id))
+      .filter((item): item is GeometricElement => item !== undefined && isGeometric(item))
+      .map((item) => ({ id: item.id, x: item.x, y: item.y, width: item.width, height: item.height }));
     setDrag({
       id: el.id,
+      group: group.length === 0 ? [{ id: el.id, x: el.x, y: el.y, width: el.width, height: el.height }] : group,
       pointerId: event.pointerId,
       startClientX: event.clientX,
       startClientY: event.clientY,
-      originX: el.x,
-      originY: el.y,
       dx: 0,
       dy: 0,
       snapDx: 0,
@@ -330,31 +366,32 @@ export function CanvasView({
     dx: number,
     dy: number,
   ): { dx: number; dy: number; guides: SnapGuide[] } {
-    const self = store.getElement(current.id);
-    if (self === undefined || !isGeometric(self)) return { dx: 0, dy: 0, guides: [] };
-    const moving = {
-      x: current.originX + dx,
-      y: current.originY + dy,
-      width: self.width,
-      height: self.height,
-    };
+    const moving = unionOfDrag(current.group, dx, dy);
+    if (moving === null) return { dx: 0, dy: 0, guides: [] };
+    const groupIds = new Set(current.group.map((item) => item.id));
     const targets = store
       .listElements()
-      .filter((el): el is GeometricElement => isGeometric(el) && el.id !== current.id)
+      .filter((el): el is GeometricElement => isGeometric(el) && !groupIds.has(el.id))
       .map((el) => ({ x: el.x, y: el.y, width: el.width, height: el.height }));
     return snapBounds(moving, targets, SNAP_THRESHOLD / viewport.zoom);
   }
+
 
   function endDrag(event: ReactPointerEvent<HTMLDivElement>): void {
     if (!drag || drag.pointerId !== event.pointerId) return;
     setDrag(null);
 
     // 取整，否则拖一下画布上就全是 137.4218753 这种坐标。
-    const x = Math.round(drag.originX + drag.dx + drag.snapDx);
-    const y = Math.round(drag.originY + drag.dy + drag.snapDy);
+    // 整组共用同一个取整后的位移 —— 各自取整会让它们之间的相对距离
+    // 在拖完之后悄悄变一两个像素。
+    const movedX = Math.round(drag.dx + drag.snapDx);
+    const movedY = Math.round(drag.dy + drag.snapDy);
     // 一格都没动就别产生 patch —— 否则撤销栈里全是「什么都没发生」。
-    if (x === drag.originX && y === drag.originY) return;
-    store.updateElements([{ id: drag.id, patch: { x, y } }], 'user');
+    if (movedX === 0 && movedY === 0) return;
+    store.updateElements(
+      drag.group.map((item) => ({ id: item.id, patch: { x: Math.round(item.x + movedX), y: Math.round(item.y + movedY) } })),
+      'user',
+    );
   }
 
   /**
@@ -429,6 +466,14 @@ export function CanvasView({
    * 只对「恰好选中一个几何元素」出现控制点：多选时改大小要先想清楚
    * 「以谁为基准缩放」，那是另一件事，不该顺手做掉。
    */
+  /** 改大小时可以和谁对齐：除了自己以外的所有几何元素。 */
+  function resizeSnapTargets(selfId: ElementId): Array<{ x: number; y: number; width: number; height: number }> {
+    return store
+      .listElements()
+      .filter((el): el is GeometricElement => isGeometric(el) && el.id !== selfId)
+      .map((el) => ({ x: el.x, y: el.y, width: el.width, height: el.height }));
+  }
+
   function beginResize(
     event: ReactPointerEvent<HTMLSpanElement>,
     handle: ResizeHandle,
@@ -446,6 +491,7 @@ export function CanvasView({
       startClientY: event.clientY,
       startBounds: bounds,
       box: bounds,
+      guides: [],
       moved: false,
     });
   }
@@ -457,10 +503,16 @@ export function CanvasView({
       const dy = (event.clientY - resize.startClientY) / zoom;
       // Shift 是【每次 move 现读】的，不是按下时记下来的 ——
       // 用户常常是拖到一半才想起来要锁比例。
-      const box = resizeBounds(resize.startBounds, resize.handle, dx, dy, {
+      const raw = resizeBounds(resize.startBounds, resize.handle, dx, dy, {
         keepAspect: event.shiftKey,
       });
-      setResize((current) => (current === null ? null : { ...current, box, moved: true }));
+      // 按住 Shift 锁比例时不吸 —— 比例一被吸动就不再是那个比例了。
+      const snapped = event.shiftKey
+        ? { box: raw, guides: [] }
+        : snapResize(raw, resize.handle, resizeSnapTargets(resize.id), SNAP_THRESHOLD / zoom);
+      setResize((current) =>
+        current === null ? null : { ...current, box: snapped.box, guides: snapped.guides, moved: true },
+      );
       return;
     }
     if (marquee !== null && marquee.pointerId === event.pointerId) {
@@ -662,7 +714,7 @@ export function CanvasView({
 
         {shapes.map((el) => {
           const active = selected.has(el.id);
-          const offset = drag && drag.id === el.id ? drag : null;
+          const offset = drag !== null && drag.group.some((item) => item.id === el.id) ? drag : null;
           // 正在改大小就用预览的盒子画 —— 拖动期间不能写 store（会把撤销栈灌满），
           // 所以预览只能靠这里覆盖，等松手才落一次 updateElements。
           const preview = resize !== null && resize.id === el.id ? resize.box : null;
@@ -757,7 +809,7 @@ export function CanvasView({
       )}
       {/* 吸附参考线：拖到和谁对齐了，就把那条线画出来。
           也画在屏幕坐标里 —— 世界坐标画的话线宽会跟着缩放变粗。 */}
-      {drag?.guides.map((guide) => {
+      {(drag?.guides ?? resize?.guides ?? []).map((guide) => {
         return guide.axis === 'x' ? (
           <div
             key={`${guide.axis}-${guide.at}`}

@@ -14,11 +14,13 @@
  * 纯函数：不碰 store、不碰 DOM，输入输出全是世界坐标。
  * ========================================================================== */
 import type { Bounds } from '../types/canvas';
+import type { ResizeHandle } from './resize';
 
 /** 世界坐标里差多少以内算「差点对齐」。6 是缩放 100% 时的六个屏幕像素。 */
 export const SNAP_THRESHOLD = 6;
 
 export type SnapAxis = 'x' | 'y';
+
 
 export interface SnapGuide {
   axis: SnapAxis;
@@ -100,4 +102,93 @@ export function snapBounds(
   }
 
   return result;
+}
+/**
+ * 改大小时的吸附：把**正在动的那条边**吸到别人的对齐线上。
+ *
+ * 为什么不能用 `snapBounds()`：它只会整体平移（`dx/dy` 一样），
+ * 而拖右下角的时候左边和上边是不动的 —— 整体平移会把不该动的那条边也拖走。
+ * 所以这里按把手拆成「哪几条边在动」，一条一条吸。
+ */
+export interface ResizeSnap {
+  box: Bounds;
+  guides: SnapGuide[];
+}
+
+const EPSILON = 0.0001;
+
+function edgeSides(handle: ResizeHandle): { x: 'start' | 'end' | null; y: 'start' | 'end' | null } {
+  return {
+    x: handle.includes('w') ? 'start' : handle.includes('e') ? 'end' : null,
+    y: handle.includes('n') ? 'start' : handle.includes('s') ? 'end' : null,
+  };
+}
+
+export function snapResize(
+  box: Bounds,
+  handle: ResizeHandle,
+  targets: readonly Bounds[],
+  threshold: number = SNAP_THRESHOLD,
+): ResizeSnap {
+  if (targets.length === 0 || threshold <= 0) return { box, guides: [] };
+  const sides = edgeSides(handle);
+  const next: Bounds = { ...box };
+  const guides: SnapGuide[] = [];
+
+  // 横轴：只在左/右边在动时吸
+  if (sides.x !== null) {
+    const edge = sides.x === 'start' ? box.x : box.x + box.width;
+    let best: { delta: number; at: number; from: number; to: number } | null = null;
+    for (const target of targets) {
+      for (const [at, ty] of [
+        [target.x, target.y],
+        [target.x + target.width / 2, target.y],
+        [target.x + target.width, target.y],
+      ] as Array<[number, number]>) {
+        const delta = at - edge;
+        if (Math.abs(delta) > threshold) continue;
+        if (best !== null && Math.abs(delta) >= Math.abs(best.delta)) continue;
+        best = { delta, at, from: Math.min(box.y, ty), to: Math.max(box.y + box.height, ty + target.height) };
+      }
+    }
+    if (best !== null) {
+      if (sides.x === 'start') {
+        next.x = best.at;
+        next.width = Math.max(0, box.width - best.delta);
+      } else {
+        next.width = Math.max(0, box.width + best.delta);
+      }
+      guides.push({ axis: 'x', at: best.at, from: best.from, to: best.to });
+    }
+  }
+
+  // 纵轴
+  if (sides.y !== null) {
+    const edge = sides.y === 'start' ? box.y : box.y + box.height;
+    let best: { delta: number; at: number; from: number; to: number } | null = null;
+    for (const target of targets) {
+      for (const [at, tx] of [
+        [target.y, target.x],
+        [target.y + target.height / 2, target.x],
+        [target.y + target.height, target.x],
+      ] as Array<[number, number]>) {
+        const delta = at - edge;
+        if (Math.abs(delta) > threshold) continue;
+        if (best !== null && Math.abs(delta) >= Math.abs(best.delta)) continue;
+        best = { delta, at, from: Math.min(box.x, tx), to: Math.max(box.x + box.width, tx + target.width) };
+      }
+    }
+    if (best !== null) {
+      if (sides.y === 'start') {
+        next.y = best.at;
+        next.height = Math.max(0, box.height - best.delta);
+      } else {
+        next.height = Math.max(0, box.height + best.delta);
+      }
+      guides.push({ axis: 'y', at: best.at, from: best.from, to: best.to });
+    }
+  }
+
+  if (next.width < EPSILON || next.height < EPSILON) return { box, guides: [] };
+  return { box: next, guides };
 }

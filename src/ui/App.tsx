@@ -8,6 +8,7 @@ import { findFreeSpot } from '../canvas/placement';
 import { edgeAnchors } from '../canvas/connector-path';
 import { attachAutosave, clearDoc, type DocBackend } from '../canvas/persistence';
 import { createTabSync } from '../canvas/sync';
+import { exportJson, exportPng, exportSvg, importJson, pickJsonFile } from './file-ops';
 import {
   ELEMENT_SIZE_DEFAULTS,
   SHAPE_KINDS,
@@ -39,6 +40,7 @@ import {
   RoundedIcon,
   TextIcon,
   TrashIcon,
+  DownloadIcon,
   TriangleIcon,
   RedoIcon,
   UndoIcon,
@@ -359,6 +361,47 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
     setConnectFrom(null);
     pickTool(DEFAULT_TOOL_MODE);
   }
+
+  // 导出 / 导入：一次只开一个，关掉的方式和右键菜单一样（点别处 / 滚轮 / Esc）。
+  const [fileMenu, setFileMenu] = useState(false);
+  const [fileNote, setFileNote] = useState<string | null>(null);
+
+  function runExport(kind: 'png' | 'svg' | 'json'): void {
+    setFileMenu(false);
+    const doc = store.getDoc();
+    try {
+      if (kind === 'json') {
+        exportJson(doc);
+        setFileNote('已导出 JSON —— 换台机器导回来还是这张图');
+      } else if (kind === 'svg') {
+        exportSvg(doc);
+        setFileNote('已导出 SVG —— 矢量图，放进文档和 PPT 都不糊');
+      } else {
+        void exportPng(doc).then(
+          () => setFileNote('已导出 PNG'),
+          () => setFileNote('导出 PNG 失败，换 SVG 试试'),
+        );
+      }
+    } catch {
+      setFileNote('导出失败');
+    }
+  }
+
+  function runImport(): void {
+    setFileMenu(false);
+    void pickJsonFile().then((text) => {
+      if (text === null) return;
+      const result = importJson(store, text);
+      setFileNote(result.message);
+    });
+  }
+
+  /** 那句提示自己消失，不用用户去关。 */
+  useEffect(() => {
+    if (fileNote === null) return;
+    const timer = setTimeout(() => setFileNote(null), 3600);
+    return () => clearTimeout(timer);
+  }, [fileNote]);
 
   // 快捷键：V/H/T/N/R/O/D 切模式，Esc 回选择。
   // 输入框里打字时一律不拦 —— 否则在便签里打一个 v 就被拽走了。
@@ -733,9 +776,29 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
             删除选中
           </button>
         </div>
+
+        <span className="toolbar-divider" />
+
+        <div className="tool-set" role="group" aria-label="文件">
+          <div className="file-menu-wrap">
+            <button type="button" onClick={() => setFileMenu((open) => !open)} title="导出成图片或者数据文件">
+              <DownloadIcon />
+              导出
+            </button>
+            {fileMenu && (
+              <div className="file-menu" role="menu">
+                <button type="button" onClick={() => runExport('png')}>导出 PNG（图片）</button>
+                <button type="button" onClick={() => runExport('svg')}>导出 SVG（矢量）</button>
+                <button type="button" onClick={() => runExport('json')}>导出 JSON（数据）</button>
+                <button type="button" onClick={runImport}>导入 JSON…</button>
+              </div>
+            )}
+          </div>
+        </div>
       </div>
 
       <div className="tool-hint">{describeToolMode(tool, connectFrom !== null)}</div>
+      {fileNote !== null && <div className="file-note" role="status">{fileNote}</div>}
 
       <main className="app-body">
         <div className="canvas-shell" ref={shellRef}>
