@@ -48,7 +48,7 @@ export { arrangeElementsTool } from './arrange-elements';
 export { connectElementsTool } from './connect-elements';
 export { createElementsTool } from './create-elements';
 export { deleteElementsTool } from './delete-elements';
-export { MAX_SEARCH_RESULTS, createSearchElementsTool, searchElementsTool } from './search-elements';
+export { MAX_SEARCH_RESULTS, createSearchElementsTool } from './search-elements';
 export { FINDING_KINDS, createReviewCanvasTool, reviewCanvasTool } from './review-canvas';
 export { MAX_HISTORY_RESULTS, summarizeHistoryTool } from './summarize-history';
 export { createToolRegistry } from './registry';

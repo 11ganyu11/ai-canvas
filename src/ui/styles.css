@@ -2140,3 +2140,53 @@ button.ghost:hover:not(:disabled) {
   box-shadow: var(--shadow-md);
   pointer-events: none;
 }
+
+/* 画布内搜索 */
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+}
+
+.search-field input {
+  width: 168px;
+  border: none;
+  outline: none;
+  background: none;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.search-field input::placeholder {
+  color: var(--text-3, #6b7a91);
+}
+
+.search-count {
+  font-size: 11px;
+  color: var(--text-3, #6b7a91);
+  white-space: nowrap;
+}
+
+/* 命中的元素：一圈琥珀色虚线。用虚线而不是实线，是为了和「选中」的蓝色实线分开 */
+.cv-el.is-found {
+  outline: 2px dashed #f59e0b;
+  outline-offset: 2px;
+}
+
+/* 跨机器同步时徽标换个颜色：房间模式才是「真的连到了别处」 */
+.sync-badge.is-remote::before {
+  background: #f59e0b;
+}
+
+.sync-badge.is-remote.is-online::before {
+  background: #10b981;
+}
+
+.sync-badge.is-remote.is-offline::before {
+  background: #dc2626;
+}

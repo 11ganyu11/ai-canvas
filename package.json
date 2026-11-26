@@ -6,6 +6,7 @@
   "description": "支持 AI Agent 协作的智能画布 —— 画布数据契约与 Agent 协议",
   "scripts": {
     "dev": "vite",
+    "sync": "node server/sync.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",

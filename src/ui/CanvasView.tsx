@@ -61,6 +61,8 @@ interface CanvasViewProps {
    * 否则下次再点同一个元素（值没变）就不会有反应。
    */
   editTarget?: ElementId | null;
+  /** 搜索命中的元素：画一圈虚线标出来，不改任何数据。 */
+  foundIds?: ReadonlySet<ElementId>;
   onEditStarted?: () => void;
 }
 
@@ -203,6 +205,7 @@ export function CanvasView({
   onContextBlank,
   editTarget,
   onEditStarted,
+  foundIds,
 }: CanvasViewProps) {
   const { doc, selection } = useCanvasState(store);
   const viewport = doc.viewport;
@@ -724,6 +727,7 @@ export function CanvasView({
             el.type === 'shape' ? `cv-el-shape-${el.shape}` : '',
             active ? 'is-selected' : '',
             connectFrom === el.id ? 'is-connect-source' : '',
+            foundIds?.has(el.id) === true ? 'is-found' : '',
             editing === el.id ? 'is-editing' : '',
           ]
             .filter(Boolean)

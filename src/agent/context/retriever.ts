@@ -4,129 +4,20 @@ import {
   type CanvasElement,
   type CanvasStoreApi,
   type ElementId,
-  type ElementType,
-  type ShapeElement,
 } from '../../types/canvas';
+import { DEFAULT_SEARCH_LIMIT, expandTerms, queryTerms, scoreElement, textOf } from '../../canvas/text-search';
 import { toDigest, type ElementDigest, type ElementRetriever } from '../protocol';
 
 /**
- * 关键词检索。
+ * 关键词检索器。
  *
- * 为什么不是「`queryElements({ keyword })` 包一层」：那个只做整串子串匹配，
- * 用户说「把开始那个框删掉」时整句一个元素都匹配不上。这里多做了两件事 ——
- * 把句子切成词，以及让元素带上自己的类型名。
- *
- * 为什么不上分词器：一张画布撑死几百个元素，标点和大小的开销都比命中率重要。
- * 二元组对中文够用了，而且没有词典就永远不会「切错词」。
+ * 打分逻辑本身搬到了 `canvas/text-search` —— 界面上「搜索元素并高亮」
+ * 用的是同一套（同一个提问在两处给出不同结果，用户会以为其中一个坏了）。
+ * 这里只负责把命中的元素整理成 `ElementDigest` 给模型看。
  */
 
-const TYPE_NAMES: Record<ElementType, string> = {
-  text: '文本',
-  shape: '形状',
-  note: '便签',
-  connector: '连线',
-};
-
-const SHAPE_NAMES: Record<ShapeElement['shape'], string> = {
-  rect: '矩形',
-  rounded: '圆角矩形',
-  ellipse: '椭圆',
-  diamond: '菱形',
-  triangle: '三角形',
-  hexagon: '六边形',
-  cylinder: '圆柱',
-};
-
-/** 命中位置的分值。文字最可信，id 其次，类型名只是兜底。 */
-const TEXT_WEIGHT = 3;
-const ID_WEIGHT = 2;
-const TYPE_WEIGHT = 1;
-/** 所有词都命中，说明这不是碰巧撞上一个字。 */
-const FULL_MATCH_BONUS = 2;
-
-export const DEFAULT_SEARCH_LIMIT = 10;
-
-const CJK = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/u;
-const WORD_CHAR = /[\p{L}\p{N}]/u;
-
-function isCjk(ch: string): boolean {
-  return CJK.test(ch);
-}
-
-function typeNameOf(el: CanvasElement): string {
-  if (el.type === 'shape') return `${TYPE_NAMES.shape} ${SHAPE_NAMES[el.shape]}`;
-  return TYPE_NAMES[el.type];
-}
-
-/**
- * 把一句人话切成检索用的词。
- *
- * 中文按**二元组**切（「进入首页」→ 进入 / 入首 / 首页），英文数字按空白和标点切。
- * 这样不需要词典，「把开始那个框删掉」也能切出「开始」。
- */
-export function queryTerms(raw: string): string[] {
-  const text = raw.toLowerCase();
-  const out: string[] = [];
-  const seen = new Set<string>();
-  const push = (term: string): void => {
-    if (term === '' || seen.has(term)) return;
-    seen.add(term);
-    out.push(term);
-  };
-
-  let i = 0;
-  while (i < text.length) {
-    const ch = text[i]!;
-    if (isCjk(ch)) {
-      let j = i;
-      while (j < text.length && isCjk(text[j]!)) j += 1;
-      const run = text.slice(i, j);
-      if (run.length === 1) {
-        push(run);
-      } else {
-        for (let k = 0; k + 2 <= run.length; k += 1) push(run.slice(k, k + 2));
-      }
-      i = j;
-    } else if (WORD_CHAR.test(ch)) {
-      let j = i;
-      while (j < text.length && !isCjk(text[j]!) && WORD_CHAR.test(text[j]!)) j += 1;
-      push(text.slice(i, j));
-      i = j;
-    } else {
-      i += 1;
-    }
-  }
-
-  return out;
-}
-
-/** 单个元素对一组词的分值。0 分表示不相关，不返回。 */
-export function scoreElement(el: CanvasElement, terms: readonly string[]): number {
-  if (terms.length === 0) return 0;
-
-  // 连线的「文字」是 label —— 它的 text 字段根本不存在，别去读。
-  const text = (el.type === 'connector' ? el.label : el.text).toLowerCase();
-  const id = el.id.toLowerCase();
-  const typeHay = typeNameOf(el).toLowerCase();
-
-  let score = 0;
-  let matched = 0;
-  for (const term of terms) {
-    if (text.includes(term)) {
-      score += TEXT_WEIGHT;
-      matched += 1;
-    } else if (id.includes(term)) {
-      score += ID_WEIGHT;
-      matched += 1;
-    } else if (typeHay.includes(term)) {
-      score += TYPE_WEIGHT;
-      matched += 1;
-    }
-  }
-
-  if (score === 0) return 0;
-  return matched === terms.length ? score + FULL_MATCH_BONUS : score;
-}
+// 老调用点（builder、测试）从这儿拿，别改它们的 import 路径。
+export { DEFAULT_SEARCH_LIMIT, queryTerms, scoreElement };
 
 export interface KeywordRetrieverOptions {
   /** 默认返回条数，不传就是 DEFAULT_SEARCH_LIMIT。 */
@@ -165,6 +56,115 @@ export function createKeywordRetriever(options: KeywordRetrieverOptions = {}): E
 
       return hits.slice(0, capped).map(({ el }) =>
         toDigest(el, { bounds: getElementBounds(el, lookup), degree: degrees.get(el.id) ?? 0 }),
+      );
+    },
+  };
+}
+
+/* ============================================================================
+ * 语义检索：同义词扩展 + 可插拔的向量重排
+ * ============================================================================
+ * 课程要求是「关键词**或**语义」，所以纯关键词已经算满足了；这里补的是
+ * 用户换个说法就查不到的短板 —— 「删掉付款那框」而画布上写的是「支付」。
+ *
+ * 分两层，能分开用：
+ *   1. 同义词扩展（本地，零依赖，默认就开）—— 覆盖说法差异。
+ *   2. 向量重排（可选，注入 `EmbeddingProvider`）—— 覆盖「字面完全不像
+ *      但意思近」的情况，比如「客户登录不了」对上「账号进不去」。
+ * 第 2 层不注入就自动跳过，注入失败也只是退回第 1 层，**永远不抛**。
+ * ========================================================================== */
+
+/** 只要求这一个方法 —— 换任何一家 embeddings 接口都行，测试里塞个假的。 */
+export interface EmbeddingProvider {
+  embed(texts: readonly string[]): Promise<number[][]>;
+}
+
+/** 向量相似度在总分里的权重。关键词命中的权重视为 1。 */
+export const SEMANTIC_WEIGHT = 0.8;
+/**
+ * 相似度低于这个值就当没对上。
+ * 不定这个门槛的话，任何两段文字算出来的余弦都有一点点正数 ——
+ * 结果就是「问什么都能查到整张画布」，和没做检索一样。
+ */
+export const SEMANTIC_MIN = 0.15;
+
+export function cosineSimilarity(a: readonly number[], b: readonly number[]): number {
+  const length = Math.min(a.length, b.length);
+  if (length === 0) return 0;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < length; i += 1) {
+    const va = a[i] ?? 0;
+    const vb = b[i] ?? 0;
+    dot += va * vb;
+    na += va * va;
+    nb += vb * vb;
+  }
+  if (na === 0 || nb === 0) return 0;
+  return dot / Math.sqrt(na * nb);
+}
+
+export interface HybridRetrieverOptions {
+  limit?: number;
+  /** 不传就只有同义词扩展，纯本地。 */
+  embedder?: EmbeddingProvider;
+  semanticWeight?: number;
+}
+
+export function createHybridRetriever(options: HybridRetrieverOptions = {}): ElementRetriever {
+  const fallbackLimit = Math.max(0, options.limit ?? DEFAULT_SEARCH_LIMIT);
+  const semanticWeight = options.semanticWeight ?? SEMANTIC_WEIGHT;
+
+  return {
+    kind: 'hybrid',
+    async search(query, canvas: CanvasStoreApi, limit) {
+      const elements = canvas.listElements();
+      if (elements.length === 0) return [];
+      const max = Math.max(0, limit ?? fallbackLimit);
+      const terms = expandTerms(queryTerms(query));
+      const keywordScores = new Map<ElementId, number>();
+      let top = 0;
+      for (const el of elements) {
+        const score = scoreElement(el, terms);
+        if (score > 0) {
+          keywordScores.set(el.id, score);
+          top = Math.max(top, score);
+        }
+      }
+
+      let semantic = new Map<ElementId, number>();
+      if (options.embedder !== undefined && top >= 0) {
+        try {
+          const texts = elements.map((el) => `${textOf(el)} ${el.id}`);
+          const [queryVector, ...vectors] = await options.embedder.embed([query, ...texts]);
+          if (queryVector !== undefined) {
+            semantic = new Map(
+              elements.map((el, index) => [el.id, cosineSimilarity(queryVector, vectors[index] ?? [])]),
+            );
+          }
+        } catch {
+          // 向量服务挂了不该让「查元素」这件事跟着挂 —— 退回关键词结果。
+          semantic = new Map();
+        }
+      }
+
+      const scored = elements
+        .map((el) => {
+          const keyword = top === 0 ? 0 : (keywordScores.get(el.id) ?? 0) / top;
+          const raw = semantic.get(el.id) ?? 0;
+          const vector = raw >= SEMANTIC_MIN ? raw : 0;
+          return { el, score: keyword + semanticWeight * vector };
+        })
+        // 关键词和向量都为 0 的不返回（否则整张画布都是「弱相关」）
+        .filter((item) => item.score > 0);
+
+      scored.sort((a, b) => b.score - a.score || a.el.id.localeCompare(b.el.id));
+      const chosen = max > 0 ? scored.slice(0, max) : scored;
+      const degrees = computeDegrees(elements);
+      const lookup = (id: ElementId): CanvasElement | undefined => elements.find((el) => el.id === id);
+      return chosen.map((item) =>
+        toDigest(item.el, { bounds: getElementBounds(item.el, lookup), degree: degrees.get(item.el.id) ?? 0 }),
       );
     },
   };

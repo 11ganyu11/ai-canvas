@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { createCanvasStore } from '../canvas/store';
 import { actorIdFor, loadActorName, saveActorName } from './identity';
 import { buildMenu, clampMenuPosition, selectionAfterContextMenu, type MenuItem } from './context-menu';
@@ -8,7 +8,9 @@ import { findFreeSpot } from '../canvas/placement';
 import { edgeAnchors } from '../canvas/connector-path';
 import { attachAutosave, clearDoc, type DocBackend } from '../canvas/persistence';
 import { createTabSync } from '../canvas/sync';
+import { createHttpSync, roomFromSearch, syncUrlFromSearch } from '../canvas/http-sync';
 import { exportJson, exportPng, exportSvg, importJson, pickJsonFile } from './file-ops';
+import { searchElementIds } from '../canvas/text-search';
 import {
   ELEMENT_SIZE_DEFAULTS,
   SHAPE_KINDS,
@@ -403,6 +405,32 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
     return () => clearTimeout(timer);
   }, [fileNote]);
 
+  // 画布内搜索：只标出来，不改任何东西。回车把第一个命中选中并把它挪到
+  // 视野中间 —— 光高亮但看不见等于没搜。
+  const [findQuery, setFindQuery] = useState('');
+  const findInput = useRef<HTMLInputElement>(null);
+  const findHits = findQuery.trim() === '' ? [] : searchElementIds(store.listElements(), findQuery);
+  const foundSet = new Set(findHits);
+
+  function jumpToHit(id: ElementId): void {
+    const el = store.getElement(id);
+    if (el === undefined) return;
+    store.setSelection([id]);
+    if (!isGeometric(el)) return;
+    const zoom = store.getDoc().viewport.zoom;
+    const bounds = { x: el.x, y: el.y, width: el.width, height: el.height };
+    store.setViewport({
+      x: bounds.x + bounds.width / 2 - size.width / (2 * zoom),
+      y: bounds.y + bounds.height / 2 - size.height / (2 * zoom),
+      zoom,
+    });
+  }
+
+  function submitFind(): void {
+    const first = findHits[0];
+    if (first !== undefined) jumpToHit(first);
+  }
+
   // 快捷键：V/H/T/N/R/O/D 切模式，Esc 回选择。
   // 输入框里打字时一律不拦 —— 否则在便签里打一个 v 就被拽走了。
   useEffect(() => {
@@ -554,6 +582,25 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
     return () => sync.close();
   }, [store]);
 
+  /**
+   * 跨机器同步：地址栏里带 `?room=xxx` 才启用（`?sync=http://host:port` 换中继地址）。
+   * 不带参数就只有「同一个浏览器的标签页之间同步」这一层 —— 那条零配置就能演示，
+   * 这条要多跑一个 `npm run sync`。**默认不连服务器**，别人打开来不该悄悄往外发数据。
+   */
+  const remoteRoom = useMemo(() => roomFromSearch(window.location.search), []);
+  const [remoteStatus, setRemoteStatus] = useState<'idle' | 'online' | 'offline'>('idle');
+
+  useEffect(() => {
+    if (remoteRoom === null) return;
+    const sync = createHttpSync({
+      store,
+      room: remoteRoom,
+      baseUrl: syncUrlFromSearch(window.location.search),
+      onStatus: setRemoteStatus,
+    });
+    return () => sync.close();
+  }, [store, remoteRoom]);
+
   // 「重置画布」要问一句，但不用 window.confirm —— 原生弹窗会把整个标签页卡住
   // （弹窗没被点掉之前页面完全不响应），长相也和这个界面格格不入。
   // 自己画一个：第一下变成「确定重置？」，3 秒没人理就自己收回去。
@@ -626,10 +673,14 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
           </span>
           {/* 同步是「看得见才敢用」的功能：不说一声，没人会想到再开一个窗口。 */}
           <span
-            className="sync-badge"
-            title="在同一个浏览器里再开一个窗口，两边会实时同步。开之前点右边的名字可以改叫别的。"
+            className={`sync-badge${remoteRoom === null ? '' : ` is-remote is-${remoteStatus}`}`}
+            title={
+              remoteRoom === null
+                ? '在同一个浏览器里再开一个窗口，两边会实时同步。要跨机器同步，地址栏加 ?room=名字 并先跑 npm run sync。'
+                : `跨机器同步 · 房间「${remoteRoom}」· ${remoteStatus === 'online' ? '已连上中继' : remoteStatus === 'offline' ? '中继没连上（画布照常能用）' : '正在连…'}`
+            }
           >
-            实时同步
+            {remoteRoom === null ? '实时同步' : `房间 ${remoteRoom}`}
           </span>
           {/* 署名。多人协同时日志里靠它区分「谁改的」，
               所以放在标题栏 —— 一眼能看到自己现在是谁。 */}
@@ -795,6 +846,29 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
             )}
           </div>
         </div>
+
+        <div className="search-field">
+          <input
+            ref={findInput}
+            type="search"
+            value={findQuery}
+            placeholder="搜索元素（Ctrl+F）"
+            aria-label="搜索画布上的元素"
+            onChange={(event) => setFindQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                submitFind();
+              }
+              if (event.key === 'Escape') setFindQuery('');
+            }}
+          />
+          {findQuery.trim() !== '' && (
+            <span className="search-count">
+              {findHits.length === 0 ? '没有' : `${findHits.length} 个`}
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="tool-hint">{describeToolMode(tool, connectFrom !== null)}</div>
@@ -803,6 +877,7 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
       <main className="app-body">
         <div className="canvas-shell" ref={shellRef}>
           <CanvasView
+            foundIds={foundSet}
             store={store}
             mode={tool}
             onPlaced={() => pickTool(DEFAULT_TOOL_MODE)}
