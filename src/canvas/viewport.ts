@@ -97,3 +97,40 @@ export function visibleWorldRect(viewport: Viewport, canvasSize: Size): Bounds {
     height: canvasSize.height / viewport.zoom,
   };
 }
+
+/** `fitBounds` 的边距上限：再大就没地方显示了。 */
+const FIT_PADDING = 48;
+
+/**
+ * 把一块世界矩形装进屏幕：算出应该用哪个 viewport。
+ *
+ * 为什么需要它：模型不知道屏幕多大，Arithmetic 也常算错 —— 它把新画的图
+ * 摆在现有内容下方，结果整块落到可视区外面。**用户看不见的等于没做**，
+ * 所以 Agent 每次改完画布，界面拿这里的计算结果把视野拉过去。
+ *
+ * 三条取舍：
+ * - `maxZoom` 默认 1：只缩小不放大。内容很少时放大到 4 倍看着很怪，
+ *   而且用户刚看过的东西会突然变形。
+ * - 边距是**屏幕像素**（48），不是世界像素 —— 缩放 4 倍时世界边距跟着变成 12，
+ *   视觉上都一样宽。
+ * - 内容为零尺寸（一个点）时按 1 倍显示，不然会除以 0 得到 Infinity。
+ */
+export function fitBounds(
+  bounds: Bounds,
+  canvasSize: Size,
+  options: { padding?: number; maxZoom?: number } = {},
+): Viewport {
+  const padding = options.padding ?? FIT_PADDING;
+  const maxZoom = clampZoom(options.maxZoom ?? 1);
+  const usableW = Math.max(1, canvasSize.width - padding * 2);
+  const usableH = Math.max(1, canvasSize.height - padding * 2);
+  if (!(bounds.width > 0) || !(bounds.height > 0)) {
+    return { x: bounds.x, y: bounds.y, zoom: maxZoom };
+  }
+  const zoom = clampZoom(Math.min(usableW / bounds.width, usableH / bounds.height, maxZoom));
+  return {
+    x: bounds.x - (canvasSize.width / zoom - bounds.width) / 2,
+    y: bounds.y - (canvasSize.height / zoom - bounds.height) / 2,
+    zoom,
+  };
+}

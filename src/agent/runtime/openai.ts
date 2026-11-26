@@ -177,7 +177,9 @@ export function buildSystemPrompt(
     const bottom = Math.round(vis.y + vis.height);
     lines.push(
       `- 用户现在看到的范围：x ${Math.round(vis.x)}~${right}，y ${Math.round(vis.y)}~${bottom}` +
-        `（新元素尽量放在这块里面，放外面用户看不见。）`,
+        '（新元素要放在这块里面。这块已经被现有内容占住时，就往现有内容的下方延伸，' +
+        '不要为了「不跟旧内容挤在一起」一路往右侧排到屏幕外 —— 用户看不见的等于没做，' +
+        '要挪位置让他自己拖比看不见强。）',
     );
   }
 

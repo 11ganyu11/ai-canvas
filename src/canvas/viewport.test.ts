@@ -16,6 +16,7 @@ import {
   MIN_ZOOM,
   boundsToScreen,
   clampZoom,
+  fitBounds,
   screenToWorld,
   visibleWorldRect,
   worldToScreen,
@@ -195,5 +196,47 @@ describe('visibleWorldRect', () => {
   it('返回的四元组能直接喂给 boundsIntersect（形状必须一致）', () => {
     const rect: Bounds = visibleWorldRect(vp(0, 0, 1), { width: 800, height: 600 });
     expect(Object.keys(rect).sort()).toEqual(['height', 'width', 'x', 'y']);
+  });
+});
+
+describe('fitBounds · 把一块内容装进屏幕', () => {
+  const screen = { width: 1000, height: 600 };
+
+  it('装进去之后再算回屏幕坐标，四面都在可视区里', () => {
+    const bounds = { x: 200, y: 100, width: 4000, height: 2000 };
+    const viewport = fitBounds(bounds, screen);
+    const onScreen = boundsToScreen(bounds, viewport);
+    expect(onScreen.x).toBeGreaterThanOrEqual(0);
+    expect(onScreen.y).toBeGreaterThanOrEqual(0);
+    expect(onScreen.x + onScreen.width).toBeLessThanOrEqual(screen.width);
+    expect(onScreen.y + onScreen.height).toBeLessThanOrEqual(screen.height);
+  });
+
+  it('内容居中：左边和右边的留白一样宽', () => {
+    const bounds = { x: 200, y: 100, width: 4000, height: 800 };
+    const viewport = fitBounds(bounds, screen);
+    const onScreen = boundsToScreen(bounds, viewport);
+    const left = onScreen.x;
+    const right = screen.width - (onScreen.x + onScreen.width);
+    expect(Math.abs(left - right)).toBeLessThan(0.001);
+  });
+
+  it('只缩小不放大 —— 内容比屏幕小的时候保持 1 倍，不会突然放大', () => {
+    expect(fitBounds({ x: 0, y: 0, width: 100, height: 80 }, screen).zoom).toBe(1);
+  });
+
+  it('内容为零尺寸（一个点）时不会算出 Infinity', () => {
+    const viewport = fitBounds({ x: 10, y: 10, width: 0, height: 0 }, screen);
+    expect(Number.isFinite(viewport.x)).toBe(true);
+    expect(Number.isFinite(viewport.y)).toBe(true);
+    expect(Number.isFinite(viewport.zoom)).toBe(true);
+    expect(viewport.zoom).toBeGreaterThan(0);
+  });
+
+  it('缩放不会超过 MAX_ZOOM，也不会低于 MIN_ZOOM —— 一张一万宽的大图也要看得见', () => {
+    const huge = fitBounds({ x: 0, y: 0, width: 100000, height: 100000 }, screen);
+    expect(huge.zoom).toBeGreaterThanOrEqual(MIN_ZOOM);
+    const tiny = fitBounds({ x: 0, y: 0, width: 1, height: 1 }, screen, { maxZoom: 8 });
+    expect(tiny.zoom).toBeLessThanOrEqual(MAX_ZOOM);
   });
 });

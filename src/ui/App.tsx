@@ -3,7 +3,7 @@ import { createCanvasStore } from '../canvas/store';
 import { actorIdFor, loadActorName, saveActorName } from './identity';
 import { buildMenu, clampMenuPosition, selectionAfterContextMenu, type MenuItem } from './context-menu';
 import { duplicateSpecs, reorderZ, zSpecs } from '../canvas/element-ops';
-import { screenToWorld, zoomAt } from '../canvas/viewport';
+import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/viewport';
 import { findFreeSpot } from '../canvas/placement';
 import { edgeAnchors } from '../canvas/connector-path';
 import { attachAutosave, clearDoc, type DocBackend } from '../canvas/persistence';
@@ -11,7 +11,9 @@ import { createTabSync } from '../canvas/sync';
 import {
   ELEMENT_SIZE_DEFAULTS,
   SHAPE_KINDS,
+  getElementBounds,
   isGeometric,
+  unionBounds,
   type CanvasDoc,
   type CanvasPatch,
   type CanvasStoreApi,
@@ -357,6 +359,41 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
 
   // 自动保存：改动停下来 300ms 之后落盘。卸载时 stop()，它会把挂着的最后一次补上。
   useEffect(() => attachAutosave(store, backend), [store, backend]);
+
+  // Agent 改完画布，如果它画到可视区外面去了，就把视野拉过去。
+  //
+  // 为什么需要这一段：模型不知道屏幕有多大，收到「新元素要放在用户看得见的
+  // 范围里」这句也常常算错 —— 实测它会把整张图摆到现有内容**下方**，然后
+  // 一半落在视口外面。用户看见的只有「Agent 说画好了，可是画布上什么都没有」。
+  // 与其指望模型把算术做对，不如在它写完之后把镜头推过去。
+  useEffect(() => {
+    return store.onPatch((patch) => {
+      if (patch.source !== 'agent') return;
+      const added = patch.ops.flatMap((op) =>
+        op.kind === 'add' && isGeometric(op.element) ? [op.element] : [],
+      );
+      if (added.length === 0) return;
+      const doc = store.getDoc();
+      const visible = visibleWorldRect(doc.viewport, size);
+      const outside = added.some((el) => {
+        const b = getElementBounds(el);
+        return (
+          b.x < visible.x ||
+          b.y < visible.y ||
+          b.x + b.width > visible.x + visible.width ||
+          b.y + b.height > visible.y + visible.height
+        );
+      });
+      if (!outside) return;
+      // 只框住「它这次画的东西」，不拿整张画布去 fit。
+      // 试过把「本来就看得见的内容」也并进来，结果：新图摆在原有内容下方之后，
+      // 两块一合就撑到两千多像素高，镜头一路缩到 38% —— 什么都没丢，但什么也看不清。
+      // 现在只框新内容，画完正好占满视野；想看别处，用户自己平移。
+      const target = unionBounds(added);
+      if (target === null) return; // added 非空就有边界，这一行只是让类型收窄
+      store.setViewport(fitBounds(target, size, { maxZoom: 1 }));
+    });
+  }, [store, size]);
 
   /**
    * 开两个窗口就是两个人。

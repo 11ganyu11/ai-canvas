@@ -954,3 +954,17 @@ describe('buildSystemPrompt · 这一次照着哪份做法来', () => {
     expect(steps).toBeGreaterThan(skills);
   });
 });
+
+describe('buildSystemPrompt · 新内容别排到屏幕外', () => {
+  const ctx = () => ({ ...makeContext(), visibleBounds: { x: 0, y: 0, width: 1000, height: 640 } });
+
+  it('把可视范围告诉模型', () => {
+    expect(buildSystemPrompt(ctx())).toContain('用户现在看到的范围');
+  });
+
+  it('并且说清「放不下就往下延伸，别往右排出去」—— 这一条是实测出来的：模型会为了避开旧内容排到屏幕右侧外面', () => {
+    const prompt = buildSystemPrompt(ctx());
+    expect(prompt).toMatch(/下方/);
+    expect(prompt).toMatch(/看不见/);
+  });
+});
