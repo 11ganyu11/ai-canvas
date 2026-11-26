@@ -138,6 +138,15 @@ export function CylinderIcon(props: IconProps): ReactElement {
   );
 }
 
+export function RedoIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M13 8H6a3 3 0 0 0 0 6h3" />
+      <path d="M10.5 5.5 13 8l-2.5 2.5" />
+    </Icon>
+  );
+}
+
 export function UndoIcon(props: IconProps): ReactElement {
   return (
     <Icon {...props}>

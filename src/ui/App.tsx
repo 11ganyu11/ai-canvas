@@ -40,6 +40,7 @@ import {
   TextIcon,
   TrashIcon,
   TriangleIcon,
+  RedoIcon,
   UndoIcon,
 } from './icons';
 import {
@@ -363,11 +364,50 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   // 输入框里打字时一律不拦 —— 否则在便签里打一个 v 就被拽走了。
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent): void {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
-      if (target !== null && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/u.test(target.tagName))) {
+      const typing =
+        target !== null && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/u.test(target.tagName));
+      if (typing) return;
+
+      // 带修饰键的那一套：撤销 / 重做 / 全选。
+      // 放在「输入框里不拦」之后 —— 在便签里按 Ctrl+Z 该撤的是文字，
+      // 不是把整个画布退回去。
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && !event.altKey) {
+        const key = event.key.toLowerCase();
+        if (key === 'z' && event.shiftKey) {
+          event.preventDefault();
+          store.redo();
+          return;
+        }
+        if (key === 'z') {
+          event.preventDefault();
+          store.undo();
+          return;
+        }
+        if (key === 'y') {
+          event.preventDefault();
+          store.redo();
+          return;
+        }
+        if (key === 'a') {
+          event.preventDefault();
+          store.setSelection(store.listElements().map((el) => el.id));
+          return;
+        }
         return;
       }
+      if (event.altKey) return;
+
+      // Delete / Backspace 删掉选中的东西 —— 工具栏那个按钮离手太远。
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        const ids = store.getSelection();
+        if (ids.length === 0) return;
+        event.preventDefault();
+        store.deleteElements(ids, 'user');
+        return;
+      }
+
       if (event.key === 'Escape') {
         // 菜单开在最上面，Esc 先关它。不然按 Esc 是「工具切回选择」，
         // 菜单还杵在那儿，看着像没反应。
@@ -391,7 +431,7 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [connectFrom, menu]);
+  }, [connectFrom, menu, store]);
 
   // 点别处、或者滚轮缩放，都把菜单收掉。用 capture 阶段监听 window：
   // 画布里的元素会 stopPropagation，冒泡阶段收不到那些点。
@@ -671,6 +711,15 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
           >
             <UndoIcon />
             撤销
+          </button>
+          <button
+            type="button"
+            onClick={() => store.redo()}
+            disabled={store.getRedoHistory().length === 0}
+            title="把刚撤销的那一步放回去（Ctrl+Shift+Z）"
+          >
+            <RedoIcon />
+            重做
           </button>
           <button
             type="button"

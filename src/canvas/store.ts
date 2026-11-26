@@ -145,6 +145,12 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
   // Agent 的署名。它不由 store 的使用者指定 —— Agent 只有一个，而人可以有多个。
   const AGENT_ACTOR: ActorId = 'agent:local';
   const history: CanvasPatch[] = [];
+  /**
+   * 重做栈：撤销把「退回去的那一笔」放这儿，重做再把它推回撤销栈。
+   * **任何新的改动都要把它清空** —— 撤销之后又画了个新框，那条老路就走
+   * 不回去了，留着只会让「重做」把三分钟前的东西又贴回来。
+   */
+  let redoStack: CanvasPatch[] = [];
   const maxHistory = Math.max(1, options.maxHistory ?? DEFAULT_MAX_HISTORY);
   const log: CanvasPatch[] = [...(options.log ?? [])];
   const maxLog = Math.max(1, options.maxLog ?? DEFAULT_MAX_LOG);
@@ -242,6 +248,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
    * 界面显示「还没有改动」。用户动了两次手，日志却说无事发生。
    */
   function record(patch: CanvasPatch): void {
+    redoStack = [];
     history.push(patch);
     if (history.length > maxHistory) history.splice(0, history.length - maxHistory);
     appendLog(patch);
@@ -743,7 +750,24 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     // 但日志要留痕：撤销也是一次改动。
     applyOps(inverse.ops);
     appendLog(inverse);
+    redoStack.push(last);
     return inverse;
+  }
+
+  /**
+   * 重做：把刚撤销的那一笔原样放回去。
+   * 它自己也是一次改动 —— 进撤销栈（不然重做之后撤销键就没反应了），
+   * 也进日志（让「改了什么」对得上）。但**不再产生重做项**，否则
+   * 撤销/重做按两下就开始原地打转。
+   */
+  function redo(): CanvasPatch | null {
+    const patch = redoStack.pop();
+    if (!patch) return null;
+    applyOps(patch.ops);
+    history.push(patch);
+    if (history.length > maxHistory) history.splice(0, history.length - maxHistory);
+    appendLog(patch);
+    return patch;
   }
 
   /* ------------------------------------------------------------ 查询 ---- */
@@ -850,6 +874,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     queryElements,
     getSelection: () => [...selection],
     getHistory: () => [...history],
+    getRedoHistory: () => [...redoStack],
     getLog: () => [...log],
 
     subscribe: (listener) => {
@@ -876,6 +901,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     getActor: () => actor,
 
     undo,
+    redo,
     applyPatch,
     applyRemotePatch,
   };

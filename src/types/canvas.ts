@@ -647,6 +647,8 @@ export interface CanvasStoreApi {
   queryElements(query: ElementQuery): CanvasElement[];
   getSelection(): ElementId[];
   getHistory(): CanvasPatch[];
+  /** 重做栈（给按钮置灰用）。和 `getHistory()` 一样只读。 */
+  getRedoHistory(): CanvasPatch[];
   /**
    * 操作日志：画布上发生过的**全部**改动，只增不减（有上限）。
    *
@@ -703,6 +705,14 @@ export interface CanvasStoreApi {
 
   /* 撤销 / 重放（底层原语，见上文第 2 条） */
   undo(): CanvasPatch | null;
+  /**
+   * 重做：把刚撤销的那一笔原样放回去。没有可重做的返回 null。
+   *
+   * 和 `undo()` 对称的一条规矩：**任何新改动都会清空重做栈**。撤销之后
+   * 又画了个新框，那条老路就走不回去了 —— 留着只会让用户点「重做」时
+   * 把三分钟前删掉的东西又贴回来。
+   */
+  redo(): CanvasPatch | null;
   applyPatch(patch: CanvasPatch): void;
   /**
    * 应用**别人**（另一个标签页 / 另一台机器）发来的 patch。

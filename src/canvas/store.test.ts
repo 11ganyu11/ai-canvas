@@ -1212,3 +1212,85 @@ describe('连线走线方式 · 契约里列的每一种 store 都得认', () =>
     ).toThrow(/未知 routing/);
   });
 });
+
+const firstGeom = (el: CanvasElement): GeometricElement => {
+  if (!isGeometric(el)) throw new Error('这里应该是几何元素');
+  return el;
+};
+
+/* ============================================================ 重做 ==== */
+
+describe('redo · 撤销之后还能反悔回来', () => {
+  it('撤销再重做，元素回到原位', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(120, 140)]);
+    store.undo();
+    expect(store.listElements()).toHaveLength(0);
+    store.redo();
+    expect(store.listElements()).toHaveLength(1);
+    expect(firstGeom(store.listElements()[0]!).x).toBe(120);
+  });
+
+  it('连撤两步再连重做两步，顺序反着来也一致', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0)]);
+    store.createElements([shapeSpec(200, 0)]);
+    store.undo();
+    store.undo();
+    expect(store.listElements()).toHaveLength(0);
+    store.redo();
+    expect(store.listElements()).toHaveLength(1);
+    store.redo();
+    expect(store.listElements()).toHaveLength(2);
+  });
+
+  it('没有可重做的东西时返回 null，不抛', () => {
+    const store = createCanvasStore();
+    expect(store.redo()).toBeNull();
+    store.createElements([shapeSpec(0, 0)]);
+    expect(store.redo()).toBeNull();
+  });
+
+  it('撤销之后又画了新东西，重做栈要清空 —— 老路走不回去了', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0)]);
+    store.undo();
+    store.createElements([shapeSpec(300, 300)]);
+    expect(store.getRedoHistory()).toHaveLength(0);
+    expect(store.redo()).toBeNull();
+    // 只剩刚画的那个，被撤销的那个不该冒出来
+    expect(store.listElements()).toHaveLength(1);
+    expect(firstGeom(store.listElements()[0]!).x).toBe(300);
+  });
+
+  it('重做之后还能再撤销 —— 它自己也是一次改动', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0)]);
+    store.undo();
+    store.redo();
+    expect(store.getHistory()).toHaveLength(1);
+    store.undo();
+    expect(store.listElements()).toHaveLength(0);
+  });
+
+  it('撤销和重做都写进操作日志，而且摘要说得清是哪一边', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0)]);
+    store.undo();
+    store.redo();
+    const log = store.getLog();
+    expect(log).toHaveLength(3);
+    expect(log[1]!.summary.startsWith('撤销：')).toBe(true);
+    expect(log[2]!.summary.startsWith('撤销：')).toBe(false);
+  });
+
+  it('反复撤销重做不会原地打转（重做不再产生新的重做项）', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0)]);
+    store.undo();
+    store.redo();
+    expect(store.getRedoHistory()).toHaveLength(0);
+    store.undo();
+    expect(store.getRedoHistory()).toHaveLength(1);
+  });
+});
