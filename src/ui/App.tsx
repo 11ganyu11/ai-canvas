@@ -466,6 +466,14 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
           store.setSelection(store.listElements().map((el) => el.id));
           return;
         }
+        // Ctrl+F 聚焦搜索框。少了这一条，界面上写着「（Ctrl+F）」但按下去没反应 ——
+        // 用户会以为整个键盘快捷键都坏了。
+        if (key === 'f') {
+          event.preventDefault();
+          findInput.current?.focus();
+          findInput.current?.select();
+          return;
+        }
         return;
       }
       if (event.altKey) return;
@@ -860,7 +868,12 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
                 event.preventDefault();
                 submitFind();
               }
-              if (event.key === 'Escape') setFindQuery('');
+              if (event.key === 'Escape') {
+                setFindQuery('');
+                // 清空之后把焦点还回画布 —— 否则按完 Esc 再按 r 是往搜索框里打字，
+                // 用户以为「快捷键失灵了」。
+                event.currentTarget.blur();
+              }
             }}
           />
           {findQuery.trim() !== '' && (

@@ -146,7 +146,8 @@ export function importJson(store: CanvasStoreApi, text: string): ImportResult {
     createdAt: new Date().toISOString(),
   };
   try {
-    store.applyPatch(patch);
+    // 走 applyUserPatch 而不是底层 applyPatch：导入要能撤销、也要进操作日志。
+    store.applyUserPatch(patch);
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : '导入失败。' };
   }

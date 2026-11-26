@@ -715,6 +715,14 @@ export interface CanvasStoreApi {
   redo(): CanvasPatch | null;
   applyPatch(patch: CanvasPatch): void;
   /**
+   * 应用一个**自己产生**的 patch —— 进撤销栈、进操作日志。
+   *
+   * 和 `applyPatch` 只差这一件事。给「一次换掉整张画布」这类操作（比如导入 JSON）用：
+   * 那种操作如果走底层原语，界面上写的「不想要了就按撤销」就是假话，
+   * 日志里也查不到，用户会觉得画布被什么东西吞掉了。
+   */
+  applyUserPatch(patch: CanvasPatch): void;
+  /**
    * 应用**别人**（另一个标签页 / 另一台机器）发来的 patch。
    *
    * 和 `applyPatch` 只差一件事：**它进操作日志**。远端那笔改动和本机的一样

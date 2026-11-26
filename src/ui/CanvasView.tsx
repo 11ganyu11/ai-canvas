@@ -245,6 +245,27 @@ export function CanvasView({
     return () => node.removeEventListener('wheel', onWheel);
   }, [store]);
 
+  // 指针在画布外面松开时，画布上的 onPointerUp 收不到 —— 手势状态会永远卡住：
+  // 选框挂在屏幕上不走、is-marquee 类下不来、下一次点击行为也怪。
+  // 抓不到指针（capture() 里那个 try 兜住的失败）时特别容易这样。
+  //
+  // 这里只【清状态】不提交改动：漏掉的那一次拖动就当没发生。
+  // 提交留给真正的 onPointerUp —— 否则一次松手会被两边各提交一遍，多出一条重复记录。
+  useEffect(() => {
+    function release(): void {
+      setDrag(null);
+      setPan(null);
+      setResize(null);
+      setMarquee(null);
+    }
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+    };
+  }, []);
+
   // 文字装不下就把框放高。
   //
   // 用 layout effect：改完立刻重排，用户不会看到「先溢出一下再跳回来」。
@@ -328,7 +349,10 @@ export function CanvasView({
     // 手里拿着「矩形」的时候在元素上按下又拖动，用户想要的是挪画布，不是移动那个元素。
     if (mode !== 'select') return;
     selectElement(event, el.id);
-    event.currentTarget.setPointerCapture(event.pointerId);
+    // 走 capture() 而不是直接 setPointerCapture：指针已经不活跃时后者会抛，
+    // 抛出去就把后面的 setDrag 一起跳过了 —— 现象是「按下元素完全没反应」，
+    // 而控制台只报一句 NotFoundError，看不出是拖动坏了。
+    capture(event.currentTarget, event.pointerId);
     // selectElement 已经把选中定下来了，这里照着它建组：
     // 被抓住的那个一定在里面（点一个没选中的元素时它就是唯一选中）。
     const ids = store.getSelection();

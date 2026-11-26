@@ -97,7 +97,15 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-const byZ = (a: CanvasElement, b: CanvasElement): number => a.z - b.z;
+const byZ = (a: CanvasElement, b: CanvasElement): number => {
+  if (a.z !== b.z) return a.z - b.z;
+  // z 相同的元素也要有【稳定】的先后：Array.prototype.sort 虽然是稳定排序，
+  // 但一次撤销重放会改变数组里原来的先后（逆操作是按 op 顺序重新 add 的），
+  // 两张 z 相同又重叠的卡片就会悄悄换位置 —— 用户看到的是「撤销了，画面却变了」。
+  // 先按创建时间，再按 id 兜底（同一批创建的元素时间可能一模一样）。
+  const byTime = (a.meta?.createdAt ?? '').localeCompare(b.meta?.createdAt ?? '');
+  return byTime !== 0 ? byTime : a.id.localeCompare(b.id);
+};
 
 /** 归一化：确保 elements 有序、viewport 存在，且不动传进来的对象。 */
 function normalizeDoc(input: CanvasDoc): CanvasDoc {
@@ -731,6 +739,21 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     applyOps(patch.ops);
   }
 
+  /**
+   * 应用一个【自己产生】的 patch：和 applyPatch 的区别是它会进撤销栈和操作日志。
+   *
+   * 为什么需要它：批量导入那种「一次换掉整张画布」的操作，如果走底层 applyPatch，
+   * 界面上承诺的「不想要了就按撤销」是假的 —— 按下去什么都不会发生，
+   * 而且日志里也查不到这次导入，用户会觉得画布是被什么东西吞掉了。
+   */
+  function applyUserPatch(patch: CanvasPatch): void {
+    if (!isPlainObject(patch) || !Array.isArray(patch.ops)) {
+      fail('VALIDATION_FAILED', 'applyUserPatch 需要一个带 ops 数组的 patch', { patch });
+    }
+    applyOps(patch.ops);
+    record(patch);
+  }
+
   function applyRemotePatch(patch: CanvasPatch): void {
     if (!isPlainObject(patch) || !Array.isArray(patch.ops)) {
       fail('VALIDATION_FAILED', 'applyRemotePatch 需要一个带 ops 数组的 patch', { patch });
@@ -903,6 +926,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     undo,
     redo,
     applyPatch,
+    applyUserPatch,
     applyRemotePatch,
   };
 }
