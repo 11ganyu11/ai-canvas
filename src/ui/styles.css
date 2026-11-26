@@ -508,7 +508,8 @@ button.ghost:hover:not(:disabled) {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 8px;
+  /* 文字离边框至少这么多 —— 贴边的字看起来像渲染坏了 */
+  padding: 10px 12px;
   border-radius: var(--r-md);
   cursor: grab;
   pointer-events: auto;
@@ -531,7 +532,7 @@ button.ghost:hover:not(:disabled) {
   height: 100%;
   text-align: center;
   font-size: 13px;
-  line-height: 1.35;
+  line-height: 1.4;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   outline: none;
@@ -569,6 +570,12 @@ button.ghost:hover:not(:disabled) {
 }
 
 /* 便签：黄底 + 一点点倾斜的投影，像真的贴在板上 */
+/* 纯文本元素没有边框，也就不需要内边距 —— 它的外层恰好也叫 .cv-el-text
+   （`cv-el` + `cv-el-${type}` 拼出来的），所以这里要两个类一起写才精准。 */
+.cv-el.cv-el-text {
+  padding: 0;
+}
+
 .cv-el-note {
   background: var(--note);
   border: 1px solid #fde68a;
@@ -665,7 +672,6 @@ button.ghost:hover:not(:disabled) {
   position: relative;
   max-width: 52%;
   font-weight: 500;
-  margin-top: 22%;
 }
 
 /* --------------------------------------------------------------- 侧栏 ---- */

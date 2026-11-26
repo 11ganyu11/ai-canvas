@@ -61,6 +61,7 @@ import {
   supportsTextStyle,
   textStyleOf,
 } from '../canvas/text-style';
+import { fitBoxToText } from '../canvas/text-metrics';
 import {
   arrowModeOf,
   arrowStyleOf,
@@ -174,7 +175,19 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
 
   function applyTextStyle(style: ElementStyle): void {
     if (textTargets.length === 0) return;
-    store.updateElements(styleUpdates(textTargets, style), 'user');
+    // 改字号之后纯文本元素要跟着长高 —— 否则字撑破了它自己的盒子，
+    // 选中的时候就能看见字贴着选区边。图形不改尺寸（那是排版意图）。
+    const specs = styleUpdates(textTargets, style).map((spec) => {
+      const target = textTargets.find((el) => el.id === spec.id);
+      if (target === undefined || !isGeometric(target) || target.type !== 'text') return spec;
+      if (target.autoSize === false) return spec;
+      const fontSize =
+        typeof spec.patch.style?.fontSize === 'number' ? spec.patch.style.fontSize : textStyleOf(target.style).fontSize;
+      const fitted = fitBoxToText({ width: target.width, height: target.height }, target.text, fontSize);
+      if (fitted.height === target.height) return spec;
+      return { id: spec.id, patch: { ...spec.patch, height: fitted.height } };
+    });
+    store.updateElements(specs, 'user');
   }
 
 

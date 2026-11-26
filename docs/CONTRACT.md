@@ -1273,3 +1273,18 @@ if (keywords.length > 0 && keywordHits === 0) return 0;
 138. **校验要发生在撑开之前。** 第一版先 fit 再校验，于是 `width: 0` 被「撑到最小宽度」救活了，原本该报 `VALIDATION_FAILED` 的用例变成不抛 —— **宽高是 0 是入参错误，不是「字太多」**，这两种情况不能混成一条消息。
 
 139. **新增 25 个测试**（`anchor-spread.test.ts` 10 + `text-metrics.test.ts` 13 + 两条 store 的端点回归）。
+
+### v2.24（文字和框、线不许粘在一起）
+
+140. **框内文字的内边距从 6/8 提到 10/12。** 原来「开始」「凭证有效？」这些字离边框只有 3–4px，看着像渲染坏了。改完之后同一批元素的最小间距从 4px 变成 10–23px（量的，`Range.getBoundingClientRect()` 对比元素外框）。
+
+141. **纯文本元素（`type: 'text'`）要单独把内边距归零。** 它的外层 class 恰好是 `cv-el cv-el-text`（`cv-el` + `cv-el-${type}` 拼出来的），和内部那个装字的 span 同名，所以基础 `.cv-el` 的 padding 会套在「没有边框的一行字」上，把 40px 高的标题挤得只剩 3px 余量。写成 `.cv-el.cv-el-text { padding: 0 }` 才够精准。
+
+142. **不要再给形状加第二套 padding 机制。** 三角形/菱形/六边形本来就有 `max-width`（+ 三角形原来的 `margin-top: 22%`）在收窄文字区，我又加了一套按形状的 `padding`，结果两套互相打架、而且没生效（计算出来仍是 0）。**删掉新的那套**；三角形真正的问题是 `margin-top: 22%` 按**宽度**算百分比（128px 宽的框 → 29.9px），小框里把字顶到贴底 —— 直接去掉，交给 flex 居中，间距从 4px 变 15px。
+
+143. **改字号之后纯文本要跟着长高。** `applyTextStyle` 里对 `type === 'text'` 且 `autoSize !== false` 的目标用 `fitBoxToText` 重算高度 —— 否则 16px 调到 26px，字就撑破了它自己的选区。图形不改尺寸（那是排版意图）。
+
+144. **验收用的三条浏览器测试方法（这次踩到的）**：
+   - 点工具栏按钮之后**要等一拍再点画布**。`btn.click()` 之后立刻派发 `pointerdown`，React 还没把 `mode` 刷进去，这一次按下会被当成「选择模式拖框」，表现为「每隔一个新建就失败一次」——**不是产品 bug，是测试没等状态落地**。
+   - 测连线要用 `path.getPointAtLength(len/2)` + `getScreenCTM()` 换到屏幕坐标，并且 **`dispatchEvent` 要发在 `document.elementFromPoint()` 取到的那个节点上**（发在容器上不会走到线自己的 handler）。
+   - 箭头的三态要每次重新 `querySelector('.tsb-arrow')`，按完一次 DOM 就换了。

@@ -11,8 +11,8 @@ import type { Size } from './viewport';
  * 估的规则故意简单：汉字按 1 个字号宽，西文数字按 0.55 个字号宽。
  * 宁可估宽一点 —— 少一截字比多留一点白难受得多。
  */
-export const TEXT_PADDING_X = 10;
-export const TEXT_PADDING_Y = 8;
+export const TEXT_PADDING_X = 12;
+export const TEXT_PADDING_Y = 10;
 export const LINE_HEIGHT = 1.45;
 export const MAX_AUTO_HEIGHT = 1200;
 
