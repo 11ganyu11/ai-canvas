@@ -844,6 +844,48 @@ button.ghost:hover:not(:disabled) {
   background: var(--surface-2);
 }
 
+.suggest-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.suggest-head .muted {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 「换一批」要小、要轻 —— 它是给建议卡配的，不该和下面的建议句子抢注意力。 */
+.suggest-refresh {
+  /* 别让它在窄侧栏里被挤成一列字 —— 「换一批」竖排看着像坏了。 */
+  flex: 0 0 auto;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.suggest-refresh:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.suggest-refresh svg {
+  width: 12px;
+  height: 12px;
+}
+
 .suggest .muted {
   flex-basis: 100%;
   font-size: 11.5px;
