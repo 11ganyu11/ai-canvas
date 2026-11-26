@@ -112,6 +112,51 @@ function textMarkup(el: GeometricElement): string {
     .join('');
 }
 
+/**
+ * 从整张画布里挑出「要导出的那几块」。
+ *
+ * 三条规矩，都是为了让导出的图**自己站得住**：
+ * ①只要被选中的几何元素；
+ * ②连线的两端都在结果里才要 —— 只导出一个框不导出它和下一个框之间的线，读者接不上；
+ * ③反过来，两端都在的连线**即使没被选中也带上**：用户选了两个框，想导出的就是
+ *   「这两个框以及它们之间的关系」，少一条线就少了一半信息。
+ */
+export function pickExportElements(
+  elements: readonly CanvasElement[],
+  ids: readonly ElementId[],
+): CanvasElement[] {
+  const wanted = new Set(ids);
+  const kept = elements.filter((el) => !isConnector(el) && wanted.has(el.id));
+  const keptIds = new Set(kept.map((el) => el.id));
+  const drawable = (connector: Extract<CanvasElement, { type: 'connector' }>): boolean =>
+    [connector.from, connector.to].every(
+      (end) => end.kind === 'point' || keptIds.has(end.elementId),
+    );
+  const connectors = elements.filter(
+    (el): el is Extract<CanvasElement, { type: 'connector' }> => isConnector(el) && drawable(el),
+  );
+  // 按 z 排：导出图和画布上的叠放顺序要一致，否则压着的关系会反。
+  return [...connectors, ...kept]
+    .slice()
+    .sort((a, b) => a.z - b.z)
+    .slice();
+}
+
+/**
+ * 只含选中元素的那份文档（导出选中时用）。
+ *
+ * 标题带上「（选中部分）」不是装饰：导出的 JSON 再导回来是一张新画布，
+ * 不标出来，用户过两天看到两份同名文件分不清哪份是整张、哪份是片段。
+ */
+export function subsetDoc(doc: CanvasDoc, ids: readonly ElementId[]): CanvasDoc {
+  const picked = pickExportElements(doc.elements, ids);
+  return {
+    ...doc,
+    title: doc.title.trim() === '' ? '画布（选中部分）' : `${doc.title}（选中部分）`,
+    elements: picked,
+  };
+}
+
 export interface SvgExportOptions {
   padding?: number;
   background?: string;

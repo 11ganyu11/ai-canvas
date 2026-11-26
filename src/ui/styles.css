@@ -2197,3 +2197,10 @@ button.ghost:hover:not(:disabled) {
 .sync-badge.is-remote.is-offline::before {
   background: #dc2626;
 }
+
+/* 导出范围：两个小胶囊，一眼看出这次导的是全部还是选中 */
+.file-scope { display: flex; gap: 4px; padding: 4px 6px 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.file-scope button { flex: 1 1 auto; padding: 5px 8px; font-size: 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--text-2); white-space: nowrap; }
+.file-scope button:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.file-scope button.is-active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.file-scope button:disabled { opacity: 0.45; }

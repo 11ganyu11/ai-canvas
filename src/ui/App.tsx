@@ -10,6 +10,7 @@ import { attachAutosave, clearDoc, type DocBackend } from '../canvas/persistence
 import { createTabSync } from '../canvas/sync';
 import { createHttpSync, roomFromSearch, syncUrlFromSearch } from '../canvas/http-sync';
 import { exportJson, exportPng, exportSvg, importJson, pickJsonFile } from './file-ops';
+import { subsetDoc } from '../canvas/export';
 import { searchElementIds } from '../canvas/text-search';
 import {
   ELEMENT_SIZE_DEFAULTS,
@@ -367,20 +368,35 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   // 导出 / 导入：一次只开一个，关掉的方式和右键菜单一样（点别处 / 滚轮 / Esc）。
   const [fileMenu, setFileMenu] = useState(false);
   const [fileNote, setFileNote] = useState<string | null>(null);
+  const [exportScope, setExportScope] = useState<'all' | 'selection'>('all');
+
+  /** 打开菜单时按「有没有选中」定默认范围：选了三块的人多半就是想导这三块。 */
+  function toggleFileMenu(): void {
+    setFileMenu((open) => {
+      if (!open) setExportScope(store.getSelection().length > 0 ? 'selection' : 'all');
+      return !open;
+    });
+  }
 
   function runExport(kind: 'png' | 'svg' | 'json'): void {
     setFileMenu(false);
-    const doc = store.getDoc();
+    const ids = store.getSelection();
+    if (exportScope === 'selection' && ids.length === 0) {
+      setFileNote('先选中要点导出的元素');
+      return;
+    }
+    const doc = exportScope === 'selection' ? subsetDoc(store.getDoc(), ids) : store.getDoc();
+    const scopeNote = exportScope === 'selection' ? `（选中 ${doc.elements.length} 个）` : '';
     try {
       if (kind === 'json') {
         exportJson(doc);
-        setFileNote('已导出 JSON —— 换台机器导回来还是这张图');
+        setFileNote(`已导出 JSON${scopeNote} —— 换台机器导回来还是这张图`);
       } else if (kind === 'svg') {
         exportSvg(doc);
-        setFileNote('已导出 SVG —— 矢量图，放进文档和 PPT 都不糊');
+        setFileNote(`已导出 SVG${scopeNote} —— 矢量图，放进文档和 PPT 都不糊`);
       } else {
         void exportPng(doc).then(
-          () => setFileNote('已导出 PNG'),
+          () => setFileNote(`已导出 PNG${scopeNote}`),
           () => setFileNote('导出 PNG 失败，换 SVG 试试'),
         );
       }
@@ -529,6 +545,30 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
       window.removeEventListener('wheel', onWheel, true);
     };
   }, [menu]);
+
+  // 导出菜单也要「点别处 / 滚轮 / Esc」收掉 —— 和右键菜单同一套习惯。
+  // 之前只有右键菜单接了这套，导出菜单点开之后得再点一下按钮才关，
+  // 用户点画布继续干活时会以为菜单卡住了。
+  useEffect(() => {
+    if (!fileMenu) return;
+    const onDown = (event: PointerEvent): void => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('.file-menu-wrap') !== null) return;
+      setFileMenu(false);
+    };
+    const onWheel = (): void => setFileMenu(false);
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setFileMenu(false);
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('wheel', onWheel, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('wheel', onWheel, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [fileMenu]);
 
   useEffect(() => {
     const node = shellRef.current;
@@ -840,12 +880,32 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
 
         <div className="tool-set" role="group" aria-label="文件">
           <div className="file-menu-wrap">
-            <button type="button" onClick={() => setFileMenu((open) => !open)} title="导出成图片或者数据文件">
+            <button type="button" onClick={toggleFileMenu} title="导出成图片或者数据文件，可以只导选中的">
               <DownloadIcon />
               导出
             </button>
             {fileMenu && (
               <div className="file-menu" role="menu">
+                <div className="file-scope" role="group" aria-label="导出范围">
+                  <button
+                    type="button"
+                    className={exportScope === 'all' ? 'is-active' : undefined}
+                    aria-pressed={exportScope === 'all'}
+                    onClick={() => setExportScope('all')}
+                  >
+                    整张画布
+                  </button>
+                  <button
+                    type="button"
+                    className={exportScope === 'selection' ? 'is-active' : undefined}
+                    aria-pressed={exportScope === 'selection'}
+                    disabled={selection.length === 0}
+                    title={selection.length === 0 ? '先在画布上选中几块' : '只导出选中的这几块'}
+                    onClick={() => setExportScope('selection')}
+                  >
+                    选中 {selection.length} 个
+                  </button>
+                </div>
                 <button type="button" onClick={() => runExport('png')}>导出 PNG（图片）</button>
                 <button type="button" onClick={() => runExport('svg')}>导出 SVG（矢量）</button>
                 <button type="button" onClick={() => runExport('json')}>导出 JSON（数据）</button>

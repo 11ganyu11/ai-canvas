@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { escapeXml, exportFileName, exportBounds, toJson, toSvg } from './export';
+import { escapeXml, exportFileName, exportBounds, pickExportElements, subsetDoc, toJson, toSvg } from './export';
 import { createEmptyDoc, type CanvasDoc, type CanvasElement } from '../types/canvas';
 
 const shape = (id: string, over: Partial<CanvasElement> = {}): CanvasElement =>
@@ -137,5 +137,97 @@ describe('exportFileName · 一次导好几份时分得清', () => {
 describe('exportBounds', () => {
   it('空画布给零面积而不是抛异常', () => {
     expect(exportBounds([])).toEqual({ x: 0, y: 0, width: 0, height: 0 });
+  });
+});
+describe('pickExportElements · 只导出选中的那几块', () => {
+  const line = (id: string, from: string, to: string, over: Partial<CanvasElement> = {}): CanvasElement =>
+    ({
+      id,
+      type: 'connector',
+      from: { kind: 'element', elementId: from, anchor: 'bottom' },
+      to: { kind: 'element', elementId: to, anchor: 'top' },
+      routing: 'orthogonal',
+      label: '',
+      z: 9,
+      style: {},
+      meta: { createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' },
+      ...over,
+    }) as CanvasElement;
+
+  const all = (): CanvasElement[] => [
+    shape('a', { z: 1 }),
+    shape('b', { z: 2 }),
+    shape('c', { z: 3 }),
+    line('ab', 'a', 'b'),
+    line('bc', 'b', 'c'),
+  ];
+
+  it('选中两个就只给这两个', () => {
+    expect(pickExportElements(all(), ['a', 'b']).map((el) => el.id)).toEqual(['a', 'b', 'ab']);
+  });
+
+  it('两端都在选中集里的连线自动带上 —— 只导出两个框不导出它们之间的线，图就读不懂了', () => {
+    const ids = pickExportElements(all(), ['a', 'b']).map((el) => el.id);
+    expect(ids).toContain('ab');
+  });
+
+  it('只选中连线本身、两端没选：不要它（画出来是塌在原点的一条线）', () => {
+    expect(pickExportElements(all(), ['ab']).map((el) => el.id)).toEqual([]);
+  });
+
+  it('两端只有一端被选中，连线也不要', () => {
+    expect(pickExportElements(all(), ['b']).map((el) => el.id)).toEqual(['b']);
+  });
+
+  it('保持 z 顺序，和画布上的叠放一致', () => {
+    // a、b、c 都选中时两条线都画得出来（a-b、b-c），所以这是一次「全部」导出
+    expect(pickExportElements(all(), ['c', 'a', 'b']).map((el) => el.id)).toEqual([
+      'a',
+      'b',
+      'c',
+      'ab',
+      'bc',
+    ]);
+  });
+
+  it('选中顺序不影响结果 —— 导出的是集合，不是队列', () => {
+    const forward = pickExportElements(all(), ['a', 'b', 'c']).map((el) => el.id);
+    const backward = pickExportElements(all(), ['c', 'b', 'a']).map((el) => el.id);
+    expect(backward).toEqual(forward);
+  });
+
+  it('不认识 id 直接忽略，不抛', () => {
+    expect(pickExportElements(all(), ['nope', 'a']).map((el) => el.id)).toEqual(['a']);
+  });
+
+  it('空选中就是空，不悄悄退回整张画布', () => {
+    expect(pickExportElements(all(), [])).toEqual([]);
+  });
+
+  it('两端是固定坐标点的连线，选中了就能单独导出', () => {
+    const free = line('free', '', '', {
+      from: { kind: 'point', x: 10, y: 10 },
+      to: { kind: 'point', x: 90, y: 10 },
+      z: 5,
+    });
+    expect(pickExportElements([free], ['free']).map((el) => el.id)).toEqual(['free']);
+  });
+});
+
+describe('subsetDoc · 导出的 JSON 还能整份导回来', () => {
+  it('标题上标出这是选中部分，schemaVersion 和 viewport 原样带着', () => {
+    const base = doc([shape('a'), shape('b')]);
+    const sub = subsetDoc(base, ['a']);
+    expect(sub.title).toContain('选中');
+    expect(sub.schemaVersion).toBe(base.schemaVersion);
+    expect(sub.viewport).toEqual(base.viewport);
+    expect(sub.elements.map((el) => el.id)).toEqual(['a']);
+  });
+
+  it('导出的 SVG 只包含选中元素的文字', () => {
+    const base = doc([shape('a', { text: '保留' }), shape('b', { text: '丢掉' })]);
+    const svg = toSvg(subsetDoc(base, ['a'])).svg;
+    expect(svg).toContain('保留');
+    expect(svg).not.toContain('丢掉');
   });
 });
