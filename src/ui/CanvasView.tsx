@@ -14,7 +14,7 @@ import { RESIZE_HANDLES, resizeBounds, type ResizeHandle } from '../canvas/resiz
 import { textStyleOf } from '../canvas/text-style';
 import { SNAP_THRESHOLD, snapBounds, type SnapGuide } from '../canvas/snap';
 import { fitTextBox } from '../canvas/text-fit';
-import { screenToWorld, zoomAt } from '../canvas/viewport';
+import { screenToWorld, wheelZoomFactor, zoomAt } from '../canvas/viewport';
 import {
   endpointPoint,
   isConnector,
@@ -201,9 +201,9 @@ export function CanvasView({
       const rect = node.getBoundingClientRect();
       const point = { x: event.clientX - rect.left, y: event.clientY - rect.top };
       const current = store.getDoc().viewport;
-      // 触控板的捏合手势会带 ctrlKey，deltaY 很小，所以步长要放大一点。
-      const factor = Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.002));
-      store.setViewport(zoomAt(current, point, current.zoom * factor));
+      // 一格大约 8%（见 viewport.ts 的 WHEEL_ZOOM_SPEED）。早先是 22%，
+      // 滚三下就从 100% 冲到 190%，想停在 110% 做不到。
+      store.setViewport(zoomAt(current, point, current.zoom * wheelZoomFactor(event.deltaY, event.ctrlKey)));
     };
 
     node.addEventListener('wheel', onWheel, { passive: false });

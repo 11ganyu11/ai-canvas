@@ -20,6 +20,34 @@ export const MIN_ZOOM = 0.1;
 /** 缩放上限：8 倍足够看清一个便签的正文。 */
 export const MAX_ZOOM = 8;
 
+/**
+ * 滚一格放大多少。**这一条是手感的核心**，别随手改。
+ *
+ * 早先用的是 `exp(-deltaY * 0.002)`：一格 deltaY 100 就是 22%，
+ * 滚三下从 100% 冲到 190% —— 想微调到 110% 根本做不到。
+ * 现在 0.0008，一格约 8%，十格才到 2 倍附近，一格一格能停在想要的位置。
+ */
+export const WHEEL_ZOOM_SPEED = 0.0008;
+
+/** 触控板捏合（带 ctrlKey）的 deltaY 通常只有 -3 左右，所以灵敏度单独给一档。 */
+export const PINCH_ZOOM_SPEED = 0.006;
+
+/** 单次事件的 deltaY 上限。有的鼠标/驱动一格就送 300 甚至 500，不夹一下还是会跳。 */
+export const MAX_WHEEL_DELTA = 150;
+
+/**
+ * 滚轮 / 捏合这一下应该乘多少倍。
+ *
+ * 用指数而不是加法：缩放是乘法的量，从 50% 到 100% 和从 100% 到 200%
+ * 手感上都是「一倍」，加法做不到这点。
+ */
+export function wheelZoomFactor(deltaY: number, pinch = false): number {
+  if (!Number.isFinite(deltaY) || deltaY === 0) return 1;
+  const clamped = Math.max(-MAX_WHEEL_DELTA, Math.min(MAX_WHEEL_DELTA, deltaY));
+  const speed = pinch ? PINCH_ZOOM_SPEED : WHEEL_ZOOM_SPEED;
+  return Math.exp(-clamped * speed);
+}
+
 export interface Point {
   x: number;
   y: number;

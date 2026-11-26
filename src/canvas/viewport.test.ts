@@ -12,12 +12,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Bounds, Viewport } from '../types/canvas';
 import {
+  MAX_WHEEL_DELTA,
   MAX_ZOOM,
   MIN_ZOOM,
   boundsToScreen,
   clampZoom,
   fitBounds,
   screenToWorld,
+  wheelZoomFactor,
   visibleWorldRect,
   worldToScreen,
   zoomAt,
@@ -238,5 +240,43 @@ describe('fitBounds · 把一块内容装进屏幕', () => {
     expect(huge.zoom).toBeGreaterThanOrEqual(MIN_ZOOM);
     const tiny = fitBounds({ x: 0, y: 0, width: 1, height: 1 }, screen, { maxZoom: 8 });
     expect(tiny.zoom).toBeLessThanOrEqual(MAX_ZOOM);
+  });
+});
+
+describe('wheelZoomFactor · 滚一格该放大多少', () => {
+  it('鼠标一格（deltaY 100）大约 8% —— 十格才走到一半多一点', () => {
+    const factor = wheelZoomFactor(-100);
+    expect(factor).toBeGreaterThan(1.05);
+    expect(factor).toBeLessThan(1.12);
+  });
+
+  it('往回滚一格是同样幅度地缩小，两格来回能回到原处附近', () => {
+    const inn = wheelZoomFactor(-100);
+    const out = wheelZoomFactor(100);
+    expect(out).toBeLessThan(0.97);
+    expect(inn * out).toBeCloseTo(1, 6);
+  });
+
+  it('十格连续放大后仍然不到 2.2 倍 —— 微调得动', () => {
+    let zoom = 1;
+    for (let i = 0; i < 10; i += 1) zoom *= wheelZoomFactor(-100);
+    expect(zoom).toBeGreaterThan(1.8);
+    expect(zoom).toBeLessThan(2.3);
+  });
+
+  it('触控板捏合（ctrlKey）用小 delta 也能看见变化，但不会一下跳很远', () => {
+    const pinch = wheelZoomFactor(-3, true);
+    expect(pinch).toBeGreaterThan(1.005);
+    expect(pinch).toBeLessThan(1.05);
+  });
+
+  it('一格送进来 500 的鼠标，不会一下放大一倍多 —— 单次步长有上限', () => {
+    expect(wheelZoomFactor(-500)).toBe(wheelZoomFactor(-MAX_WHEEL_DELTA));
+    expect(wheelZoomFactor(-500)).toBeLessThan(1.2);
+  });
+
+  it('永远是正数，坏输入也不返回 NaN', () => {
+    expect(wheelZoomFactor(Number.NaN)).toBe(1);
+    expect(wheelZoomFactor(0)).toBe(1);
   });
 });
