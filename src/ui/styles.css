@@ -771,6 +771,27 @@ button.ghost:hover:not(:disabled) {
   color: var(--ok);
 }
 
+/* 「实时同步」小标。绿色的点在前面，一眼看出这是「活着」的状态而不是按钮。 */
+.sync-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  font-size: 12px;
+  background: var(--accent-weak);
+  color: var(--accent-hover);
+  cursor: default;
+}
+
+.sync-badge::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
 /* 对话 */
 
 .chat {
@@ -781,6 +802,10 @@ button.ghost:hover:not(:disabled) {
      但一条也看不见。这里改成「可以让位给上面的日志，但有下限」。 */
   flex: 1 1 auto;
   min-height: 320px;
+  /* 里面的东西一旦超出就干净地裁掉，而不是画到侧栏外面 ——
+     `.chat-log` 的下限以前是 160px，日志一展开整个对话框就顶出去 30px，
+     输入框下半截被切在视口外，看上去像「发送按钮没了」。 */
+  overflow: hidden;
   gap: 10px;
 }
 
@@ -826,7 +851,7 @@ button.ghost:hover:not(:disabled) {
      `max-height: 40vh`，结果 800px 高的窗口里它永远卡在 320px，
      下面白花花空出 120 多像素，对话框看着还是「太小」。
      真要限高的时候再限，别一直限。 */
-  min-height: 160px;
+  min-height: 80px;
   flex: 1 1 auto;
   padding-right: 2px;
 }
@@ -1072,7 +1097,7 @@ button.ghost:hover:not(:disabled) {
 
 .chat-input textarea {
   width: 100%;
-  min-height: 52px;
+  min-height: 42px;
   max-height: 160px;
   padding: 4px 2px;
   border: none;
@@ -1409,6 +1434,9 @@ button.ghost:hover:not(:disabled) {
 }
 
 .log-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex: none;
   padding: 1px 7px;
   border-radius: var(--r-pill);
@@ -1416,6 +1444,17 @@ button.ghost:hover:not(:disabled) {
   font-weight: 600;
   background: var(--surface-3);
   color: var(--text-2);
+}
+
+/* 谁改的，用颜色先行一步说清楚 —— 扫一眼日志不用读字。
+   用户=绿、Agent=蓝（和工具卡片同一套色）、系统=灰。 */
+.log-source::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.75;
 }
 
 .log-source.is-agent {

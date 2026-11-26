@@ -440,6 +440,13 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
           <span>
             {doc.elements.length} 个元素 · 选中 {selection.length} 个
           </span>
+          {/* 同步是「看得见才敢用」的功能：不说一声，没人会想到再开一个窗口。 */}
+          <span
+            className="sync-badge"
+            title="在同一个浏览器里再开一个窗口，两边会实时同步。开之前点右边的名字可以改叫别的。"
+          >
+            实时同步
+          </span>
           {/* 署名。多人协同时日志里靠它区分「谁改的」，
               所以放在标题栏 —— 一眼能看到自己现在是谁。 */}
           {editingActor ? (

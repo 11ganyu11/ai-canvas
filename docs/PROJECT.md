@@ -4,7 +4,7 @@
 
 **技术栈**：TypeScript + React 19 + Vite 5 + Fabric-free 的纯 DOM/SVG 渲染层。
 **Agent**：自建 `AgentRuntime` 抽象，可插拔真实大模型（OpenAI 兼容协议）与本地 Mock。
-**测试**：1111 个用例 / 36 个文件，全绿。
+**测试**：1136 个用例 / 37 个文件，全绿。
 **仓库**：<https://github.com/11ganyu11/ai-canvas>
 
 ---
@@ -29,7 +29,7 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify     # 应该看到 Tests 1111 passed (36)
+npm run verify     # 应该看到 Tests 1136 passed (37)
 npm run dev        # 打开 http://localhost:5173/
 ```
 
@@ -568,7 +568,7 @@ interface ConnectorElement {
 
 ### 8.1 测试
 
-**1111 个用例 / 36 个文件**，`npm run verify` 一把跑完（类型检查 + 测试）。
+**1136 个用例 / 37 个文件**，`npm run verify` 一把跑完（类型检查 + 测试）。
 
 | 层 | 文件数 | 用例 |
 | --- | --- | --- |
@@ -577,7 +577,7 @@ interface ConnectorElement {
 | Agent（会话 / 两个 Runtime / 历史汇总 / 主动体检） | 5 | 210 |
 | 上下文（构建器 / 检索器） | 2 | 85 |
 | UI（配置 / 富文本 / 执行方式 / 步数上限 / 工具模式 / 日志分组 / 署名 / 右键菜单） | 8 | 153 |
-| **合计** | **36** | **1111** |
+| **合计** | **37** | **1136** |
 
 **关键链路都有测试**：真实 Runtime 用注入的假 `fetch` 测（70+ 用例覆盖 SSE 分片、工具调用累加、401/429/500、中止、非流式兜底）；持久化用 `fake-indexeddb` 测真 IDB 路径（事务生命周期、`onupgradeneeded`）。
 
@@ -626,7 +626,7 @@ interface ConnectorElement {
 | 限制 | 说明 |
 | --- | --- |
 | **界面没有组件测试** | React 组件靠浏览器实测（已跑完整回归：工具栏、拖拽、缩放、双击改字、审批、撤销、持久化）。这是唯一没被自动化测试覆盖的部分。 |
-| **没有真正的多人协同** | `patch.actor` + `patch.source` 已经把「谁改的」记下来了，日志面板也分「Agent / 用户」。但**没有多端同步**（没有 WebSocket / CRDT）。⭐️3 只做到「区分」，没做到「实时」。 |
+| **同步只在一个浏览器里** | 实时同步走 `BroadcastChannel`，只在**同一个浏览器、同一个 origin** 的标签页之间通。换一台机器就断了 —— 那需要后端（WebSocket / CRDT），课程范围之外。演示时开两个窗口就够，但别指望拿手机扫码能连上。 |
 | **检索只有关键词** | 二元组切词 + 加权打分。`ElementRetriever` 接口支持 `semantic` / `hybrid`，但没实现向量检索。 |
 | **渲染层是 DOM + SVG** | 几百个元素没问题，几千个会掉帧。没有做虚拟化。 |
 | **没有对齐吸附** | 拖动时不吸附到其他元素的边。`nearly_aligned` 能*发现*没对齐，但不能*预防*。 |
@@ -639,7 +639,7 @@ interface ConnectorElement {
 
 | 项 | 现状 |
 | --- | --- |
-| ⭐️3 多人协同 | 只做了「区分用户与 Agent 操作」（`patch.actor`），没做实时同步 |
+| ⭐️3 多人协同 | **已做**：多标签页实时同步（`BroadcastChannel`）+ 按人署名 + 按人分组日志；不做 CRDT 合并 |
 | ⭐️4 版本总结 / 汇报文案 | ✅ 已做 —— `summarize_history` 工具 + `history.ts` 纯函数。工具摆事实，模型写散文。 |
 | ⭐️2 一键生成信息架构 | 流程图和思维导图靠提示词 + `relativeTo` 已经能做（真模型实测通过），信息架构没专门测过 |
 

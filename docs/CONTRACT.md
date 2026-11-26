@@ -1093,3 +1093,35 @@ if (actor === 'user:local') return '用户';
 2. `.model-actions`（保存 / 取消）加 `position: sticky; bottom: -12px` + 两侧负 margin 抵掉浮层 padding，钉在浮层底部。
 
 **实测**：展开后 `layoutPushed: false`（侧栏 `scrollHeight` 不变，对话高度不变）；表单 `top 261` / 设置按钮 `bottom 255`，间距 6px；`formH 497`、`maxHeight 505`、`scrollHeight 517` —— 只差 21px，最后那个下拉框完整可见，保存按钮 `718..748` 在浮层内。
+
+### v2.14 · 多标签页实时同步（P1 ⭐️3）
+
+**84. `CanvasStoreApi.onPatch(listener)`，不要用 `subscribe` 去凑。**
+
+store 原来的通知时序是：`setDoc`（内部 `refresh()`，同步通知 `subscribe`）→ `record(patch)` → `appendLog(patch)`。也就是说 **`subscribe` 的回调里读 `getLog()` 拿到的是上一拍**。同步层要拿「刚刚落地的那一笔」去广播，在 `subscribe` 里扫日志会漏掉每一笔。
+
+这个坑在 v2.5（操作日志落盘）已经踩过一次，当时是靠「在 `flush` 里比对」绕过去的。这次直接从契约上避开：给 store 加一个 `onPatch(listener: (patch) => void)`，`appendLog` 里分发。**凡是需要「知道刚才发生了哪一笔」的地方一律用它，不要再读日志猜。**
+
+**85. `applyRemotePatch(patch)` 进日志、不进撤销栈。**
+
+远端的改动是画布上真实发生过的事，日志里不写就成了「画布莫名其妙自己变了」；但本机按一次撤销，**不该把别人刚画的东西撤掉**。实测：收到远端的改动后，那个窗口的撤销按钮保持 `disabled`。
+
+实现上和 `applyPatch` 只差 `appendLog` + 不 `record`。结构冲突（对方删了本机还没有的元素等）在同步层 try/catch 掉，坏一笔好过整块画布白屏。
+
+**86. `appendLog` 必须推进 patch 序号。**
+
+远端发来的 patch 也叫 `patch-7`。本机计数器还停在 0 的话，本机下一笔也生成 `patch-7`，对方 `seen` 里已经有这个 id → 当成自己的回声丢掉，**那一笔改动就此消失**。
+
+这和 v2.6 那个 bug（「日志会恢复，但 `patchSeq` 不恢复，刷新后新 patch 和恢复回来的撞名」）是同一类错误：**一个计数器的产物只要会从外面进来（持久化恢复 / 网络同步），计数器就必须跟着它推进**。现在推进点放在 `appendLog` 一处，两条入口都覆盖。
+
+**87. 署名按标签页独立（`sessionStorage` 优先，`localStorage` 兜底）。**
+
+`BroadcastChannel` 只在同一个浏览器里广播，而同一个浏览器的标签页**共用 `localStorage`** —— 只存 `localStorage` 的话，两个窗口永远叫同一个名字，「两个人同时改」这件事在日志里看不出来。改成：每页自己有一份 `sessionStorage`，新窗口从 `localStorage` 继承上次的名字并**立刻认领到自己名下**（之后别的窗口改名不影响它）。
+
+**88. 同步明确不做冲突合并。** 后到覆盖先到，和契约第 5 条「不锁，后写赢」一致。真做 CRDT 的自动合并反而会让「谁改了什么」说不清 —— 而后者才是这门课要的东西。
+
+**89. 「看得见才敢用」的功能要给一个提示。** 多标签页同步不说一声没人会想到去开第二个窗口，所以标题栏加了 `实时同步` 小标（`title` 里写了怎么试）。
+
+**这一轮的两条教训：**
+- **一个字段同时承担两件事的时候，第二件事没做对是看不出来的**（v2.12 的 `actor`：名义上是「谁改的」，实际上一直是「store 的持有人是谁」—— 直到开始用它才暴露）。这次是「日志」：名义上是「改动记录」，实际上一直是「本机改动记录」，远端改动不进来也没人发现。
+- **`.chat` 里 `overflow: visible` + 子元素有 `min-height` = 输入框被切在视口外**。浏览器实测量出 `.chat-input` 的 `bottom` 是 802、视口只有 774 —— 截图上看就是「发送按钮没了」。`.chat` 加 `overflow: hidden`、`.chat-log` 下限从 160 降到 80（它是唯一能主动让位的那块）之后，`composerClipped: false`、侧栏也不再溢出。
