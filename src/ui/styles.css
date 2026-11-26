@@ -822,9 +822,11 @@ button.ghost:hover:not(:disabled) {
      往上滚会把开头几行裁掉。 */
   overflow-y: auto;
   /* 同上：`min-height: 0` + `flex-basis: 0` 会让它塌成 0 高。
-     给一个下限（几条消息的高度），上限让侧栏本身别跟着一起滚。 */
-  min-height: 120px;
-  max-height: 40vh;
+     给一个下限（几条消息的高度），上限交给 flex —— 以前这里写着
+     `max-height: 40vh`，结果 800px 高的窗口里它永远卡在 320px，
+     下面白花花空出 120 多像素，对话框看着还是「太小」。
+     真要限高的时候再限，别一直限。 */
+  min-height: 160px;
   flex: 1 1 auto;
   padding-right: 2px;
 }
@@ -1346,7 +1348,9 @@ button.ghost:hover:not(:disabled) {
 
 .log-panel.is-open .log-list {
   padding: 0 16px 14px;
-  max-height: 38vh;
+  /* 展开时自己滚动，别把对话框一路压扁。38vh 在 800px 高的窗口里是 304px，
+     够看五六段；再多就滚。 */
+  max-height: 30vh;
   overflow-y: auto;
 }
 
