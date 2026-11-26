@@ -1159,13 +1159,25 @@ button.ghost:hover:not(:disabled) {
 }
 
 .model-form {
+  /* 浮在侧栏上面，不参与列流。
+   *
+   * 原来是普通文档流里的一块 —— 一展开就把对话往下顶 546px，
+   * 侧栏整体变成可滚动的，浏览器为了把第一个输入框滚进视野，
+   * 还会把上面那行「模型：… 收起」顶掉半个，看上去就是「展开位置不对」。
+   * 现在它自己飘着，展开不推动任何东西。`top` 由 JS 按设置按钮的位置算，
+   * 保证贴着按钮下沿出来。 */
+  position: fixed;
+  z-index: 60;
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  background: var(--surface-2);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .model-mode {
@@ -1215,6 +1227,15 @@ button.ghost:hover:not(:disabled) {
 .model-actions {
   display: flex;
   gap: 8px;
+  /* 表单内容比窗口高的时候（小屏、窗口矮），「保存」会被顶到滚动区外面去 ——
+     用户改完 key 找不到保存按钮。把它钉在浮层底部，永远看得见。
+     `bottom: -12px` 是为了抵掉 `.model-form` 自己的 padding。 */
+  position: sticky;
+  bottom: -12px;
+  margin: 0 -12px -12px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
 }
 
 /* 执行方式开关 */

@@ -1080,3 +1080,16 @@ if (actor === 'user:local') return '用户';
 | `Esc` / 点别处 / 滚轮 | 三种都能把菜单收掉，且 `Esc` 不会顺带把工具模式切回选择 |
 
 > ⚠️ **测右键要用 `document.elementFromPoint(cx, cy)` 找真正的目标。** 我第一版往「元素节点」上派发 `contextmenu`，但目标元素被另一个 z 更高的元素盖住，事件落到了别人身上，得到「移到最上层没反应」的假警报 —— 实际上那次选中了 14 个元素，`reorderZ` 正确地返回了空（全都已经在最上层了）。
+
+---
+
+### v2.13 · 模型设置改成浮层
+
+**问题**：点「设置」展开那个表单是文档流里的一块，一展开就把对话往下顶 546px，侧栏整体变成可滚动的，浏览器为了让第一个输入框滚进视野，还会把上面那行「模型：… 收起」顶掉半个 —— 看上去就是「展开位置不对」。而且在小窗口里表单比可用高度还高，「保存」被顶到滚动区外面，改完 key 找不到保存。
+
+**改法**（两处，都是纯表现层）：
+
+1. `.model-form` 从流内布局改成 `position: fixed` 的浮层：`z-index: 60`、`box-shadow: var(--shadow-lg)`、`overflow-y: auto`。`top` 不用 CSS 猜，`ModelSettings.tsx` 里 `expand()` 读 `.model-bar` 的 `getBoundingClientRect().bottom + 6` 写进内联样式 —— 侧栏一滚动，CSS 自己算的位置就对不上了。`maxHeight` 同样是内联算的：`calc(100vh - top - 16px)`。
+2. `.model-actions`（保存 / 取消）加 `position: sticky; bottom: -12px` + 两侧负 margin 抵掉浮层 padding，钉在浮层底部。
+
+**实测**：展开后 `layoutPushed: false`（侧栏 `scrollHeight` 不变，对话高度不变）；表单 `top 261` / 设置按钮 `bottom 255`，间距 6px；`formH 497`、`maxHeight 505`、`scrollHeight 517` —— 只差 21px，最后那个下拉框完整可见，保存按钮 `718..748` 在浮层内。

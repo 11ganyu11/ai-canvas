@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ExecutionMode } from '../agent/protocol';
 import { describeExecutionMode } from './execution-mode';
 import { MODEL_OPTIONS, describeModel, type ModelConfig } from './model-config';
@@ -29,11 +29,18 @@ interface Props {
 export function ModelSettings({ config, onSave, execMode, onExecMode, stepLimit, onStepLimit }: Props) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<ModelConfig>(config);
+  const barRef = useRef<HTMLDivElement>(null);
+  /** 表单浮在哪个高度（视口坐标）。null 表示还没量过。 */
+  const [top, setTop] = useState<number | null>(null);
 
   function expand(): void {
     // 每次展开都从「当前真正生效的配置」重新开始，
     // 免得上次改了一半没保存的内容阴魂不散。
     setDraft(config);
+    // 贴着「设置」按钮的下沿出来 —— 它是个浮层，位置得自己算，
+    // 交给 CSS 猜的话侧栏一滚动就又对不上了。
+    const rect = barRef.current?.getBoundingClientRect();
+    if (rect !== undefined) setTop(Math.round(rect.bottom + 6));
     setOpen(true);
   }
 
@@ -44,7 +51,7 @@ export function ModelSettings({ config, onSave, execMode, onExecMode, stepLimit,
 
   return (
     <div className="model-settings">
-      <div className="model-bar">
+      <div className="model-bar" ref={barRef}>
         <span className="model-label">
           模型：
           <strong className={config.useMock ? 'is-mock' : 'is-real'}>{describeModel(config)}</strong>
@@ -60,7 +67,16 @@ export function ModelSettings({ config, onSave, execMode, onExecMode, stepLimit,
       </div>
 
       {open && (
-        <div className="model-form">
+        <div
+          className="model-form"
+          style={{
+            top: top ?? undefined,
+            right: 16,
+            width: 328,
+            // 底下留 16px，别顶到窗口边上；超出就在表单内部滚。
+            maxHeight: top === null ? '70vh' : `calc(100vh - ${top + 16}px)`,
+          }}
+        >
           <div className="model-mode">
             <label>
               <input
@@ -119,8 +135,7 @@ export function ModelSettings({ config, onSave, execMode, onExecMode, stepLimit,
               </label>
 
               <p className="muted small">
-                浏览器直连模型网关会被跨域挡住，所以默认走本地转发 <code>/llm</code>（见{' '}
-                <code>vite.config.ts</code>）。Key 只存在这台浏览器的 localStorage 里，不会写进仓库。
+                直连网关会被跨域挡住，默认走本地转发 <code>/llm</code>。Key 只存在这台浏览器里，不进仓库。
               </p>
             </>
           )}
@@ -166,9 +181,7 @@ export function ModelSettings({ config, onSave, execMode, onExecMode, stepLimit,
                 </option>
               ))}
             </select>
-            <span className="muted small">
-              一步 = 一次工具调用。复杂流程图可能要几十步，画不完就调大一点。
-            </span>
+            <span className="muted small">一步 = 一次工具调用。画不完就调大一点。</span>
           </label>
 
           <div className="model-actions">
