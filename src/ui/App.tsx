@@ -7,6 +7,7 @@ import { screenToWorld, zoomAt } from '../canvas/viewport';
 import { findFreeSpot } from '../canvas/placement';
 import { edgeAnchors } from '../canvas/connector-path';
 import { attachAutosave, clearDoc, type DocBackend } from '../canvas/persistence';
+import { createTabSync } from '../canvas/sync';
 import {
   ELEMENT_SIZE_DEFAULTS,
   SHAPE_KINDS,
@@ -356,6 +357,18 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
 
   // 自动保存：改动停下来 300ms 之后落盘。卸载时 stop()，它会把挂着的最后一次补上。
   useEffect(() => attachAutosave(store, backend), [store, backend]);
+
+  /**
+   * 开两个窗口就是两个人。
+   *
+   * 用 BroadcastChannel 在同一个浏览器的标签页之间广播 patch，零后端。
+   * 收到的改动进日志、不进撤销栈（见 store.applyRemotePatch）——
+   * 所以我按撤销只会撤自己做的事，不会把别人刚画的东西撤掉。
+   */
+  useEffect(() => {
+    const sync = createTabSync({ store });
+    return () => sync.close();
+  }, [store]);
 
   // 「重置画布」要问一句，但不用 window.confirm —— 原生弹窗会把整个标签页卡住
   // （弹窗没被点掉之前页面完全不响应），长相也和这个界面格格不入。

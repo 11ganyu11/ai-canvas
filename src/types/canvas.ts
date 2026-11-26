@@ -663,6 +663,14 @@ export interface CanvasStoreApi {
    * 状态早就改完了，通知只是善后，UI 的一个 bug 不该把 Agent 的写入一起带走。
    */
   subscribe(listener: () => void): () => void;
+  /**
+   * 订阅「每一笔落地的改动」。比 `subscribe` 多了一样东西：**patch 本身**。
+   *
+   * 为什么必须有这个：`subscribe` 是在 `setDoc` 里同步通知的，而日志是在
+   * 那之后才追加的 —— 在 `subscribe` 的回调里读 `getLog()` 拿到的是**上一拍**。
+   * 同步层要靠 patch 发给别的标签页，抢那一拍就会漏掉每一笔。
+   */
+  onPatch(listener: (patch: CanvasPatch) => void): () => void;
   /** 当前快照。引用稳定，可直接交给 useSyncExternalStore。 */
   getSnapshot(): CanvasSnapshot;
 
@@ -685,6 +693,14 @@ export interface CanvasStoreApi {
   /* 撤销 / 重放（底层原语，见上文第 2 条） */
   undo(): CanvasPatch | null;
   applyPatch(patch: CanvasPatch): void;
+  /**
+   * 应用**别人**（另一个标签页 / 另一台机器）发来的 patch。
+   *
+   * 和 `applyPatch` 只差一件事：**它进操作日志**。远端那笔改动和本机的一样
+   * 都是画布上真实发生过的事，日志里不写就成了「画布莫名其妙自己变了」。
+   * 但它**不进撤销栈** —— 本机按一次撤销，不该把别人刚做的东西撤掉。
+   */
+  applyRemotePatch(patch: CanvasPatch): void;
 }
 
 /** store 抛出的结构级错误码。工具层要按它决定给模型什么纠正建议。 */

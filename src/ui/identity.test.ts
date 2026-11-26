@@ -131,3 +131,63 @@ describe('存和取 · 存储坏了也不能让界面起不来', () => {
     expect(saveActorName('张三')).toBe('张三');
   });
 });
+
+describe('署名是按标签页分开的 · 开两个窗口就是两个人', () => {
+  /** 只搭 sessionStorage，localStorage 由 stubStorage 负责。 */
+  function stubSession(initial: Record<string, string> = {}): Map<string, string> {
+    const store = new Map(Object.entries(initial));
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+    });
+    return store;
+  }
+
+  it('这一页自己有名字，就用自己那份，不看 localStorage', () => {
+    stubStorage({ [ACTOR_KEY]: '张三' });
+    stubSession({ [ACTOR_KEY]: '李四' });
+    expect(loadActorName()).toBe('李四');
+  });
+
+  it('自己没有名字时继承上一次那份，并且认领到这一页名下', () => {
+    stubStorage({ [ACTOR_KEY]: '张三' });
+    const session = stubSession({});
+    expect(loadActorName()).toBe('张三');
+    // 认领了：之后别的标签页改名，不会把这一页也改掉。
+    expect(session.get(ACTOR_KEY)).toBe('张三');
+  });
+
+  it('两处都没有就是默认名', () => {
+    stubStorage({});
+    stubSession({});
+    expect(loadActorName()).toBe(DEFAULT_ACTOR_NAME);
+  });
+
+  it('改名同时写这一页和「下次新开窗口时的默认名」', () => {
+    const local = stubStorage({});
+    const session = stubSession({});
+    saveActorName('王五');
+    expect(session.get(ACTOR_KEY)).toBe('王五');
+    expect(local.get(ACTOR_KEY)).toBe('王五');
+  });
+
+  it('一个窗口改名，另一个窗口的署名不受影响', () => {
+    stubStorage({ [ACTOR_KEY]: '张三' });
+    const first = stubSession({ [ACTOR_KEY]: '张三' });
+    const second = stubSession({ [ACTOR_KEY]: '李四' });
+    // 第二个窗口改名 —— 它改的是自己的 sessionStorage 和 localStorage。
+    saveActorName('李四');
+    expect(second.get(ACTOR_KEY)).toBe('李四');
+    // 第一个窗口自己存着「张三」，读出来还是张三。
+    expect(first.get(ACTOR_KEY)).toBe('张三');
+  });
+
+  it('sessionStorage 根本不存在（node / 老浏览器）时照常工作', () => {
+    stubStorage({ [ACTOR_KEY]: '张三' });
+    vi.stubGlobal('sessionStorage', undefined);
+    expect(loadActorName()).toBe('张三');
+    expect(saveActorName('王五')).toBe('王五');
+  });
+});

@@ -154,6 +154,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
   let patchSeq = Math.max(0, ...log.map(seqOfPatchId).filter(Number.isFinite));
 
   const listeners = new Set<() => void>();
+  const patchListeners = new Set<(patch: CanvasPatch) => void>();
   let snapshot: CanvasSnapshot = { doc, selection: [], actor };
 
   /**
@@ -246,8 +247,20 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
 
   /** 只写日志、不进撤销栈。撤销回放走这里 —— 它不该再被撤销一次。 */
   function appendLog(patch: CanvasPatch): void {
+    // 日志里出现过比当前计数器更大的序号，就把计数器推到它之后。
+    // 这条不只是为了「好看」：远端来的 patch 也叫 patch-7，本机接着发
+    // patch-7 的话，对方会当成自己的回声丢掉 —— 那一笔改动就此消失。
+    const seq = seqOfPatchId(patch);
+    if (Number.isFinite(seq) && seq > patchSeq) patchSeq = seq;
     log.push(patch);
     if (log.length > maxLog) log.splice(0, log.length - maxLog);
+    for (const listener of [...patchListeners]) {
+      try {
+        listener(patch);
+      } catch {
+        // 见 refresh：通知失败不影响已经落地的状态改动。
+      }
+    }
   }
 
   /** 只校验、不改写调用处的类型。
@@ -698,6 +711,16 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     applyOps(patch.ops);
   }
 
+  function applyRemotePatch(patch: CanvasPatch): void {
+    if (!isPlainObject(patch) || !Array.isArray(patch.ops)) {
+      fail('VALIDATION_FAILED', 'applyRemotePatch 需要一个带 ops 数组的 patch', { patch });
+    }
+    applyOps(patch.ops);
+    // 进日志、不进撤销栈：别人做的事我这边看得见，但按撤销退不回去。
+    // 这一点和 undo() 正好相反（撤销进日志、不进撤销栈）。
+    appendLog(patch);
+  }
+
   function undo(): CanvasPatch | null {
     const last = history.pop();
     if (!last) return null;
@@ -823,6 +846,12 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
         listeners.delete(listener);
       };
     },
+    onPatch: (listener) => {
+      patchListeners.add(listener);
+      return () => {
+        patchListeners.delete(listener);
+      };
+    },
     getSnapshot: () => snapshot,
 
     createElements,
@@ -835,5 +864,6 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
 
     undo,
     applyPatch,
+    applyRemotePatch,
   };
 }

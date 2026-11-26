@@ -50,13 +50,47 @@ export function nameFromActor(actor: ActorId): string {
   return actor.startsWith('user:') ? actor.slice('user:'.length) : actor;
 }
 
-export function loadActorName(): string {
+/** 读一份存储；不存在、被禁、或者抛异常都返回 null。 */
+function readKey(storage: () => Storage | undefined): string | null {
   try {
-    return normalizeActorName(localStorage.getItem(ACTOR_KEY));
+    const found = storage();
+    if (found === undefined) return null;
+    return found.getItem(ACTOR_KEY);
   } catch {
-    // 隐私模式、存储被禁 —— 起不了名字也得让人画图。
-    return DEFAULT_ACTOR_NAME;
+    return null;
   }
+}
+
+function sessionOf(): Storage | undefined {
+  return typeof sessionStorage === 'undefined' ? undefined : sessionStorage;
+}
+
+function localOf(): Storage | undefined {
+  return typeof localStorage === 'undefined' ? undefined : localStorage;
+}
+
+/**
+ * 读出这个标签页的署名。
+ *
+ * **先看 sessionStorage**：一个标签页一份，所以开两个窗口可以一个叫「张三」
+ * 一个叫「李四」—— 这正是演示「两个人同时改一张画布」需要的。
+ * 自己没有的话就照 localStorage 里那份（新标签页继承上次的名字，不用每次重起），
+ * 并且**立刻认领到自己名下**：之后别的标签页改名，不会把这一页也改掉。
+ */
+export function loadActorName(): string {
+  const own = readKey(sessionOf);
+  if (own !== null) return normalizeActorName(own);
+
+  const inherited = readKey(localOf);
+  if (inherited === null) return DEFAULT_ACTOR_NAME;
+
+  const name = normalizeActorName(inherited);
+  try {
+    sessionOf()?.setItem(ACTOR_KEY, name);
+  } catch {
+    // 认领不了就算了，至少这一页读出来的名字是对的。
+  }
+  return name;
 }
 
 /**
@@ -66,13 +100,21 @@ export function loadActorName(): string {
  * 自己再调一次 `normalizeActorName` 也能得到同样的结果，但那等于把
  * 「名字长什么样」这件事拆到两个地方各算一遍 —— 迟早会不一致。
  * 存储写不进去时也照样返回，**界面和 store 该一致还是得一致**。
+ *
+ * 同时写两处：sessionStorage 是这一页的署名，localStorage 是「下次新开一个
+ * 窗口时默认叫什么」。已经开着的别的标签页不受影响（它们各自有一份）。
  */
 export function saveActorName(name: string): string {
   const normalized = normalizeActorName(name);
   try {
-    localStorage.setItem(ACTOR_KEY, normalized);
+    sessionOf()?.setItem(ACTOR_KEY, normalized);
   } catch {
     // 存不下就存不下，下次打开又是默认名，不该因此报错。
+  }
+  try {
+    localOf()?.setItem(ACTOR_KEY, normalized);
+  } catch {
+    // 同上。
   }
   return normalized;
 }
