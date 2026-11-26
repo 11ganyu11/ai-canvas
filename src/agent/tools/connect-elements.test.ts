@@ -302,3 +302,46 @@ describe('connect_elements · 元数据', () => {
     expect(params.properties.connections!.description).toBeTruthy();
   });
 });
+
+describe('connect_elements · 这条线有没有方向', () => {
+  function connectorOf(store: CanvasStoreApi) {
+    return store.listElements().find((el) => el.type === 'connector' && el.id.startsWith('c-new')) ??
+      store.listElements().filter((el) => el.type === 'connector').at(-1);
+  }
+
+  it('不写 arrow 就是单箭头 —— 流程图缺省必须有方向', async () => {
+    const store = fixtureStore();
+    const r = await call(store, { connections: [{ from: { id: 's3' }, to: { id: 'n1' } }] });
+    expect(r.ok).toBe(true);
+    expect(connectorOf(store)?.style?.arrowEnd).not.toBe(false);
+  });
+
+  it("arrow: 'none' 就真的不画箭头，起点箭头也一起清掉", async () => {
+    const store = fixtureStore();
+    const r = await call(store, {
+      connections: [{ from: { id: 's3' }, to: { id: 'n1' }, arrow: 'none' }],
+    });
+    expect(r.ok).toBe(true);
+    expect(connectorOf(store)?.style?.arrowEnd).toBe(false);
+    expect(connectorOf(store)?.style?.arrowStart).not.toBe(true);
+  });
+
+  it("arrow: 'both' 两头都画", async () => {
+    const store = fixtureStore();
+    await call(store, {
+      connections: [{ from: { id: 's3' }, to: { id: 'n1' }, arrow: 'both' }],
+    });
+    expect(connectorOf(store)?.style?.arrowEnd).not.toBe(false);
+    expect(connectorOf(store)?.style?.arrowStart).toBe(true);
+  });
+
+  it('不认识的 arrow 报 VALIDATION_FAILED，并说清三种模式各是什么意思', () => {
+    const errors = errorsOf({
+      connections: [{ from: { id: 's3' }, to: { id: 'n1' }, arrow: 'dashed' }],
+    });
+    expect(errors[0]!.path).toBe('connections[0].arrow');
+    expect(errors[0]!.message).toContain('end');
+    expect(errors[0]!.message).toContain('none');
+    expect(errors[0]!.message).toMatch(/流程图|先后/);
+  });
+});

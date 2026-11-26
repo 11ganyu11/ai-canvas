@@ -422,3 +422,29 @@ describe('create_elements · 元数据（写给模型看的那部分）', () => 
     expect(JSON.stringify(spec)).not.toContain('function');
   });
 });
+
+describe('create_elements · 连线的箭头', () => {
+  it("connector 写 arrow: 'none' 会翻译成 style，连线不带箭头", async () => {
+    const store = createCanvasStore();
+    const r = await call(store, {
+      elements: [
+        { ref: 'a', type: 'shape', shape: 'rect', text: 'A', x: 0, y: 0 },
+        { ref: 'b', type: 'shape', shape: 'rect', text: 'B', x: 0, y: 200 },
+        { type: 'connector', from: { ref: 'a' }, to: { ref: 'b' }, arrow: 'none' },
+      ],
+    });
+    expectOk(r);
+    const connector = store.listElements().find((el) => el.type === 'connector');
+    expect(connector?.style?.arrowEnd).toBe(false);
+  });
+
+  it('不认识的 arrow 被拒，且错误里说清三种模式', () => {
+    const errors = errorsOf({
+      elements: [{ type: 'connector', from: { x: 0, y: 0 }, to: { x: 10, y: 10 }, arrow: 'bold' }],
+    });
+    expect(errors.some((e) => e.path === 'elements[0].arrow')).toBe(true);
+    const message = errors.find((e) => e.path === 'elements[0].arrow')!.message;
+    expect(message).toContain('end');
+    expect(message).toContain('none');
+  });
+});

@@ -12,12 +12,14 @@ import {
   ELEMENT_SIZE_DEFAULTS,
   SHAPE_KINDS,
   getElementBounds,
+  isConnector,
   isGeometric,
   unionBounds,
   type CanvasDoc,
   type CanvasPatch,
   type CanvasElement,
   type CanvasStoreApi,
+  type ConnectorElement,
   type CreateElementSpec,
   type ElementId,
   type ElementStyle,
@@ -59,6 +61,12 @@ import {
   supportsTextStyle,
   textStyleOf,
 } from '../canvas/text-style';
+import {
+  arrowModeOf,
+  arrowStyleOf,
+  describeArrowMode,
+  nextArrowMode,
+} from '../canvas/connector-arrow';
 import { LogPanel } from './LogPanel';
 import { useCanvasState } from './useCanvasState';
 import './styles.css';
@@ -147,6 +155,23 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   const textStyle = textStyleOf(textTargets[0]?.style);
 
   /** 一次改一批：选了几个改几个，撤销时也是一步退回去。 */
+  // 连线的「方向」是另一个维度：它没有文字可调，但「这条线有没有方向」得能改 ——
+  // 否则用户想在流程图上去掉一个箭头，只能删了重画。
+  const connectorTargets = store
+    .getSelection()
+    .map((id) => store.getElement(id))
+    .filter((el): el is ConnectorElement => el !== undefined && isConnector(el));
+  const arrowMode = arrowModeOf(connectorTargets[0]?.style);
+  function cycleArrow(): void {
+    if (connectorTargets.length === 0) return;
+    const next = nextArrowMode(arrowMode);
+    // style 在 store 里是整块替换，所以每一笔都要带上原来的字段再盖上去。
+    store.updateElements(
+      connectorTargets.map((el) => ({ id: el.id, patch: { style: { ...el.style, ...arrowStyleOf(next) } } })),
+      'user',
+    );
+  }
+
   function applyTextStyle(style: ElementStyle): void {
     if (textTargets.length === 0) return;
     store.updateElements(styleUpdates(textTargets, style), 'user');
@@ -667,9 +692,15 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
           />
           {/* 文字样式条：只有选中的东西里有文字时才出现，贴在画布左下角，
               不占工具栏的位置（改字是「对选中的东西」，和「手里拿什么」是两件事）。 */}
-          {textTargets.length > 0 && (
-            <div className="text-style-bar" role="toolbar" aria-label="文字样式">
-              <span className="tsb-label">文字</span>
+          {(textTargets.length > 0 || connectorTargets.length > 0) && (
+            <div className="text-style-bar" role="toolbar" aria-label="选中项样式">
+              {/* 连线没有文字可调：只选中连线时不该出现字号和颜色 —— 按下去什么都没发生，
+                  用户会以为按钮坏了。连线的样式只有「有没有箭头」这一项。 */}
+              <span className="tsb-label">
+                {textTargets.length > 0 ? '文字' : '连线'}
+              </span>
+              {textTargets.length > 0 && (
+                <>
               <button
                 type="button"
                 className="tsb-step"
@@ -715,6 +746,21 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
               >
                 B
               </button>
+                </>
+              )}
+              {connectorTargets.length > 0 && (
+                <>
+                  <span className="tsb-sep" />
+                  <button
+                    type="button"
+                    className="tsb-arrow"
+                    title={`${describeArrowMode(arrowMode)}（点一下换一种）`}
+                    onClick={cycleArrow}
+                  >
+                    {arrowMode === 'none' ? '— 无箭头' : arrowMode === 'both' ? '↔ 双箭头' : '→ 单箭头'}
+                  </button>
+                </>
+              )}
             </div>
           )}
           {menu !== null && (

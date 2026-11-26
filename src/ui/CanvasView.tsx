@@ -610,7 +610,12 @@ export function CanvasView({
                 <path
                   className={active ? 'cv-connector is-selected' : 'cv-connector'}
                   d={d}
-                  markerEnd="url(#cv-arrow)"
+                  // 有方向的线才画箭头。`arrowEnd: false` 表示「只是关联」——
+                  // 组织结构图、分类归属、思维导图分支都该是这样。
+                  markerEnd={connector.style?.arrowEnd === false ? undefined : 'url(#cv-arrow)'}
+                  markerStart={
+                    connector.style?.arrowStart === true ? 'url(#cv-arrow-start)' : undefined
+                  }
                 />
                 {connector.label !== '' && (
                   // 标签是普通 <text> 放在线的侧方，不是 textPath。

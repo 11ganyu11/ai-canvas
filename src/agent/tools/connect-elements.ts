@@ -20,6 +20,7 @@ import type {
   ValidationResult,
 } from '../protocol';
 import { failFromError, ok } from '../protocol';
+import { ARROW_MODES, arrowStyleOf, normalizeArrowMode, type ArrowMode } from '../../canvas/connector-arrow';
 
 /* -------------------------------------------------------------- 常量 ---- */
 
@@ -49,6 +50,11 @@ export interface ConnectionSpec {
   /** 连线上显示的文字。省略就是不显示。空字符串是合法的。 */
   label?: string;
   routing?: Routing;
+  /**
+   * 这条线有没有方向。默认 `end`（单箭头）—— 流程图必须有箭头才读得通；
+   * 组织结构图 / 分类归属 / 思维导图分支写 `none`，否则会被误读成「流向」。
+   */
+  arrow?: ArrowMode;
 }
 
 export interface ConnectElementsArgs {
@@ -219,6 +225,20 @@ function validate(args: unknown, ctx: ToolContext): ValidationResult<ConnectElem
       }
     }
 
+    let arrow: ArrowMode | undefined;
+    const rawArrow = rec['arrow'];
+    if (rawArrow !== undefined && !(ARROW_MODES as readonly string[]).includes(String(rawArrow))) {
+      errors.push({
+        path: `${base}.arrow`,
+        message:
+          `不认识箭头方式「${String(rawArrow)}」—— 只能是 ${ARROW_MODES.join(' / ')} 之一。` +
+          'end = 单箭头（流程图、有先后顺序）、both = 双箭头、none = 不画箭头（只是关联）。',
+        code: 'VALIDATION_FAILED',
+      });
+    } else if (rawArrow !== undefined) {
+      arrow = rawArrow as ArrowMode;
+    }
+
     if (from === null || to === null) return;
 
     if (from.id === to.id) {
@@ -284,6 +304,7 @@ function validate(args: unknown, ctx: ToolContext): ValidationResult<ConnectElem
       to,
       ...(label !== undefined ? { label } : {}),
       ...(routing !== undefined ? { routing } : {}),
+      ...(arrow !== undefined ? { arrow } : {}),
     });
   });
 
@@ -307,6 +328,7 @@ function rebuild(args: ConnectElementsArgs): CreateElementSpec[] {
     };
     if (c.label !== undefined) spec.label = c.label;
     if (c.routing !== undefined) spec.routing = c.routing;
+    spec.style = arrowStyleOf(normalizeArrowMode(c.arrow));
     return spec;
   });
 }
@@ -350,7 +372,9 @@ const parameters: JsonSchema = {
     connections: {
       type: 'array',
       description:
-        '要连的线。每一条写 { from, to, label?, routing? }，from / to 是 { id, anchor? }。' +
+        '要连的线。每一条写 { from, to, label?, routing?, arrow? }，from / to 是 { id, anchor? }。' +
+        'arrow 默认 end（单箭头）：流程图、有先后的流程必须用箭头；' +
+        '组织结构图、分类归属、思维导图分支这种「只是有关联、没有方向」的写 none。' +
         'from 和 to 都必须是画布上已经存在的元素 id（不是 ref，也不是你自己想出来的 id）。',
       minItems: 1,
       maxItems: MAX_CONNECT_ELEMENTS,
@@ -392,6 +416,14 @@ const parameters: JsonSchema = {
             type: 'string',
             description: '走线方式。straight 直线 / orthogonal 折线（流程图默认）/ curve 曲线。省略 = orthogonal。',
             enum: [...ROUTINGS],
+          },
+          arrow: {
+            type: 'string',
+            description:
+              '这条线有没有方向。end = 单箭头（默认，表示「从 A 流向 B」，流程图/数据流用这个）/' +
+              ' both = 两头都有箭头（双向关系）/' +
+              ' none = 不画箭头（只表示「属于一起、有关联」，组织结构图、分类归属、思维导图分支用这个）。',
+            enum: [...ARROW_MODES],
           },
         },
         additionalProperties: false,

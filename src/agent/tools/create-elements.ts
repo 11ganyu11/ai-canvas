@@ -32,6 +32,7 @@ import {
   type ValidationIssue,
   type ValidationResult,
 } from '../protocol';
+import { ARROW_MODES, arrowStyleOf, normalizeArrowMode } from '../../canvas/connector-arrow';
 
 /* ------------------------------------------------------------- 常量 ---- */
 
@@ -230,6 +231,22 @@ function validateOne(item: unknown, path: string, errors: ValidationIssue[]): vo
     if (item.label !== undefined && typeof item.label !== 'string') {
       errors.push({ path: `${path}.label`, message: 'label 必须是字符串（没标签就传空字符串）' });
     }
+    // arrow 是「给人看的说法」，落盘是 style 上的两个布尔。在这里就地翻译成 style，
+    // 后面的 store 只认 CreateElementSpec，不认识 arrow。
+    if (item.arrow !== undefined) {
+      if (!(ARROW_MODES as readonly string[]).includes(String(item.arrow))) {
+        errors.push({
+          path: `${path}.arrow`,
+          message:
+            `不认识箭头方式「${String(item.arrow)}」—— 只能是 ${ARROW_MODES.join(' / ')} 之一。` +
+            'end = 单箭头（流程图、有先后顺序）、both = 双箭头、none = 不画箭头（只是关联）。',
+        });
+      } else {
+        const prevStyle = isRecord(item.style) ? item.style : {};
+        item.style = { ...prevStyle, ...arrowStyleOf(normalizeArrowMode(item.arrow)) };
+      }
+      delete item.arrow;
+    }
     return;
   }
 
@@ -384,6 +401,14 @@ const parameters: JsonSchema = {
           from: { type: 'object', description: 'type=connector 时必填。{"id"} / {"ref"} / {"x","y"} 三选一。' },
           to: { type: 'object', description: 'type=connector 时必填。同上。' },
           routing: { type: 'string', enum: [...ROUTINGS], description: '连线走线方式。默认 straight。' },
+          arrow: {
+            type: 'string',
+            description:
+              '这条线有没有方向。end = 单箭头（默认，流程图/数据流用这个，表示「从 A 到 B」）/' +
+              ' both = 两头都有箭头（双向关系）/' +
+              ' none = 不画箭头（只表示「属于一起、有关联」：组织结构图、分类归属、思维导图分支）。',
+            enum: [...ARROW_MODES],
+          },
           label: { type: 'string', description: 'type=connector 的标签文字，比如流程图里分支线上的「是」。' },
           z: { type: 'number', description: '层级，越大越靠上。省略时自动排在现有元素之后。' },
         },

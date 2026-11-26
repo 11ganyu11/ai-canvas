@@ -1198,3 +1198,22 @@ if (keywords.length > 0 && keywordHits === 0) return 0;
 **这一轮的两条教训：**
 - **同一个字段在不同层里可能是不同的合并语义。** 界面上改一处颜色、改一处字号，看起来是两次「局部修改」；底层若是整块替换，第二次就把第一次抹了。写「改一部分」的代码前，先确认底层是 merge 还是 replace。
 - **过程要有过程的样子。** 工具卡片是结果（成没成、改了什么），用户还想知道此刻在干什么。用深色、等宽、单行、带圆点的列表表达「正在走」，比让白卡一张张长大清楚得多。
+
+### v2.19（箭头：线到底有没有方向）
+
+111. **`ConnectorElement` 的 `style.arrowStart` / `style.arrowEnd` 从 v1 就在，但渲染层一直写死 `markerEnd="url(#cv-arrow)"`** —— 也就是说每条线都有箭头，画布上根本没有「只是关联」这种表达。用户提出来之后才改。**契约里留了字段、渲染层没读，等于这个字段不存在。** 以后加字段时顺手 grep 一遍渲染层。
+
+112. **箭头是三种模式，不是布尔。** `ArrowMode = 'end' | 'both' | 'none'`（`src/canvas/connector-arrow.ts`）。默认 `end` —— 少了箭头的流程图读不通，所以坏值也一律回落 `end` 而不是 `none`。`arrowStyleOf()` **两个字段都要写**：只写 `arrowEnd: false` 而从 `both` 切过来会把起点箭头留在原地。
+
+113. **工具层收 `arrow`，落盘落成 style。** `connect_elements` 和 `create_elements` 的连线项都接受 `arrow?`。`create_elements` 在 `validate()` 里就地翻译成 `item.style` 并 `delete item.arrow` —— `CreateElementSpec` 只认 style，多一个 `arrow` 字段会被 store 静默忽略，而静默忽略比报错难查一百倍。
+
+114. **技能与提示词都要说清「什么时候不要箭头」。** `flowchart` 写明「箭头必须留」；`mindmap` / `architecture` 写明 `arrow: 'none'`（中心到分支是「属于」，不是「流过去」）；系统提示词第 7 条把判断标准写成一句话。**模型不会自己去推这个语义 —— 不说它就全用默认值。**
+
+115. **界面：只选中连线时不该出现字号和颜色。** 第一版把连线也塞进文字样式条，于是「字号 −/+、六个颜色、B」全都按下去没反应（`applyTextStyle` 的 `textTargets` 是空的）。第一版就是这样，截图里一眼看出不对。改成：`textTargets.length > 0` 才渲染那一组，连线的样式条只剩「连线 + 箭头按钮」。**能按但没反应，比不出现更糟** —— 用户会以为按钮坏了，不会想到「这个按钮本来就不是给我的」。
+
+116. **新增的 18 个测试**：`connector-arrow.test.ts` 12（三种模式 round-trip、坏值回落、从 both 切 none 清起点箭头）+ `connect-elements.test.ts` 4（默认 / none / both / 非法值报错带三种模式解释）+ `create-elements.test.ts` 2（`arrow: 'none'` 翻译成 style / 非法值被拒）。
+
+**两条教训**
+
+- **契约里有的字段，渲染层不读就等于没有。** `arrowStart` / `arrowEnd` 在冻结契约里躺了很久，`CanvasDoc` 里一直可以存，但画出来永远是箭头 —— 直到有人问「为什么流程图和结构图长得一样」。加字段时要连着问一句「谁会读它」。
+- **「点下去没反应」的控件比不存在的控件更伤信任。** 判据是：这个控件对当前选中的东西有没有意义？没有就别渲染，而不是渲染出来让它无事可做。

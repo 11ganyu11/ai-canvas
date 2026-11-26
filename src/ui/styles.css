@@ -1996,6 +1996,23 @@ button.ghost:hover:not(:disabled) {
   cursor: pointer;
 }
 
+.tsb-arrow {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tsb-arrow:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .tsb-bold.is-active {
   border-color: var(--accent);
   background: var(--accent);
