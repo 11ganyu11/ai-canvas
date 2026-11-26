@@ -468,8 +468,8 @@ button.ghost:hover:not(:disabled) {
 
 .cv-connector {
   fill: none;
-  stroke: #9aa5b4;
-  stroke-width: 1.6;
+  stroke: #8b97a8;
+  stroke-width: 1.7;
   stroke-linecap: round;
   stroke-linejoin: round;
   pointer-events: none;

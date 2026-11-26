@@ -30,6 +30,7 @@ import {
   type ValidationIssue,
   type ValidationResult,
 } from '../protocol';
+import { CONNECTOR_ROUTINGS } from '../../types/canvas';
 
 /* ------------------------------------------------------------- 常量 ---- */
 
@@ -75,7 +76,7 @@ const STYLE_FIELDS = [
 ] as const;
 
 const SHAPES = SHAPE_KINDS;
-const ROUTINGS = ['straight', 'orthogonal', 'curve'] as const;
+const ROUTINGS = CONNECTOR_ROUTINGS;
 
 /** 数值字段的上限。宽度高度比坐标小得多 —— 一亿像素宽的矩形没有意义。 */
 const SIZE_LIMIT = COORD_LIMIT;

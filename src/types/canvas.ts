@@ -171,7 +171,7 @@ export interface ConnectorElement extends ElementCommon {
   type: 'connector';
   from: ConnectorEndpoint;
   to: ConnectorEndpoint;
-  routing: 'straight' | 'orthogonal' | 'curve';
+  routing: ConnectorRouting;
   /** 连线中点的标签，可为空。 */
   label: string;
 }
@@ -216,6 +216,17 @@ export function isConnector(el: CanvasElement): el is ConnectorElement {
 }
 
 /* -------------------------------------------------------------- 画布文档 ---- */
+
+/**
+ * 连线走线方式的**唯一**清单。
+ *
+ * 为什么要集中一份：这个枚举原来在五个地方各抄了一遍（契约、持久化、
+ * 三个工具的入参、store 的结构校验）。加 `elbow` 那次漏了 store，
+ * 结果工具调 store 时被拒（`未知 routing："elbow"`），而工具自己的校验
+ * 明明通过了 —— 报错信息指着入参，可入参没错。
+ */
+export const CONNECTOR_ROUTINGS = ['straight', 'orthogonal', 'curve', 'elbow'] as const;
+export type ConnectorRouting = (typeof CONNECTOR_ROUTINGS)[number];
 
 export const CANVAS_SCHEMA_VERSION = 1 as const;
 

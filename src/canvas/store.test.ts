@@ -18,6 +18,7 @@ import {
   type CreateElementSpec,
   type GeometricElement,
   type ShapeElement,
+  CONNECTOR_ROUTINGS,
 } from '../types/canvas';
 import { createCanvasStore } from './store';
 
@@ -1179,5 +1180,31 @@ describe('操作日志（append-only，撤销也留痕）', () => {
     store.createElements([shapeSpec(0, 0)]);
     store.getLog().push(store.getLog()[0]!);
     expect(store.getLog()).toHaveLength(1);
+  });
+});
+
+describe('连线走线方式 · 契约里列的每一种 store 都得认', () => {
+  it('CONNECTOR_ROUTINGS 里每一种都能建出来（别只认自己抄的那几个）', () => {
+    for (const routing of CONNECTOR_ROUTINGS) {
+      const store = createCanvasStore();
+      const first = store.createElements([shapeSpec(0, 0)]);
+      const second = store.createElements([shapeSpec(300, 200)]);
+      const from = first.ops[0]!.kind === 'add' ? first.ops[0]!.element.id : '';
+      const to = second.ops[0]!.kind === 'add' ? second.ops[0]!.element.id : '';
+      expect(() => store.createElements([{ type: 'connector', from: { id: from }, to: { id: to }, routing }])).not.toThrow();
+      const connectors = store.listElements().filter((el) => el.type === 'connector');
+      expect(connectors, `routing=${routing} 应该被接受`).toHaveLength(1);
+    }
+  });
+
+  it('不认识的走线方式照旧拒绝 —— 放宽不等于不校验', () => {
+    const store = createCanvasStore();
+    const first = store.createElements([shapeSpec(0, 0)]);
+    const second = store.createElements([shapeSpec(300, 200)]);
+    const from = first.ops[0]!.kind === 'add' ? first.ops[0]!.element.id : '';
+    const to = second.ops[0]!.kind === 'add' ? second.ops[0]!.element.id : '';
+    expect(() =>
+      store.createElements([{ type: 'connector', from: { id: from }, to: { id: to }, routing: 'zigzag' as never }]),
+    ).toThrow(/未知 routing/);
   });
 });

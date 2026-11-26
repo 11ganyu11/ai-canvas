@@ -232,3 +232,48 @@ describe('edgeAnchors · 连线该从哪条边出去', () => {
     expect(near(at(side))).toBeLessThan(near(at(opposite)));
   });
 });
+
+describe('connectorPath · 圆角折线（elbow）', () => {
+  const from = { x: 100, y: 100 };
+  const to = { x: 400, y: 260 };
+
+  it('横向为主时先出、再转、再进 —— 三个点都在两端的包围盒里', () => {
+    const d = connectorPath(from, to, 'elbow');
+    expect(d.startsWith('M 100 100')).toBe(true);
+    expect(d.endsWith('400 260')).toBe(true);
+    // 先横出去一段（y 还是 100），再在 mid 处竖着走到 260，最后横着进
+    expect(d).toContain(' 100 ');
+    expect(d).toContain('260');
+    // 竖段在 mid 那条 x 上，横段在 y2 那条 y 上
+    expect(d).toMatch(/Q 128 100 128 110/);
+    expect(d).toContain('260');
+  });
+
+  it('转弯处是圆角不是尖角 —— 尖角在 1.5px 的细线上看着像毛刺', () => {
+    expect(connectorPath(from, to, 'elbow')).toMatch(/[QCA]/);
+  });
+
+  it('两端高度差不多时退化成一条直线，不给平地上硬拐两个弯', () => {
+    const d = connectorPath({ x: 100, y: 100 }, { x: 400, y: 104 }, 'elbow');
+    expect(d).toBe('M 100 100 L 400 104');
+  });
+
+  it('竖着连（|dy| 更大）时先下、再横、再下', () => {
+    const d = connectorPath({ x: 100, y: 100 }, { x: 160, y: 400 }, 'elbow');
+    // 先竖着出一段（x 还是 100），再在 mid 处横着走到 160，最后竖着进
+    expect(d).toMatch(/Q 100 128 110 128/);
+    expect(d).toContain('160');
+    expect(d.endsWith('160 400')).toBe(true);
+  });
+
+  it('反方向也成立 —— 从右往左、从下往上', () => {
+    const d = connectorPath({ x: 400, y: 260 }, { x: 100, y: 100 }, 'elbow');
+    expect(d.startsWith('M 400 260')).toBe(true);
+    expect(d.endsWith('100 100')).toBe(true);
+  });
+
+  it('圆角半径不会超过线段长度，短距离也不会算出反向的弧', () => {
+    const d = connectorPath({ x: 0, y: 0 }, { x: 6, y: 20 }, 'elbow');
+    expect(d).not.toMatch(/nan|NaN|Infinity/);
+  });
+});

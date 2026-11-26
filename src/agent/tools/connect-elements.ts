@@ -19,6 +19,7 @@ import type {
   ValidationIssue,
   ValidationResult,
 } from '../protocol';
+import { CONNECTOR_ROUTINGS } from '../../types/canvas';
 import { failFromError, ok } from '../protocol';
 import { ARROW_MODES, arrowStyleOf, normalizeArrowMode, type ArrowMode } from '../../canvas/connector-arrow';
 
@@ -27,10 +28,10 @@ import { ARROW_MODES, arrowStyleOf, normalizeArrowMode, type ArrowMode } from '.
 export const MAX_CONNECT_ELEMENTS = 50;
 
 const ANCHORS = ['auto', 'top', 'right', 'bottom', 'left'] as const;
-const ROUTINGS = ['straight', 'orthogonal', 'curve'] as const;
+const ROUTINGS = CONNECTOR_ROUTINGS;
 
 type Anchor = (typeof ANCHORS)[number];
-type Routing = 'straight' | 'orthogonal' | 'curve';
+type Routing = 'straight' | 'orthogonal' | 'curve' | 'elbow';
 
 /** 连线只能挂在这三类东西上。文本也算 —— 一个纯文字标题被连住是合理的。 */
 const CONNECTABLE = '形状、便签或文本';
@@ -414,7 +415,7 @@ const parameters: JsonSchema = {
           },
           routing: {
             type: 'string',
-            description: '走线方式。straight 直线 / orthogonal 折线（流程图默认）/ curve 曲线。省略 = orthogonal。',
+            description: '走线方式。straight 直线 / orthogonal 直角折线（流程图默认）/ curve 曲线 / elbow 圆角折线（思维导图、组织结构图用这个）。省略 = orthogonal。',
             enum: [...ROUTINGS],
           },
           arrow: {

@@ -10,7 +10,7 @@
 import type { AnchorSide, Bounds } from '../types/canvas';
 import type { Point } from './viewport';
 
-export type ConnectorRouting = 'straight' | 'orthogonal' | 'curve';
+export type ConnectorRouting = 'straight' | 'orthogonal' | 'curve' | 'elbow';
 
 /**
  * 从 A 连到 B，该从各自的哪条边出去。
@@ -38,12 +38,64 @@ function n(value: number): number {
 }
 
 /**
+ * 圆角折线（`elbow`）的两个常数。
+ *
+ * 为什么要有这种走线：思维导图、组织结构图这类「一父多子」的图，
+ * 用三次贝塞尔会从父节点那里甩出一把细长的弧线 —— 远看就是蜘蛛腿，
+ * 而且每条弧度都不一样，读不出「这些是同一层的」。折线 + 圆角读起来是
+ * 一个干净的树杈：先横出去、再竖着走到孩子的行、最后横着进孩子。
+ */
+const ELBOW_STUB = 28;
+/** 转弯处切掉多少做圆弧。尖角在 1.5px 的细线上会显得毛，圆角没有。 */
+const ELBOW_RADIUS = 10;
+/** 两个方向差得这么小就当成对齐了，退化成一条直线 —— 平地上硬拐两个弯更难看。 */
+const ELBOW_SAME_ROW = 8;
+
+function elbowPath(x1: number, y1: number, x2: number, y2: number): string {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+
+  if (Math.abs(dy) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
+  if (Math.abs(dx) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
+
+  const horizontal = Math.abs(dx) >= Math.abs(dy);
+  const sx = dx >= 0 ? 1 : -1;
+  const sy = dy >= 0 ? 1 : -1;
+
+  if (horizontal) {
+    // 先横到 mid、竖着走到 y2、再横进孩子
+    const mid = n(x1 + sx * Math.min(ELBOW_STUB, Math.abs(dx) / 2));
+    const r = n(Math.min(ELBOW_RADIUS, Math.abs(mid - x1) / 2, Math.abs(dy) / 2));
+    return [
+      `M ${x1} ${y1}`,
+      `L ${n(mid - sx * r)} ${y1}`,
+      `Q ${mid} ${y1} ${mid} ${n(y1 + sy * r)}`,
+      `L ${mid} ${n(y2 - sy * r)}`,
+      `Q ${mid} ${y2} ${n(mid + sx * r)} ${y2}`,
+      `L ${x2} ${y2}`,
+    ].join(' ');
+  }
+
+  const mid = n(y1 + sy * Math.min(ELBOW_STUB, Math.abs(dy) / 2));
+  const r = n(Math.min(ELBOW_RADIUS, Math.abs(mid - y1) / 2, Math.abs(dx) / 2));
+  return [
+    `M ${x1} ${y1}`,
+    `L ${x1} ${n(mid - sy * r)}`,
+    `Q ${x1} ${mid} ${n(x1 + sx * r)} ${mid}`,
+    `L ${n(x2 - sx * r)} ${mid}`,
+    `Q ${x2} ${mid} ${x2} ${n(mid + sy * r)}`,
+    `L ${x2} ${y2}`,
+  ].join(' ');
+}
+
+/**
  * 算出连线的 SVG path。
  *
  * - straight    : 两点一线
  * - orthogonal  : 拐一次直角。往 Y 方向走得多就在 Y 中点拐，否则在 X 中点拐；
  *                 两端已经对齐时退化成一条直线（画三段重叠的线看着会有毛刺）
  * - curve       : 三次贝塞尔，控制点沿主轴推出距离的 40%
+ * - elbow       : 圆角折线（先横、再竖、再横），思维导图 / 组织结构图用这个
  */
 export function connectorPath(from: Point, to: Point, routing: ConnectorRouting = 'straight'): string {
   const x1 = n(from.x);
@@ -52,6 +104,8 @@ export function connectorPath(from: Point, to: Point, routing: ConnectorRouting 
   const y2 = n(to.y);
   const start = `M ${x1} ${y1}`;
   const end = `${x2} ${y2}`;
+
+  if (routing === 'elbow') return elbowPath(x1, y1, x2, y2);
 
   if (routing === 'curve') {
     const dx = x2 - x1;

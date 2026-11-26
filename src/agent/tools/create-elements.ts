@@ -32,6 +32,7 @@ import {
   type ValidationIssue,
   type ValidationResult,
 } from '../protocol';
+import { CONNECTOR_ROUTINGS } from '../../types/canvas';
 import { ARROW_MODES, arrowStyleOf, normalizeArrowMode } from '../../canvas/connector-arrow';
 
 /* ------------------------------------------------------------- 常量 ---- */
@@ -44,7 +45,7 @@ export const COORD_LIMIT = 100_000;
 
 const ELEMENT_TYPES = ['text', 'shape', 'note', 'connector'] as const;
 const SHAPES = SHAPE_KINDS;
-const ROUTINGS = ['straight', 'orthogonal', 'curve'] as const;
+const ROUTINGS = CONNECTOR_ROUTINGS;
 const DIRECTIONS = ['below', 'above', 'right', 'left', 'inside'] as const;
 
 /* ------------------------------------------------------- 入参 / 出参 ---- */

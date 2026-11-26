@@ -18,6 +18,7 @@
  * ========================================================================== */
 import {
   CANVAS_SCHEMA_VERSION,
+  CONNECTOR_ROUTINGS,
   SHAPE_KINDS,
   createEmptyDoc,
   type CanvasDoc,
@@ -44,7 +45,7 @@ export const DEFAULT_AUTOSAVE_DELAY = 300;
 
 const ELEMENT_TYPES = new Set(['text', 'shape', 'note', 'connector']);
 const SHAPES = new Set<string>(SHAPE_KINDS);
-const ROUTINGS = new Set(['straight', 'orthogonal', 'curve']);
+const ROUTINGS: ReadonlySet<string> = new Set(CONNECTOR_ROUTINGS);
 
 /* ------------------------------------------------------------ 小工具 ---- */
 
