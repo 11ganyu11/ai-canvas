@@ -12,6 +12,7 @@ import { assignEndpoints } from '../canvas/anchor-spread';
 import { connectorLabelPoint, connectorPath, type ConnectorRouting } from '../canvas/connector-path';
 import { elementsInRect, normalizeRect } from '../canvas/marquee';
 import { RESIZE_HANDLES, resizeBounds, type ResizeHandle } from '../canvas/resize';
+import { elementPaintStyle } from '../canvas/element-paint';
 import { textStyleOf } from '../canvas/text-style';
 import { SNAP_THRESHOLD, snapBounds, snapResize, type SnapGuide } from '../canvas/snap';
 import { fitTextBox } from '../canvas/text-fit';
@@ -733,6 +734,18 @@ export function CanvasView({
                 <path
                   className={active ? 'cv-connector is-selected' : 'cv-connector'}
                   d={d}
+                  // 线色、粗细、虚实都来自 ElementStyle —— 之前这几个字段在契约里
+                  // 有、渲染层从来不读，等于「存了但看不见」（v2.19 踩过同样的坑）。
+                  style={{
+                    stroke: connector.style?.stroke,
+                    strokeWidth: connector.style?.strokeWidth,
+                    strokeDasharray:
+                      connector.style?.strokeStyle === 'dashed'
+                        ? '7 5'
+                        : connector.style?.strokeStyle === 'dotted'
+                          ? '1.5 4'
+                          : undefined,
+                  }}
                   // 有方向的线才画箭头。`arrowEnd: false` 表示「只是关联」——
                   // 组织结构图、分类归属、思维导图分支都该是这样。
                   markerEnd={connector.style?.arrowEnd === false ? undefined : 'url(#cv-arrow)'}
@@ -801,6 +814,14 @@ export function CanvasView({
                 height: preview?.height ?? el.height,
                 zIndex: el.z,
                 transform: el.rotation === 0 ? undefined : `rotate(${el.rotation}deg)`,
+                // 样式字段（fill / stroke / strokeWidth / cornerRadius / opacity）在契约里
+                // 一直都有，但只有内联写出来才看得见。菱形等用 SVG 画的外观走
+                // CSS 变量，DOM 画的外观走 background / border。
+                ...elementPaintStyle(el.style),
+                ...(el.style?.cornerRadius === undefined
+                  ? {}
+                  : { borderRadius: el.style.cornerRadius }),
+                ...(el.style?.opacity === undefined ? {} : { opacity: el.style.opacity }),
               }}
               onPointerDown={(event) => beginDrag(event, el)}
               onPointerMove={moveDrag}

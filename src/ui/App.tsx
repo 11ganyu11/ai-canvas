@@ -67,6 +67,13 @@ import {
   supportsTextStyle,
   textStyleOf,
 } from '../canvas/text-style';
+import {
+  ALIGN_BUTTONS,
+  FILL_SWATCHES,
+  nextStrokeWidth,
+  presetsForAll,
+  type StylePreset,
+} from '../canvas/style-presets';
 import { fitBoxToText } from '../canvas/text-metrics';
 import {
   arrowModeOf,
@@ -160,6 +167,14 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
     .map((id) => store.getElement(id))
     .filter((el): el is CanvasElement => el !== undefined && supportsTextStyle(el));
   const textStyle = textStyleOf(textTargets[0]?.style);
+  /**
+   * 能改外观的元素（图形 / 便签 / 文本）：填充、描边、圆角都只对它们有意义。
+   * 连线的外观是另一套（线色、粗细、虚实），分开算。
+   */
+  const paintTargets = store
+    .getSelection()
+    .map((id) => store.getElement(id))
+    .filter((el): el is CanvasElement => el !== undefined && isGeometric(el));
 
   /** 一次改一批：选了几个改几个，撤销时也是一步退回去。 */
   // 连线的「方向」是另一个维度：它没有文字可调，但「这条线有没有方向」得能改 ——
@@ -169,6 +184,12 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
     .map((id) => store.getElement(id))
     .filter((el): el is ConnectorElement => el !== undefined && isConnector(el));
   const arrowMode = arrowModeOf(connectorTargets[0]?.style);
+  const usablePresets = presetsForAll([
+    ...textTargets.map((el) => el.type),
+    ...(connectorTargets.length > 0 ? (['connector'] as const) : []),
+  ]);
+  const firstPaint = paintTargets[0]?.style;
+  const connectorWidth = connectorTargets[0]?.style?.strokeWidth ?? 1;
   function cycleArrow(): void {
     if (connectorTargets.length === 0) return;
     const next = nextArrowMode(arrowMode);
@@ -177,6 +198,23 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
       connectorTargets.map((el) => ({ id: el.id, patch: { style: { ...el.style, ...arrowStyleOf(next) } } })),
       'user',
     );
+  }
+
+  /** 线宽按一下往下一档（1 → 2 → 3 → 1）。连线才用得上。 */
+  function cycleStrokeWidth(): void {
+    if (connectorTargets.length === 0) return;
+    const next = nextStrokeWidth(connectorWidth);
+    store.updateElements(
+      connectorTargets.map((el) => ({ id: el.id, patch: { style: { ...el.style, strokeWidth: next } } })),
+      'user',
+    );
+  }
+
+  /** 套预设：只把预设关心的字段合并进去，别的样式不动（`styleUpdates` 负责合并）。 */
+  function applyPreset(preset: StylePreset): void {
+    const targets = preset.kinds.includes('connector') ? connectorTargets : paintTargets;
+    if (targets.length === 0) return;
+    store.updateElements(styleUpdates(targets, preset.style), 'user');
   }
 
   function applyTextStyle(style: ElementStyle): void {
@@ -996,6 +1034,57 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
                 +
               </button>
               <span className="tsb-sep" />
+              {usablePresets.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className="tsb-preset"
+                  title={preset.hint}
+                  onClick={() => applyPreset(preset)}
+                >
+                  {preset.label}
+                </button>
+              ))}
+              {textTargets.length > 0 && (
+                <>
+                  <span className="tsb-sep" />
+                  {ALIGN_BUTTONS.map((item) => (
+                    <button
+                      key={item.value}
+                      type="button"
+                      className={`tsb-align${textStyle.textAlign === item.value ? ' is-active' : ''}`}
+                      aria-pressed={textStyle.textAlign === item.value}
+                      title={item.label}
+                      onClick={() => applyTextStyle({ textAlign: item.value })}
+                    >
+                      {item.value === 'left' ? '⯇' : item.value === 'center' ? '≡' : '⯈'}
+                    </button>
+                  ))}
+                </>
+              )}
+              {paintTargets.length > 0 && (
+                <>
+                  <span className="tsb-sep" />
+                  {FILL_SWATCHES.map((swatch) => (
+                    <button
+                      key={swatch.label}
+                      type="button"
+                      className={`tsb-fill${(firstPaint?.fill ?? null) === swatch.value ? ' is-active' : ''}`}
+                      style={
+                        swatch.value === null
+                          ? { background: 'repeating-linear-gradient(45deg, #e2e8f0 0 3px, #fff 3px 6px)' }
+                          : { background: swatch.value }
+                      }
+                      aria-label={`底色 ${swatch.label}`}
+                      title={`底色 ${swatch.label}`}
+                      onClick={() =>
+                        applyTextStyle({ fill: swatch.value === null ? 'transparent' : swatch.value })
+                      }
+                    />
+                  ))}
+                </>
+              )}
+              <span className="tsb-sep" />
               {TEXT_COLORS.map((color) => (
                 <button
                   key={color}
@@ -1031,6 +1120,14 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
                     onClick={cycleArrow}
                   >
                     {arrowMode === 'none' ? '— 无箭头' : arrowMode === 'both' ? '↔ 双箭头' : '→ 单箭头'}
+                  </button>
+                  <button
+                    type="button"
+                    className="tsb-arrow"
+                    title={`线宽 ${connectorWidth}px（点一下换一档）`}
+                    onClick={cycleStrokeWidth}
+                  >
+                    {connectorWidth}px
                   </button>
                 </>
               )}

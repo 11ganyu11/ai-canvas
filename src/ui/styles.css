@@ -595,6 +595,7 @@ button.ghost:hover:not(:disabled) {
 }
 
 .cv-el-shape {
+  /* 用户设过 fill / stroke 时由内联样式覆盖（elementPaintStyle），没设就用这套默认 */
   background: var(--surface);
   border: 1.5px solid #aab4c4;
   box-shadow: var(--shadow-sm);
@@ -639,9 +640,11 @@ button.ghost:hover:not(:disabled) {
 }
 
 .cv-shape-body :is(polygon, path) {
-  fill: var(--surface);
-  stroke: #aab4c4;
-  stroke-width: 1.5;
+  /* 三个变量由 `elementPaintStyle()` 内联挂上；没设就退回原来的默认外观。
+     这样「菱形也能换底色」不用给每种形状各写一套规则。 */
+  fill: var(--el-fill, var(--surface));
+  stroke: var(--el-stroke, #aab4c4);
+  stroke-width: var(--el-stroke-width, 1.5);
   stroke-linejoin: round;
   /* 不加这个的话，viewBox 缩放会把描边一起拉粗 */
   vector-effect: non-scaling-stroke;
@@ -2210,3 +2213,63 @@ button.ghost:hover:not(:disabled) {
 .approval-json { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; resize: vertical; }
 .approval-json:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .approval-error { padding: 6px 9px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); font-size: 12px; line-height: 1.5; }
+
+/* 样式条新增的几档：预设、对齐、底色。样式条要能横向滚动 ——
+   720px 宽时它条目不少，硬挤会把「加粗」挤出去。 */
+.text-style-bar {
+  overflow-x: auto;
+  max-width: calc(100% - 32px);
+  scrollbar-width: none;
+}
+
+.text-style-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.tsb-preset {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tsb-preset:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tsb-align {
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tsb-align.is-active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.tsb-fill {
+  width: 16px;
+  height: 16px;
+  border: 1px solid rgba(15, 23, 42, 0.18);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.tsb-fill.is-active {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

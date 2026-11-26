@@ -1,0 +1,142 @@
+import type { CanvasElement, ElementStyle } from '../types/canvas';
+
+/**
+ * 样式预设：把「好看」变成可以一键套用的东西。
+ *
+ * 为什么需要：`ElementStyle` 里的字段（`fill` / `stroke` / `fontSize` / `cornerRadius`…）
+ * 早就有，但用户要自己一项项凑出「大标题 + 淡蓝面板 + 白卡片」这种版式，
+ * 得调十几次。预设 = 一组**配合协调**的值，点一下整套生效。
+ *
+ * 这一层只算值，不碰 DOM：`style` 是**部分**样式（只写预设关心的字段），
+ * 套用时要和元素原有样式合并（`ElementPatch.style` 是整块替换，见 CONTRACT v2.18）。
+ */
+
+export type StylePresetId =
+  | 'panel'
+  | 'card'
+  | 'title'
+  | 'heading'
+  | 'subtitle'
+  | 'body'
+  | 'arrow-strong';
+
+export type PresetKind = CanvasElement['type'];
+
+export interface StylePreset {
+  id: StylePresetId;
+  label: string;
+  /** 悬停提示：这组值是干什么用的。 */
+  hint: string;
+  /** 只写预设关心的字段，合并时不会把别的字段抹成默认值。 */
+  style: ElementStyle;
+  /** 能用在哪些元素上。连线只有那一条「强调箭头」。 */
+  kinds: readonly PresetKind[];
+}
+
+/**
+ * 标题色用深蓝而不是纯黑：整张图的主色是蓝，标题跟着走才像一套。
+ * `#1e40af` 在白底上对比度 8.6:1，够。
+ */
+export const PRESET_TITLE_COLOR = '#1e40af';
+export const PRESET_INK = '#1e293b';
+export const PRESET_MUTED = '#64748b';
+export const PRESET_LINE = '#dbe3ef';
+export const PRESET_PANEL_FILL = '#eff6ff';
+export const PRESET_BLUE = '#2563eb';
+
+export const STYLE_PRESETS: readonly StylePreset[] = [
+  {
+    id: 'panel',
+    label: '面板',
+    hint: '淡蓝底、圆角、浅描边 —— 用来把一组东西框在一起（分层图的那一层）',
+    style: { fill: PRESET_PANEL_FILL, stroke: PRESET_LINE, strokeWidth: 1, cornerRadius: 16 },
+    kinds: ['shape'],
+  },
+  {
+    id: 'card',
+    label: '卡片',
+    hint: '白底、细描边、小圆角 —— 装一个页面或一个步骤',
+    style: { fill: '#ffffff', stroke: '#e2e8f0', strokeWidth: 1, cornerRadius: 10 },
+    kinds: ['shape', 'note'],
+  },
+  {
+    id: 'title',
+    label: '大标题',
+    hint: '40px 加粗深蓝 —— 整张图的名字，一张只用一个',
+    style: { fontSize: 40, fontWeight: 'bold', color: PRESET_TITLE_COLOR },
+    kinds: ['text', 'shape'],
+  },
+  {
+    id: 'heading',
+    label: '小标题',
+    hint: '20px 加粗 —— 卡片里的名字、层名',
+    style: { fontSize: 20, fontWeight: 'bold', color: PRESET_INK },
+    kinds: ['text', 'shape', 'note'],
+  },
+  {
+    id: 'subtitle',
+    label: '副标题',
+    hint: '15px 灰蓝 —— 大标题下面那句说明',
+    style: { fontSize: 15, fontWeight: 'normal', color: PRESET_MUTED },
+    kinds: ['text', 'shape'],
+  },
+  {
+    id: 'body',
+    label: '正文',
+    hint: '13px 深灰 —— 卡片里那几行小字',
+    style: { fontSize: 13, fontWeight: 'normal', color: '#475569' },
+    kinds: ['text', 'shape', 'note'],
+  },
+  {
+    id: 'arrow-strong',
+    label: '粗箭头',
+    hint: '3px 蓝色 —— 层与层之间的主流程，比普通连线重一档',
+    style: { stroke: PRESET_BLUE, strokeWidth: 3 },
+    kinds: ['connector'],
+  },
+];
+
+export function presetById(id: StylePresetId): StylePreset | undefined {
+  return STYLE_PRESETS.find((preset) => preset.id === id);
+}
+
+/** 当前选中的元素能用哪几个预设。空数组 = 这个元素类型一个也不适合。 */
+export function presetsFor(kind: PresetKind): StylePreset[] {
+  return STYLE_PRESETS.filter((preset) => preset.kinds.includes(kind));
+}
+
+/**
+ * 一组元素**共用**的预设：只有**所有**元素都支持的预设才列出来。
+ *
+ * 为什么取交集而不是并集：多选时列出一个「只对其中两个生效」的按钮，
+ * 点了之后另外三个不动，用户会以为功能坏了。
+ */
+export function presetsForAll(kinds: readonly PresetKind[]): StylePreset[] {
+  if (kinds.length === 0) return [];
+  return STYLE_PRESETS.filter((preset) => kinds.every((kind) => preset.kinds.includes(kind)));
+}
+
+/** 面板底色可选的那几档。第一档是「透明」，用来把背景去掉。 */
+export const FILL_SWATCHES: readonly { label: string; value: string | null }[] = [
+  { label: '透明', value: null },
+  { label: '白', value: '#ffffff' },
+  { label: '淡蓝', value: PRESET_PANEL_FILL },
+  { label: '淡灰', value: '#f1f5f9' },
+  { label: '淡黄', value: '#fef3c7' },
+];
+
+/** 对齐三档的显示名。 */
+export const ALIGN_BUTTONS: readonly { value: 'left' | 'center' | 'right'; label: string }[] = [
+  { value: 'left', label: '左对齐' },
+  { value: 'center', label: '居中' },
+  { value: 'right', label: '右对齐' },
+];
+
+/** 连线的粗细三档，按一下往下一档。 */
+export const STROKE_WIDTHS: readonly number[] = [1, 2, 3];
+
+export function nextStrokeWidth(current: number | undefined): number {
+  const now = Number.isFinite(current) ? (current as number) : 1;
+  const index = STROKE_WIDTHS.findIndex((width) => width >= now);
+  return STROKE_WIDTHS[(index + 1) % STROKE_WIDTHS.length] ?? 1;
+}
