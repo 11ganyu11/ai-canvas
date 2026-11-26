@@ -47,6 +47,7 @@ import {
   type ToolMode,
 } from './tool-mode';
 import { ChatPanel } from './ChatPanel';
+import { LogPanel } from './LogPanel';
 import { useCanvasState } from './useCanvasState';
 import './styles.css';
 
@@ -412,10 +413,6 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
     store.setViewport({ x: world.x - centerScreen.x, y: world.y - centerScreen.y, zoom: 1 });
   }
 
-  const selectedElements = selection
-    .map((id) => store.getElement(id))
-    .filter((el) => el !== undefined);
-
   return (
     <div className="app">
       <header className="app-header">
@@ -608,33 +605,7 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
         </div>
 
         <aside className="side-panel">
-          <section className="panel-section">
-            <h2>选中</h2>
-            {selectedElements.length === 0 ? (
-              <p className="muted">没有选中元素</p>
-            ) : (
-              <ul className="selection-list">
-                {selectedElements.map((el) => (
-                  <li key={el.id}>
-                    <code>{el.id}</code>
-                    <span className="muted">{el.type}</span>
-                    {el.type === 'connector' ? null : (
-                      <span className="sel-geom">
-                        {Math.round(el.x)},{Math.round(el.y)} · {Math.round(el.width)}×{Math.round(el.height)}
-                      </span>
-                    )}
-                    {el.type === 'connector' ? (
-                      <span className="sel-text muted">{el.label === '' ? '（没写标签）' : `「${el.label}」`}</span>
-                    ) : el.text === '' ? (
-                      <span className="sel-text muted">（空）</span>
-                    ) : (
-                      <span className="sel-text">「{el.text}」</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          <LogPanel store={store} />
 
           <ChatPanel store={store} canvasSize={size} />
         </aside>

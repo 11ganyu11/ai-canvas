@@ -701,46 +701,6 @@ button.ghost:hover:not(:disabled) {
   background: var(--accent);
 }
 
-/* 选中面板 */
-
-.selection-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.selection-list li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-}
-
-.selection-list li > span:first-child,
-.selection-list li > code {
-  font-weight: 600;
-}
-
-/* 选中的元素光有 id 和类型没用 —— 用户想认的是「那行字」 */
-.sel-geom,
-.sel-text {
-  font-size: 12px;
-  color: var(--text-2);
-  overflow-wrap: anywhere;
-}
-
-.sel-text {
-  flex-basis: 100%;
-  color: var(--text);
-}
-
 /* 「已保存到本地」的小徽标：演示视频里要能一眼看出刷新之后东西还在 */
 /* 标题栏里的重置按钮：比工具栏那些小一号，别喧宾夺主 */
 /* 署名：点一下就能改名。做成按钮不是输入框，是因为它 99% 的时间
@@ -818,9 +778,9 @@ button.ghost:hover:not(:disabled) {
   flex-direction: column;
   /* `flex: 1` 是 `flex: 1 1 0%` —— 侧栏里内容一多（比如把日志展开），
      剩余空间变成负数，它就按「基准 0」被压到 0 高：消息还在 DOM 里，
-     但一条也看不见。这里改成「可以让位给下面的日志，但有下限」。 */
+     但一条也看不见。这里改成「可以让位给上面的日志，但有下限」。 */
   flex: 1 1 auto;
-  min-height: 260px;
+  min-height: 320px;
   gap: 10px;
 }
 
@@ -1327,26 +1287,72 @@ button.ghost:hover:not(:disabled) {
   outline-offset: 1px;
 }
 
-/* 操作日志 */
+/* --------------------------------------------------------- 日志面板 ---- */
 
-.log-title {
+/**
+ * 日志面板默认收起，只留这一行。收起时它只有 40 来像素高，
+ * 对话框就能拿到整个侧栏剩下的高度 —— 这也是它从对话面板最底下
+ * 搬出来的原因：塞在对话底下时，它要么被顶得看不见，要么反过来
+ * 把聊天记录挤成一条缝。
+ */
+.log-panel {
+  padding: 0;
+}
+
+.panel-toggle {
   display: flex;
   align-items: center;
   gap: 7px;
-  margin: 0 0 10px;
+  width: 100%;
+  padding: 13px 16px;
+  border: none;
+  background: none;
+  text-align: left;
+  font: inherit;
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.06em;
-  color: var(--text);
   text-transform: uppercase;
+  color: var(--text);
+  cursor: pointer;
 }
 
-.log-title::before {
+.panel-toggle:hover {
+  background: var(--surface-2);
+}
+
+/* 和 `.panel-section h2` 前面那根短竖条同一个记号，一眼看出这是一节标题 */
+.panel-toggle-title::before {
   content: '';
+  display: inline-block;
   width: 3px;
   height: 11px;
+  margin-right: 7px;
   border-radius: 2px;
-  background: var(--ok);
+  background: var(--accent);
+  vertical-align: -1px;
+}
+
+.panel-toggle .muted {
+  margin-left: auto;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+}
+
+.log-panel.is-open .panel-toggle {
+  padding-bottom: 6px;
+}
+
+.log-panel.is-open .log-list {
+  padding: 0 16px 14px;
+  max-height: 38vh;
+  overflow-y: auto;
+}
+
+.log-empty {
+  margin: 0 16px 14px;
+  font-size: 12px;
 }
 
 .log-list {

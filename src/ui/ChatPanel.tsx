@@ -9,7 +9,6 @@ import { SendIcon } from './icons';
 import { describeExecutionMode, loadExecutionMode, saveExecutionMode } from './execution-mode';
 import { loadStepLimit, saveStepLimit } from './step-limit';
 import { parseInline } from './rich-text';
-import { MAX_LOG_GROUPS, clockOf, describeGroupBody, detailOf, groupLog, groupTitle } from './log-groups';
 import {
   createSwitchableRuntime,
   describeModel,
@@ -164,7 +163,6 @@ export function ChatPanel({ store, canvasSize }: ChatPanelProps) {
   // state 在同一批事件里还是旧的。
   const turnRef = useRef(0);
   const [explainOpen, setExplainOpen] = useState<readonly number[]>([]);
-  const [expandedGroups, setExpandedGroups] = useState<readonly string[]>([]);
   const [stepLimit, setStepLimit] = useState<number>(() => loadStepLimit());
 
   // 不重建会话：AgentSession 的 mode 和步数上限都是运行时可切的
@@ -263,25 +261,10 @@ export function ChatPanel({ store, canvasSize }: ChatPanelProps) {
     setExplainOpen((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   }
 
-  function toggleGroup(id: string): void {
-    setExpandedGroups((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
-  }
-
-  // 每次 store 变化都会让这个组件重渲染，所以直接读就是最新的。
-  // 读的是 getLog() 而不是 getHistory()：前者只增不减，撤销也会留一条。
-  // 读撤销栈的话，点一次撤销，日志里那次改动会跟着消失。
+  // 气泡上的问号要拿它配对本轮造成的改动（见下面的 `explainFor`）。
+  // 读的是 getLog() 而不是 getHistory()：前者只增不减，撤销也会留一条，
+  // 后者是撤销栈，点一次撤销那条记录就没了。
   const log = store.getLog();
-
-  // patch 身上只有 toolCallId，工具的中文名在会话这边（Runtime 手里没有注册表）。
-  // 建一张桥表，日志里才说得出「这条是『创建元素』干的」而不只是「改了 5 个元素」。
-  const toolTitles = new Map<string, string>();
-  for (const block of blocks) {
-    if (block.kind !== 'tools') continue;
-    for (const call of block.calls) toolTitles.set(call.callId, call.title);
-  }
-
-  const logGroups = groupLog(log);
-  const recentGroups = logGroups.slice(-MAX_LOG_GROUPS).reverse();
 
   /**
    * 气泡上那个问号点开之后的内容：这一轮到底发生了什么。
@@ -481,60 +464,6 @@ export function ChatPanel({ store, canvasSize }: ChatPanelProps) {
         </button>
       </div>
 
-      <h2 className="log-title">
-        操作日志
-        {logGroups.length > 0 && <span className="muted small">最近 {recentGroups.length} / {logGroups.length} 段</span>}
-      </h2>
-      {recentGroups.length === 0 ? (
-        <p className="muted">还没有改动</p>
-      ) : (
-        <ul className="log-list">
-          {recentGroups.map((group) => {
-            const open = expandedGroups.includes(group.id);
-            return (
-              <li className={`log-group is-${group.source}`} key={group.id}>
-                {/* 连着的一类改动折成一段。用户拖一下要挪三个框是三条 patch，
-                    一条条铺出来十几行之后就没人看得下去了。 */}
-                <button
-                  type="button"
-                  className="log-group-head"
-                  aria-expanded={open}
-                  onClick={() => toggleGroup(group.id)}
-                >
-                  <span className="log-caret" aria-hidden="true">
-                    {open ? '▾' : '▸'}
-                  </span>
-                  <span className={`log-source is-${group.source}`}>{groupTitle(group)}</span>
-                  <span className="log-summary">{describeGroupBody(group)}</span>
-                </button>
-
-                {open && (
-                  <ul className="log-entries">
-                    {[...group.entries].reverse().map((patch) => {
-                      // 先信 patch 自带的名字（它是持久化的，刷新后还在）；
-                      // 老数据没有这个字段时才回退到本次会话的工具卡片。
-                      const tool =
-                        patch.toolName ??
-                        (patch.toolCallId === undefined ? undefined : toolTitles.get(patch.toolCallId));
-                      const { detail } = detailOf(patch);
-                      return (
-                        <li key={patch.id}>
-                          <div className="log-line">
-                            {tool !== undefined && <strong className="log-tool">{tool}</strong>}
-                            <span>{patch.summary}</span>
-                          </div>
-                          {detail !== '' && <div className="muted small">{detail}</div>}
-                          <div className="muted small">{clockOf(patch.createdAt)}</div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
     </section>
   );
 }
