@@ -13,17 +13,28 @@
  *   SYNC_PORT=6000 node server/sync.mjs
  *
  * 接口：
- *   GET  /health                     → { ok, rooms }
+ *   GET  /health                     → { ok, rooms, snapshots }
  *   POST /rooms/:room                ← { from, patch }  → { seq }
  *   GET  /rooms/:room?since=N        → { seq, messages: [{ seq, from, patch }] }
+ *   GET  /rooms/:room/snapshot       → { doc, updatedAt } | 204
+ *   PUT  /rooms/:room/snapshot       ← { doc }          → { ok, updatedAt }
+ *
+ * 关于快照：**中继自己不存文档**。快照交给 `snapshot-store.mjs`（Redis 或内存兜底），
+ * 中继只是把请求转过去。所以中继依然可以随便重启、随便扩容 ——
+ * 新进来的人先 `GET snapshot` 拿整张图，再靠 `?since=` 接后续的增量。
  */
 import { createServer } from 'node:http';
+import { createSnapshotStore } from './snapshot-store.mjs';
 
 const PORT = Number.parseInt(process.env.SYNC_PORT ?? '5175', 10);
 /** 每间屋子最多留这么多条 —— 中继不该变成数据库。 */
 const MAX_MESSAGES = 500;
 /** 两个小时没人来的屋子直接扔掉。 */
 const ROOM_TTL_MS = 2 * 60 * 60 * 1000;
+/** 快照最大 4 MB —— 一张画布的 JSON 远到不了，超了就是有人在塞别的东西。 */
+const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024;
+
+const snapshots = createSnapshotStore();
 
 /** @type {Map<string, { seq: number; messages: Array<{ seq: number; from: string; patch: unknown }>; touched: number }>} */
 const rooms = new Map();
@@ -81,7 +92,74 @@ const server = createServer(async (req, res) => {
 
   if (path === '/health') {
     prune();
-    send(res, 200, { ok: true, rooms: rooms.size });
+    send(res, 200, {
+      ok: true,
+      rooms: rooms.size,
+      snapshots: snapshots.kind,
+    });
+    return;
+  }
+
+  const snapshotMatch = /^\/rooms\/([A-Za-z0-9_-]{1,64})\/snapshot$/.exec(path);
+  if (snapshotMatch !== null) {
+    const room = snapshotMatch[1];
+    if (req.method === 'GET') {
+      let raw = null;
+      try {
+        raw = await snapshots.get(room);
+      } catch (error) {
+        send(res, 503, { error: `快照存储不可用：${error instanceof Error ? error.message : String(error)}` });
+        return;
+      }
+      if (raw === null || raw === undefined) {
+        res.writeHead(204, {
+          'access-control-allow-origin': '*',
+          'cache-control': 'no-store',
+        });
+        res.end();
+        return;
+      }
+      send(res, 200, JSON.parse(raw));
+      return;
+    }
+
+    if (req.method === 'PUT') {
+      let body;
+      try {
+        body = JSON.parse(await readBody(req));
+      } catch {
+        send(res, 400, { error: 'body must be json' });
+        return;
+      }
+      const doc = body?.doc;
+      // 只做「够不够像一张画布」的最低限度校验：真正严格的校验在客户端
+      // （`parseDoc()`）。中继不认识画布的每一版结构，硬校验只会在升级时打架。
+      if (
+        typeof doc !== 'object' ||
+        doc === null ||
+        typeof doc.id !== 'string' ||
+        !Array.isArray(doc.elements)
+      ) {
+        send(res, 400, { error: '需要 { doc }，doc 里至少要有 id 和 elements' });
+        return;
+      }
+      const record = { doc, updatedAt: new Date().toISOString() };
+      const raw = JSON.stringify(record);
+      if (raw.length > MAX_SNAPSHOT_BYTES) {
+        send(res, 413, { error: '快照太大了' });
+        return;
+      }
+      try {
+        await snapshots.put(room, raw);
+      } catch (error) {
+        send(res, 503, { error: `快照存储不可用：${error instanceof Error ? error.message : String(error)}` });
+        return;
+      }
+      send(res, 200, { ok: true, updatedAt: record.updatedAt });
+      return;
+    }
+
+    send(res, 405, { error: 'method not allowed' });
     return;
   }
 
@@ -128,5 +206,8 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   // 说清楚「这只是个中继」，免得有人以为它存了画布
-  console.log(`[sync] 中继在 http://localhost:${PORT} 上跑着（房间 ${'`/rooms/<名字>`'}，只转发不存储）`);
+  console.log(
+    `[sync] 中继在 http://localhost:${PORT} 上跑着（房间 ${'`/rooms/<名字>`'} 只转发不存储；` +
+      `快照存 ${snapshots.kind === 'redis' ? 'Redis' : '内存（重启就没了，配 REDIS_URL 可持久化）'}）`,
+  );
 });

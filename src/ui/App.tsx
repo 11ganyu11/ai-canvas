@@ -10,6 +10,7 @@ import { edgeAnchors } from '../canvas/connector-path';
 import { attachAutosave, clearDoc, type DocBackend } from '../canvas/persistence';
 import { createTabSync } from '../canvas/sync';
 import { createHttpSync, roomFromSearch, syncUrlFromSearch } from '../canvas/http-sync';
+import { adoptSnapshot, attachSnapshotPublisher, fetchRoomSnapshot } from '../canvas/room-snapshot';
 import { exportJson, exportPng, exportSvg, importJson, pickJsonFile } from './file-ops';
 import { subsetDoc } from '../canvas/export';
 import { searchElementIds } from '../canvas/text-search';
@@ -699,13 +700,47 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
 
   useEffect(() => {
     if (remoteRoom === null) return;
-    const sync = createHttpSync({
-      store,
-      room: remoteRoom,
-      baseUrl: syncUrlFromSearch(window.location.search),
-      onStatus: setRemoteStatus,
-    });
-    return () => sync.close();
+    const baseUrl = syncUrlFromSearch(window.location.search);
+    let closed = false;
+    let sync: { close(): void } | null = null;
+    let publisher: ReturnType<typeof attachSnapshotPublisher> | null = null;
+
+    // **先拿快照，再接增量。** 反过来做的话，晚进来的人会先看到一空屏，
+    // 几百毫秒后几十条 patch 涌进来补历史 —— 而且中继只留最近 500 条，
+    // 更早的补不回来，最后看到的是一张缺了前半段的图。
+    void (async () => {
+      try {
+        const snapshot = await fetchRoomSnapshot({ baseUrl, room: remoteRoom });
+        if (closed || snapshot === null) return;
+        adoptSnapshot(store, snapshot);
+        setFileNote(`进房间了：房间里已经有 ${snapshot.elements.length} 个元素，先按这份接着画。`);
+      } catch {
+        // 快照拿不到就照常画 —— 画布不该因为同步出问题就打不开
+      }
+      if (closed) return;
+      sync = createHttpSync({ store, room: remoteRoom, baseUrl, onStatus: setRemoteStatus });
+      publisher = attachSnapshotPublisher({
+        store,
+        room: remoteRoom,
+        baseUrl,
+        onError: () => {
+          /* 自动保存失败不打扰用户：下一笔改动会把最新状态再推一次 */
+        },
+      });
+    })();
+
+    // 关页面 / 切后台时立刻推一次，别把最后几秒的改动留在内存里
+    const flushBeforeLeave = (): void => {
+      void publisher?.flush();
+    };
+    window.addEventListener('pagehide', flushBeforeLeave);
+
+    return () => {
+      closed = true;
+      window.removeEventListener('pagehide', flushBeforeLeave);
+      publisher?.close();
+      sync?.close();
+    };
   }, [store, remoteRoom]);
 
   // 「重置画布」要问一句，但不用 window.confirm —— 原生弹窗会把整个标签页卡住
