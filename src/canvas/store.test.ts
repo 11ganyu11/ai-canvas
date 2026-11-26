@@ -300,7 +300,11 @@ describe('createElements · relativeTo', () => {
     const anchor = store.listElements()[0]!;
     const dirs = ['below', 'above', 'right', 'left', 'inside'] as const;
     store.createElements(
-      dirs.map((direction) => shapeSpec(0, 0, { width: 20, height: 20, relativeTo: { id: anchor.id }, direction })),
+      // 这条只测「位置怎么算」，所以文字留空 —— 否则框会被文字撑大，
+      // 居中后的坐标也跟着变（那是 text-metrics 的事，不是布局的事）。
+      dirs.map((direction) =>
+        shapeSpec(0, 0, { width: 20, height: 20, text: '', relativeTo: { id: anchor.id }, direction }),
+      ),
     );
     const placed = store.listElements().slice(1);
     expect(placed.map((e) => [asGeometric(e).x, asGeometric(e).y])).toEqual([

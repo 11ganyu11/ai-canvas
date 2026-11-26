@@ -8,19 +8,21 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from 'react';
+import { assignEndpoints } from '../canvas/anchor-spread';
 import { connectorLabelPoint, connectorPath, type ConnectorRouting } from '../canvas/connector-path';
 import { elementsInRect, normalizeRect } from '../canvas/marquee';
 import { RESIZE_HANDLES, resizeBounds, type ResizeHandle } from '../canvas/resize';
 import { textStyleOf } from '../canvas/text-style';
 import { SNAP_THRESHOLD, snapBounds, type SnapGuide } from '../canvas/snap';
 import { fitTextBox } from '../canvas/text-fit';
-import { screenToWorld, wheelZoomFactor, zoomAt } from '../canvas/viewport';
+import { screenToWorld, wheelZoomFactor, zoomAt, type Point } from '../canvas/viewport';
 import {
   endpointPoint,
   isConnector,
   isGeometric,
   type CanvasElement,
   type CanvasStoreApi,
+  type ConnectorElement,
   type ElementId,
   type GeometricElement,
   type ShapeKind,
@@ -251,6 +253,13 @@ export function CanvasView({
   const lookup = (id: ElementId): CanvasElement | undefined => store.getElement(id);
 
   const connectors = doc.elements.filter(isConnector);
+  // 端点被删掉的连线交给 `endpointPoint` 的既有兜底（画在原点），
+  // `assignEndpoints` 会主动跳过它们。
+  const ends = assignEndpoints(connectors, lookup);
+  const fallbackEnds = (connector: ConnectorElement): { start: Point; end: Point } => ({
+    start: endpointPoint(connector.from, lookup),
+    end: endpointPoint(connector.to, lookup),
+  });
   const shapes = doc.elements.filter((el): el is GeometricElement => !isConnector(el));
 
   function commitText(el: CanvasElement, raw: string): void {    const text = raw.replace(/\s+$/, '');
@@ -587,8 +596,11 @@ export function CanvasView({
       <div className="cv-world" style={worldStyle}>
         <svg className="cv-connectors">
           {connectors.map((connector) => {
-            const from = endpointPoint(connector.from, lookup);
-            const to = endpointPoint(connector.to, lookup);
+            // 同一个元素同一条边上挂了好几条线时，端点要沿边分散 ——
+            // 否则一个父节点连三个孩子，三条线从同一个点出发，挤成一束。
+            const spread = ends.get(connector.id) ?? fallbackEnds(connector);
+            const from = spread.start;
+            const to = spread.end;
             const d = connectorPath(from, to, connector.routing as ConnectorRouting);
             const label = connectorLabelPoint(from, to, 12, connector.routing as ConnectorRouting);
             const active = selected.has(connector.id);

@@ -49,6 +49,7 @@ import {
   SHAPE_KINDS,
   CONNECTOR_ROUTINGS,
 } from '../types/canvas';
+import { fitBoxToText } from './text-metrics';
 
 /* ------------------------------------------------------------ 常量 ---- */
 
@@ -461,14 +462,25 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
 
       /* ---- 有几何的元素 ---- */
       const defaults = ELEMENT_SIZE_DEFAULTS[type];
-      const width = spec.width ?? defaults.width;
-      const height = spec.height ?? defaults.height;
-      if (!isFiniteNumber(width) || width <= 0) {
+      const requestedWidth = spec.width ?? defaults.width;
+      const requestedHeight = spec.height ?? defaults.height;
+      // 先校验调用方给的数，再谈「装不装得下」—— 宽高是 0 是入参错误，
+      // 不是「字太多」，这两种情况不能混成一条消息。
+      if (!isFiniteNumber(requestedWidth) || requestedWidth <= 0) {
         fail('VALIDATION_FAILED', `width 必须是正数，收到 ${String(spec.width)}`, { spec });
       }
-      if (!isFiniteNumber(height) || height <= 0) {
+      if (!isFiniteNumber(requestedHeight) || requestedHeight <= 0) {
         fail('VALIDATION_FAILED', `height 必须是正数，收到 ${String(spec.height)}`, { spec });
       }
+      // 文字装不下就把框撑开（只放大不缩小）：模型和人都会写「收集数据」
+      // 却给 70 宽的框，字从框里溢出来比框大一圈难看多了。
+      const fitted = fitBoxToText(
+        { width: requestedWidth, height: requestedHeight },
+        typeof spec.text === 'string' ? spec.text : undefined,
+        spec.style?.fontSize,
+      );
+      const width = fitted.width;
+      const height = fitted.height;
       const rotation = spec.rotation ?? 0;
       if (!isFiniteNumber(rotation)) fail('VALIDATION_FAILED', `rotation 必须是有限数，收到 ${String(spec.rotation)}`);
 

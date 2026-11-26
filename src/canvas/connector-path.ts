@@ -57,6 +57,12 @@ function elbowPath(x1: number, y1: number, x2: number, y2: number): string {
 
   if (Math.abs(dy) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
   if (Math.abs(dx) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
+  // 两个节点挨得很近时（比如父节点右边缘到孩子左边缘只有 30px），
+  // 折线得在这么短的一段里拐两个 90 度弯，看着像被揉皱的线。
+  // 这种距离直接斜着连一条直线更干净。
+  if (Math.abs(dx) < ELBOW_STUB * 2 || Math.abs(dy) < ELBOW_STUB * 2) {
+    return `M ${x1} ${y1} L ${x2} ${y2}`;
+  }
 
   const horizontal = Math.abs(dx) >= Math.abs(dy);
   const sx = dx >= 0 ? 1 : -1;
