@@ -2273,3 +2273,32 @@ button.ghost:hover:not(:disabled) {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+
+/* 干完活之后的下一步建议：像小按钮，但比示例句更轻 ——
+   它们挂在一次具体回答下面，不该抢走气泡的视线。 */
+.follow-ups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.follow-up {
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.follow-up:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  color: var(--accent);
+}

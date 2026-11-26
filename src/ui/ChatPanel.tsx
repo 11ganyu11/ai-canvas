@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { analyzeCanvas } from '../agent/analysis';
 import { createContextBuilder } from '../agent/context/builder';
 import { hiddenStepCount, summarizeRun, traceHeadline, traceSteps } from './trace';
+import { suggestFollowUps, toolNamesOf } from './follow-ups';
 import { describePatch, type AgentEvent, type ContextBuilder, type ApprovalDecision, type ExecutionMode, type PendingAction, type PlanStep, type ToolCallView, type ToolResult } from '../agent/protocol';
 import { createAgentSession, type AgentSession } from '../agent/session';
 import { createDefaultToolRegistry } from '../agent/tools/index';
-import type { CanvasStoreApi } from '../types/canvas';
+import { isConnector, type CanvasStoreApi } from '../types/canvas';
 import { ModelSettings } from './ModelSettings';
 import { SendIcon } from './icons';
 import { describeExecutionMode, loadExecutionMode, saveExecutionMode } from './execution-mode';
@@ -205,6 +207,16 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
   const [input, setInput] = useState('');
   const [doneReason, setDoneReason] = useState<string | null>(null);
 
+  // 对话区自己滚到底。不做这件事的话，回答一长就停在顶部：
+  // 新消息、执行轨迹、挂在回答下面的「下一步建议」全在视口外面，
+  // 看上去像「它没回我」。
+  const chatLogRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = chatLogRef.current;
+    if (node === null) return;
+    node.scrollTop = node.scrollHeight;
+  }, [blocks, doneReason, busy, plan]);
+
   async function pump(stream: AsyncIterable<AgentEvent>): Promise<void> {
     const turn = turnRef.current;
     setBusy(true);
@@ -253,8 +265,9 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
     }
   }
 
-  function send(): void {
-    const text = input.trim();
+  /** 把一句话直接发出去（输入框里那句走 `send`，建议按钮走这里）。 */
+  function sendText(raw: string): void {
+    const text = raw.trim();
     if (text === '' || busy) return;
     setInput('');
     setPlan([]);
@@ -263,6 +276,10 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
     const turn = turnRef.current;
     setBlocks((prev) => [...prev, { kind: 'user', id: (uid += 1), turn, text }]);
     void pump(session.send(text));
+  }
+
+  function send(): void {
+    sendText(input);
   }
 
   function respond(decision: ApprovalDecision): void {
@@ -309,6 +326,39 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
   // 读的是 getLog() 而不是 getHistory()：前者只增不减，撤销也会留一条，
   // 后者是撤销栈，点一次撤销那条记录就没了。
   const log = store.getLog();
+
+  /**
+   * 这一轮干完之后给几个「接下来可以做什么」。
+   *
+   * 只在**这一轮已经结束**时给：还在跑的时候给建议，用户点了会把新消息
+   * 插进正在进行的对话里；而且那时他自己也知道下一步是什么。
+   */
+  /** 这一轮最后一条 agent 文字 —— 建议挂在它下面，而不是每条文字下面都来一排。 */
+  function lastTextOfTurn(block: { kind: string; id: number; turn: number }): boolean {
+    if (busy) return false;
+    const sameTurn = blocks.filter((item) => item.kind === 'agent' && item.turn === block.turn);
+    const last = sameTurn[sameTurn.length - 1];
+    return last !== undefined && last.id === block.id;
+  }
+
+  function followUpsFor(turn: number): string[] {
+    const calls = blocks.flatMap((block) => (block.kind === 'tools' && block.turn === turn ? block.calls : []));
+    if (calls.length === 0) return [];
+    const callIds = new Set(calls.map((call) => call.callId));
+    const touched = log.filter((patch) => patch.toolCallId !== undefined && callIds.has(patch.toolCallId));
+    const added = touched.reduce(
+      (sum, patch) => sum + patch.ops.filter((op) => op.kind === 'add').length,
+      0,
+    );
+    return suggestFollowUps({
+      toolNames: toolNamesOf(calls),
+      changeCount: touched.length,
+      addedCount: added,
+      elementCount: store.listElements().length,
+      connectorCount: store.listElements().filter((el) => isConnector(el)).length,
+      findingCount: analyzeCanvas(store.listElements()).findings.length,
+    });
+  }
 
   /**
    * 气泡上那个问号点开之后的内容：这一轮到底发生了什么。
@@ -391,7 +441,7 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
         onStepLimit={applyStepLimit}
       />
 
-      <div className="chat-log">
+      <div className="chat-log" ref={chatLogRef}>
         {blocks.length === 0 && (
           // 每条提示单独一行并且能点。原来三个例子挤成一段用 / 分隔，
           // 在 320px 宽的侧栏里会断在词中间（「记得改密 / 码」）。
@@ -496,6 +546,21 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
                   )}
                 </div>
                 {open && <div className="explain-box">{explainFor(block.turn)}</div>}
+                {lastTextOfTurn(block) && followUpsFor(block.turn).length > 0 && (
+                  <div className="follow-ups" role="group" aria-label="接下来可以做什么">
+                    {followUpsFor(block.turn).map((suggestion) => (
+                      <button
+                        key={suggestion}
+                        type="button"
+                        className="follow-up"
+                        title="点一下直接发出去"
+                        onClick={() => sendText(suggestion)}
+                      >
+                        {suggestion}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           }
