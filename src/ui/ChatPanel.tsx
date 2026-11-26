@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createContextBuilder } from '../agent/context/builder';
+import { hiddenStepCount, traceHeadline, traceSteps } from './trace';
 import { describePatch, type AgentEvent, type ContextBuilder, type ApprovalDecision, type ExecutionMode, type PendingAction, type PlanStep, type ToolCallView, type ToolResult } from '../agent/protocol';
 import { createAgentSession, type AgentSession } from '../agent/session';
 import { createDefaultToolRegistry } from '../agent/tools/index';
@@ -109,9 +110,11 @@ export interface ChatPanelProps {
   store: CanvasStoreApi;
   /** 画布可视区尺寸（CSS 像素）。传给上下文构建器，模型才知道「屏幕外面」从哪开始。 */
   canvasSize?: { width: number; height: number };
+  /** 收起侧栏。不给就不显示那个关闭按钮。 */
+  onClose?: () => void;
 }
 
-export function ChatPanel({ store, canvasSize }: ChatPanelProps) {
+export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
   const [config, setConfig] = useState<ModelConfig>(() => loadModelConfig());
   // Runtime 要能读到「最新」的配置，但它只能在挂载时造一次 ——
   // 所以用一个 ref 兜住配置，切换模型时手动 refresh，会话本身不重建（聊天记录不丢）。
@@ -321,7 +324,20 @@ export function ChatPanel({ store, canvasSize }: ChatPanelProps) {
 
   return (
     <section className="panel-section chat">
-      <h2>对话</h2>
+      <div className="chat-head">
+        <h2>对话</h2>
+        {onClose !== undefined && (
+          <button
+            type="button"
+            className="chat-close"
+            title="收起对话栏，画布能占满整个窗口"
+            aria-label="收起对话栏"
+            onClick={onClose}
+          >
+            ×
+          </button>
+        )}
+      </div>
 
       {/* 模型、执行方式、单轮上限放在一起 —— 都是「这台机器怎么跑 Agent」的设定，
           摊在对话栏里占三行会把消息挤得没地方。收起那一行仍然写着当前值。 */}
@@ -355,8 +371,28 @@ export function ChatPanel({ store, canvasSize }: ChatPanelProps) {
 
         {blocks.map((block) => {
           if (block.kind === 'tools') {
+            const steps = traceSteps(block.calls);
+            const hidden = hiddenStepCount(block.calls.length, steps.length);
             return (
               <div className="tool-group" key={block.id}>
+                {/* 过程用黑底一条条滚，结果用白卡一张张摆：用户要的是
+                    「它现在走到哪儿了」，白卡一张张长大反而看不清节奏。 */}
+                <div className="trace-card">
+                  <div className="trace-head">
+                    <span className="trace-prompt">&gt;_</span>
+                    {traceHeadline(block.calls.length, steps.length)}
+                  </div>
+                  <ul className="trace-list">
+                    {steps.map((step) => (
+                      <li className={`trace-step is-${step.state}`} key={step.id}>
+                        <span className="trace-dot" />
+                        <span className="trace-tag">[{step.tag}]</span>
+                        <span className="trace-text">{step.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  {hidden > 0 && <div className="trace-more">…前面还有 {hidden} 步</div>}
+                </div>
                 {block.calls.map((call) => (
                   <div className={`tool-card is-${call.status}`} key={call.callId}>
                     <div className="tool-card-head">

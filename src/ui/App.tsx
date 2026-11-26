@@ -16,9 +16,11 @@ import {
   unionBounds,
   type CanvasDoc,
   type CanvasPatch,
+  type CanvasElement,
   type CanvasStoreApi,
   type CreateElementSpec,
   type ElementId,
+  type ElementStyle,
 } from '../types/canvas';
 import { CanvasView } from './CanvasView';
 import {
@@ -50,6 +52,13 @@ import {
   type ToolMode,
 } from './tool-mode';
 import { ChatPanel } from './ChatPanel';
+import {
+  TEXT_COLORS,
+  stepFontSize,
+  styleUpdates,
+  supportsTextStyle,
+  textStyleOf,
+} from '../canvas/text-style';
 import { LogPanel } from './LogPanel';
 import { useCanvasState } from './useCanvasState';
 import './styles.css';
@@ -125,7 +134,24 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   // 连线是两拍：第一下选起点，第二下选终点。起点先存在这里，
   // 中途切模式、按 Esc、点空白都要把它放掉，否则下次进连线模式
   // 会莫名其妙带着一个上一轮的起点。
+  // 侧栏开合。默认开着，但用户可以收起它让画布占满窗口。
+  const [panelOpen, setPanelOpen] = useState(true);
   const [connectFrom, setConnectFrom] = useState<ElementId | null>(null);
+
+  // 能调文字的元素（文本 / 便签 / 图形）。连线不算 —— 它的字贴着线画，
+  // 字号由线决定，用户没法单独调。
+  const textTargets = store
+    .getSelection()
+    .map((id) => store.getElement(id))
+    .filter((el): el is CanvasElement => el !== undefined && supportsTextStyle(el));
+  const textStyle = textStyleOf(textTargets[0]?.style);
+
+  /** 一次改一批：选了几个改几个，撤销时也是一步退回去。 */
+  function applyTextStyle(style: ElementStyle): void {
+    if (textTargets.length === 0) return;
+    store.updateElements(styleUpdates(textTargets, style), 'user');
+  }
+
 
   // 右键菜单。`origin` 是相对画布容器的坐标（不是 client 坐标）——
   // 菜单是画布的子元素，跟着画布走才不会错位。
@@ -639,6 +665,58 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
             editTarget={editTarget}
             onEditStarted={() => setEditTarget(null)}
           />
+          {/* 文字样式条：只有选中的东西里有文字时才出现，贴在画布左下角，
+              不占工具栏的位置（改字是「对选中的东西」，和「手里拿什么」是两件事）。 */}
+          {textTargets.length > 0 && (
+            <div className="text-style-bar" role="toolbar" aria-label="文字样式">
+              <span className="tsb-label">文字</span>
+              <button
+                type="button"
+                className="tsb-step"
+                title="字小一点"
+                aria-label="字小一点"
+                onClick={() => applyTextStyle({ fontSize: stepFontSize(textStyle.fontSize, -1) })}
+              >
+                −
+              </button>
+              <span className="tsb-size" title="当前字号（px）">
+                {textStyle.fontSize}
+              </span>
+              <button
+                type="button"
+                className="tsb-step"
+                title="字大一点"
+                aria-label="字大一点"
+                onClick={() => applyTextStyle({ fontSize: stepFontSize(textStyle.fontSize, 1) })}
+              >
+                +
+              </button>
+              <span className="tsb-sep" />
+              {TEXT_COLORS.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  className={`tsb-color${color === textStyle.color ? ' is-active' : ''}`}
+                  style={{ background: color }}
+                  aria-label={`文字颜色 ${color}`}
+                  title={`文字颜色 ${color}`}
+                  onClick={() => applyTextStyle({ color })}
+                />
+              ))}
+              <span className="tsb-sep" />
+              <button
+                type="button"
+                className={`tsb-bold${textStyle.fontWeight === 'bold' ? ' is-active' : ''}`}
+                aria-pressed={textStyle.fontWeight === 'bold'}
+                title="加粗"
+                onClick={() =>
+                  applyTextStyle({ fontWeight: textStyle.fontWeight === 'bold' ? 'normal' : 'bold' })
+                }
+              >
+                B
+              </button>
+            </div>
+          )}
           {menu !== null && (
             <div
               ref={menuRef}
@@ -668,11 +746,24 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
           </div>
         </div>
 
-        <aside className="side-panel">
+        {/* 收起时用 CSS 藏起来而不是卸载 —— 卸载会把聊天记录、会话、
+            正在跑的流一起丢掉，再打开就是一张白纸。 */}
+        <aside className={`side-panel${panelOpen ? '' : ' is-hidden'}`} aria-hidden={!panelOpen}>
           <LogPanel store={store} />
 
-          <ChatPanel store={store} canvasSize={size} />
+          <ChatPanel store={store} canvasSize={size} onClose={() => setPanelOpen(false)} />
         </aside>
+        {!panelOpen && (
+          <button
+            type="button"
+            className="chat-launcher"
+            onClick={() => setPanelOpen(true)}
+            title="打开对话栏（快捷键不用记，点这里就行）"
+          >
+            <span className="chat-launcher-mark">&gt;_</span>
+            对话
+          </button>
+        )}
       </main>
     </div>
   );

@@ -11,6 +11,7 @@ import {
 import { connectorLabelPoint, connectorPath, type ConnectorRouting } from '../canvas/connector-path';
 import { elementsInRect, normalizeRect } from '../canvas/marquee';
 import { RESIZE_HANDLES, resizeBounds, type ResizeHandle } from '../canvas/resize';
+import { textStyleOf } from '../canvas/text-style';
 import { SNAP_THRESHOLD, snapBounds, type SnapGuide } from '../canvas/snap';
 import { fitTextBox } from '../canvas/text-fit';
 import { screenToWorld, zoomAt } from '../canvas/viewport';
@@ -700,6 +701,14 @@ export function CanvasView({
               )}
               <div
                 className="cv-el-text"
+                // 文字样式走内联：字号是世界坐标里的 px，`+` 放大时由
+                // `.cv-world` 的 transform 一并缩放，不需要另算。
+                style={{
+                  color: textStyleOf(el.style).color,
+                  fontSize: textStyleOf(el.style).fontSize,
+                  fontWeight: textStyleOf(el.style).fontWeight,
+                  textAlign: textStyleOf(el.style).textAlign,
+                }}
                 contentEditable={editing === el.id}
                 suppressContentEditableWarning
                 ref={(node) => {

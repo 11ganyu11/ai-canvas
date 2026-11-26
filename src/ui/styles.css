@@ -1752,3 +1752,252 @@ button.ghost:hover:not(:disabled) {
 .cv-snap-guide.is-y {
   height: 1px;
 }
+
+/* ====================================================== 执行轨迹（黑底那条） ==
+ * 过程用深色、结果用浅色：深色块在浅色对话里天然「往后站」，
+ * 像终端里滚过去的一段日志 —— 想看就盯着看，不想看它不抢戏。
+ */
+.trace-card {
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: #0f172a;
+  color: #cbd5e1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.7;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.22);
+}
+
+.trace-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  color: #e2e8f0;
+  font-weight: 600;
+}
+
+.trace-prompt {
+  color: #38bdf8;
+}
+
+.trace-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trace-step {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 1px 0;
+}
+
+/* 小圆点：跑着的亮、成了的暗、等确认的闪（不然用户会以为它卡住了） */
+.trace-dot {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 5px;
+  border-radius: 50%;
+  background: #64748b;
+  transform: translateY(-2px);
+}
+
+.trace-step.is-running .trace-dot {
+  background: #38bdf8;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18);
+}
+
+.trace-step.is-done .trace-dot {
+  background: #34d399;
+}
+
+.trace-step.is-waiting .trace-dot {
+  background: #fbbf24;
+  animation: trace-pulse 1.4s ease-in-out infinite;
+}
+
+.trace-step.is-failed .trace-dot {
+  background: #f87171;
+}
+
+.trace-step.is-skipped .trace-dot {
+  background: #94a3b8;
+}
+
+@keyframes trace-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.trace-tag {
+  color: #7dd3fc;
+  flex: 0 0 auto;
+}
+
+.trace-text {
+  color: #cbd5e1;
+  overflow-wrap: anywhere;
+}
+
+.trace-step.is-failed .trace-text {
+  color: #fca5a5;
+}
+
+.trace-step.is-waiting .trace-text {
+  color: #fde68a;
+}
+
+.trace-more {
+  margin-top: 3px;
+  color: #64748b;
+}
+
+/* ============================================================ 侧栏开合 ==== */
+.side-panel.is-hidden {
+  display: none;
+}
+
+.chat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat-close {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-2);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chat-close:hover {
+  border-color: var(--line);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* 收起侧栏后浮在右下角：画布能占满窗口，但「找人说话」这件事永远只差一下 */
+.chat-launcher {
+  position: absolute;
+  right: 20px;
+  bottom: 20px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 15px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 10px 24px rgba(79, 70, 229, 0.32);
+}
+
+.chat-launcher:hover {
+  background: var(--accent-hover);
+}
+
+.chat-launcher-mark {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  opacity: 0.85;
+}
+
+/* ========================================================== 文字样式条 ==== */
+.text-style-bar {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+.tsb-label {
+  font-size: 11.5px;
+  color: var(--text-2);
+  letter-spacing: 0.04em;
+}
+
+.tsb-step {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tsb-step:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-weak);
+}
+
+.tsb-size {
+  min-width: 22px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
+.tsb-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin: 0 2px;
+}
+
+.tsb-color {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid rgba(15, 23, 42, 0.18);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.tsb-color.is-active {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tsb-bold {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tsb-bold.is-active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
