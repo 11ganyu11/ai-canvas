@@ -2204,3 +2204,9 @@ button.ghost:hover:not(:disabled) {
 .file-scope button:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
 .file-scope button.is-active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .file-scope button:disabled { opacity: 0.45; }
+
+/* 「改一下」展开的 JSON 编辑区：等宽、能一眼看出缩进 */
+.approval-edit { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.approval-json { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; resize: vertical; }
+.approval-json:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.approval-error { padding: 6px 9px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); font-size: 12px; line-height: 1.5; }

@@ -196,6 +196,10 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [plan, setPlan] = useState<PlanStep[]>([]);
   const [pending, setPending] = useState<PendingAction | null>(null);
+  // 「改一下」：用户改的是参数的 JSON 文本，提交时才解析 —— 边打字边解析会把
+  // 半句话判成错误，红字一路跟着他敲。
+  const [approvalDraft, setApprovalDraft] = useState<string | null>(null);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
   const [status, setStatus] = useState<string>('idle');
   const [busy, setBusy] = useState(false);
   const [input, setInput] = useState('');
@@ -233,6 +237,11 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
             break;
           case 'done':
             setDoneReason(event.reason);
+            // 计划是「打算这么走」，走完了要显得走完了：正常收尾就把每一步勾上；
+            // 半路停下（步数用完/主动停止）不假装完成，留给用户自己看。
+            if (event.reason === 'complete') {
+              setPlan((prev) => prev.map((step) => ({ ...step, status: 'done' as const })));
+            }
             break;
           case 'message':
             break;
@@ -259,8 +268,33 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
   function respond(decision: ApprovalDecision): void {
     if (pending === null) return;
     setPending(null);
+    setApprovalDraft(null);
+    setApprovalError(null);
     setDoneReason(null);
     void pump(session.resolveApproval(decision));
+  }
+
+  /**
+   * 把用户改过的参数合法化，再交给会话。
+   *
+   * 解析失败只在界面上提示，**不抛** —— 用户正在改的东西是可恢复的，
+   * 把它变成一条崩掉的异常只会让人以为整段对话废了。
+   */
+  function submitApprovalDraft(): void {
+    if (pending === null || approvalDraft === null) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(approvalDraft) as unknown;
+    } catch {
+      setApprovalError('这不是合法的 JSON —— 少了引号、多了一个逗号都会这样。改完再试一次。');
+      return;
+    }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      setApprovalError('参数得是一个对象（用大括号包起来），不能是数字、字符串或者数组。');
+      return;
+    }
+    setApprovalError(null);
+    respond({ kind: 'modify', actionId: pending.id, arguments: parsed });
   }
 
   function toggleRun(id: number): void {
@@ -487,18 +521,58 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
             <strong>需要你确认：{pending.tool.title}</strong>
             <div className="muted">{pending.preview}</div>
             <div className="muted">这条操作会影响 {pending.estimatedOps} 处，风险等级 {pending.tool.risk}。</div>
-            <div className="approval-actions">
-              <button type="button" onClick={() => respond({ kind: 'approve', actionId: pending.id })}>
-                批准
-              </button>
-              <button
-                type="button"
-                className="ghost"
-                onClick={() => respond({ kind: 'reject', actionId: pending.id, reason: '用户点了拒绝' })}
-              >
-                拒绝
-              </button>
-            </div>
+            {approvalDraft !== null && (
+              <div className="approval-edit">
+                <div className="muted">
+                  改完点「按这个执行」。参数会原样交给工具，校验不过会当场说清哪里不对。
+                </div>
+                <textarea
+                  className="approval-json"
+                  aria-label="改一下参数"
+                  rows={Math.min(10, Math.max(4, approvalDraft.split('\n').length + 1))}
+                  spellCheck={false}
+                  value={approvalDraft}
+                  onChange={(event) => {
+                    setApprovalDraft(event.target.value);
+                    setApprovalError(null);
+                  }}
+                />
+                {approvalError !== null && <div className="approval-error">{approvalError}</div>}
+                <div className="approval-actions">
+                  <button type="button" onClick={submitApprovalDraft}>
+                    按这个执行
+                  </button>
+                  <button type="button" className="ghost" onClick={() => setApprovalDraft(null)}>
+                    取消
+                  </button>
+                </div>
+              </div>
+            )}
+            {approvalDraft === null && (
+              <div className="approval-actions">
+                <button type="button" onClick={() => respond({ kind: 'approve', actionId: pending.id })}>
+                  批准
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => {
+                    setApprovalError(null);
+                    setApprovalDraft(JSON.stringify(pending.call.arguments, null, 2));
+                  }}
+                  title="把参数拉出来改几个字再执行"
+                >
+                  改一下
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => respond({ kind: 'reject', actionId: pending.id, reason: '用户点了拒绝' })}
+                >
+                  拒绝
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

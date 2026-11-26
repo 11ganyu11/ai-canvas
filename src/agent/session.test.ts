@@ -18,6 +18,8 @@ import type {
 } from './protocol';
 import { createMockRuntime, defaultMockRules, type MockRule, type MockRuntimeOptions } from './runtime/mock';
 import { createElementsTool } from './tools/create-elements';
+import { createSetPlanTool } from './tools/set-plan';
+import { reviewCanvasTool } from './tools/review-canvas';
 import { createToolRegistry } from './tools/registry';
 import { createAgentSession, type AgentSession } from './session';
 
@@ -866,5 +868,68 @@ describe('技能 · 这一轮该照着哪份做法', () => {
     await collect(session, '你好');
 
     expect(rec.inputs[0]?.skills ?? []).toEqual([]);
+  });
+});
+
+describe('计划 · 先说要怎么做，再动手', () => {
+  const planTool = (registry: ToolRegistry): void => {
+    registry.register(createSetPlanTool() as never);
+  };
+
+  it('调用 set_plan 之后，界面收到一条 plan 事件（真模型也一样，翻译在 session 这层做）', async () => {
+    const { session } = harness({
+      tools: planTool,
+      rules: [
+        {
+          name: 'plan-first',
+          match: /画/,
+          reply: '好，我分两步做。',
+          calls: (ctx) => [
+            { id: ctx.nextCallId(), name: 'set_plan', arguments: { steps: ['先看画布', '再建三个框'] } },
+          ],
+        },
+      ],
+    });
+    const events = await collect(session, '画一张流程图');
+    const plan = events.filter((ev) => ev.type === 'plan');
+    expect(plan).toHaveLength(1);
+    if (plan[0]?.type !== 'plan') throw new Error('expected plan');
+    expect(plan[0].steps.map((step) => step.text)).toEqual(['先看画布', '再建三个框']);
+    expect(plan[0].steps.every((step) => step.status === 'pending')).toBe(true);
+    expect(plan[0].steps.map((step) => step.id)).toEqual(['plan-1', 'plan-2']);
+  });
+
+  it('别的工具不会冒出一条计划', async () => {
+    const { session } = harness({
+      tools: (registry) => registry.register(reviewCanvasTool as never),
+      rules: [
+        {
+          name: 'review-only',
+          match: /看看/,
+          reply: '我看看。',
+          calls: (ctx) => [{ id: ctx.nextCallId(), name: 'review_canvas', arguments: {} }],
+        },
+      ],
+    });
+    const events = await collect(session, '看看有什么问题');
+    expect(events.some((ev) => ev.type === 'plan')).toBe(false);
+  });
+
+  it('set_plan 不改画布、不进撤销栈', async () => {
+    const { session, store } = harness({
+      tools: planTool,
+      rules: [
+        {
+          name: 'plan-only',
+          match: /画/,
+          reply: '两步。',
+          calls: (ctx) => [{ id: ctx.nextCallId(), name: 'set_plan', arguments: { steps: ['看', '建'] } }],
+        },
+      ],
+    });
+    const before = JSON.stringify(store.getDoc());
+    await collect(session, '画一张流程图');
+    expect(JSON.stringify(store.getDoc())).toBe(before);
+    expect(store.getHistory()).toHaveLength(0);
   });
 });

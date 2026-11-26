@@ -1,5 +1,6 @@
 import type { ActorId, CanvasStoreApi } from '../types/canvas';
 import { selectSkills } from './skills';
+import { SET_PLAN_TOOL_NAME, planStepsOf } from './tools/set-plan';
 import type {
   AgentEvent,
   AgentMessage,
@@ -270,6 +271,13 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
 
     messages.push({ role: 'tool', callId: call.id, name: call.name, result });
     yield { type: 'tool_result', callId: call.id, name: call.name, result, patch: result.patch };
+
+    // 「计划」是工具产出的，但界面要的是 `plan` 事件 —— 翻译放在 session 这一层，
+    // 对话组件就永远只认事件、不认工具名（换 Runtime 也不用改界面）。
+    if (call.name === SET_PLAN_TOOL_NAME && result.ok) {
+      const steps = planStepsOf(result);
+      if (steps.length > 0) yield { type: 'plan', steps };
+    }
   }
 
   /* -------------------------------------------------------- 跑一轮模型 --- */

@@ -906,7 +906,10 @@ describe('buildSystemPrompt · 主动发现的问题', () => {
 describe('buildSystemPrompt · 步数快用完', () => {
   it('步数还多的时候不提这件事', () => {
     const prompt = buildSystemPrompt(makeContext(), 30);
-    expect(prompt).not.toMatch(/步/);
+    // 「步数快用完」这一节不该出现。注意别用 /步/ 这种宽泛断言 ——
+    // 「先排个计划」那节里本来就有「三步以上」「分几步」，一加就误伤。
+    expect(prompt).not.toMatch(/步数快用完/);
+    expect(prompt).not.toMatch(/还剩 \d+ 步/);
   });
 
   it('只剩几步的时候提醒它收尾', () => {

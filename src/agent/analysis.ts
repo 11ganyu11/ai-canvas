@@ -36,7 +36,7 @@ const FULL_OVERLAP = 0.99;
 
 /* ---------------------------------------------------------------- 类型 ---- */
 
-export type FindingKind = 'isolated' | 'duplicate' | 'overlap' | 'nearly_aligned';
+export type FindingKind = 'isolated' | 'duplicate' | 'overlap' | 'nearly_aligned' | 'hierarchy';
 
 /**
  * `warn` = 基本可以确定是画错了；`info` = 提一句，可能是有意为之。
@@ -276,6 +276,55 @@ function findNearMisses(elements: readonly CanvasElement[]): Finding[] {
   return findings;
 }
 
+/**
+ * 层级混乱：连线从下往上指。
+ *
+ * 判据三条，缺一不可：
+ * ①两端都连在元素上（自由端点的线没有「层级」可言）；
+ * ②整体走向是竖向（`|dy| > |dx|`）—— 思维导图的分支是横向长出去的，往上往下的分支很正常；
+ * ③箭头指向的那个元素**真在起点上面**（超过 24px 的容差，避免同一行的抖动被算成「朝上」）。
+ * 另外只看**带箭头**的线：`arrow: 'none'` 表达的是「只是关联」，本来就没有方向。
+ *
+ * 为什么这是个问题：层级图（流程图、组织结构、导图分支）几乎总是从上往下或从左往右长。
+ * 一条朝上的箭头会让读者顺着线往上找，可上面什么都没有 —— 那不是「信息」，是「惊讶」。
+ * 常见成因有两种：节点放反了，或者这条线的两个端点接反了。
+ */
+const UPWARD_TOLERANCE = 24;
+
+function findHierarchy(elements: readonly CanvasElement[]): Finding[] {
+  const byId = new Map(elements.map((el) => [el.id, el] as const));
+  const pairs: string[] = [];
+  const ids: ElementId[] = [];
+  for (const connector of elements.filter(isConnector)) {
+    if (connector.style?.arrowEnd === false) continue;
+    const { from, to } = connector;
+    if (from.kind !== 'element' || to.kind !== 'element') continue;
+    const source = byId.get(from.elementId);
+    const target = byId.get(to.elementId);
+    if (source === undefined || target === undefined) continue;
+    if (!isGeometric(source) || !isGeometric(target)) continue;
+    const dx = target.x + target.width / 2 - (source.x + source.width / 2);
+    const dy = target.y + target.height / 2 - (source.y + source.height / 2);
+    if (Math.abs(dy) <= Math.abs(dx)) continue;
+    if (dy > -UPWARD_TOLERANCE) continue;
+    pairs.push(`${source.id} → ${target.id}`);
+    ids.push(source.id, target.id);
+  }
+  if (pairs.length === 0) return [];
+  return [
+    {
+      kind: 'hierarchy',
+      severity: 'info',
+      elementIds: [...new Set(ids)],
+      title: `${pairs.length} 条线从下往上指`,
+      detail:
+        `${describeList(pairs)}。层级图一般是从上往下长的，箭头朝上时读者会顺着线往上找，` +
+        '而上面没有东西 —— 这一般是节点放反了，或者这条线的两头接反了。',
+      suggestion: '把下面那个节点挪到上面节点的下方（或者把这条线倒过来接），也可以让 Agent 用 arrange_elements 重排一次。',
+    },
+  ];
+}
+
 /* ============================================================== 主入口 ==== */
 
 /** 每类结论最多留几条 —— 免得出一个 200 元素的画布刷出 200 条。 */
@@ -302,6 +351,7 @@ export function analyzeCanvas(elements: readonly CanvasElement[]): AnalysisRepor
     ...cap(findOverlaps(elements)),
     ...cap(findIsolated(elements)),
     ...cap(findNearMisses(elements)),
+    ...cap(findHierarchy(elements)),
   ];
 
   return {

@@ -237,6 +237,14 @@ export function buildSystemPrompt(
 
   lines.push(...renderSkills(skills));
 
+  // 计划：三步以上的事才值得先排 —— 一句话能做完的被逼着排计划只是多一步噪音。
+  lines.push('');
+  lines.push('## 什么时候先排个计划');
+  lines.push(
+    '要做的事**三步以上**（比如「画一张有分支的流程图」「把这张画布整理一遍」），先用 set_plan 把打算分几步写下来，每步一句短话；用户在执行前能看见它、也能拦下来。',
+  );
+  lines.push('一句话就能做完的（画一个框、删一个元素、查一下某个东西）不要排计划 —— 那只是多一步噪音。');
+
   if (stepsLeft !== undefined && stepsLeft <= LOW_STEP_WARNING) {
     lines.push('');
     lines.push('## 步数快用完');

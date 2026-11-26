@@ -48,12 +48,12 @@ describe('工具装配 · 清单', () => {
     );
   });
 
-  it('多出来的三个工具都是只读的（search / review / summarize），不参与撤销栈', () => {
+  it('多出来的四个工具都是只读的（plan / search / review / summarize），不参与撤销栈', () => {
     const extra = TOOL_NAMES.filter(
       (n) =>
         !['arrange_elements', 'connect_elements', 'create_elements', 'delete_elements', 'update_elements'].includes(n),
     );
-    expect(extra).toEqual(['search_elements', 'review_canvas', 'summarize_history']);
+    expect(extra).toEqual(['set_plan', 'search_elements', 'review_canvas', 'summarize_history']);
     for (const name of extra) {
       const tool = ALL_TOOLS.find((t) => t.name === name)!;
       expect(tool.risk, `${name} 的风险等级`).toBe('low');

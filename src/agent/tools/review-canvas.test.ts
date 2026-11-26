@@ -256,7 +256,13 @@ describe('review_canvas · 元数据', () => {
 
   it('kinds 的枚举和 FindingKind 对得上，少一个模型就永远查不到那一类', () => {
     const kinds = reviewCanvasTool.parameters.properties!['kinds']!;
-    expect(kinds.items?.enum).toEqual(['isolated', 'duplicate', 'overlap', 'nearly_aligned']);
+    expect(kinds.items?.enum).toEqual([
+      'isolated',
+      'duplicate',
+      'overlap',
+      'hierarchy',
+      'nearly_aligned',
+    ]);
   });
 
   it('createReviewCanvasTool() 造出来的实例和默认那个行为一致', async () => {

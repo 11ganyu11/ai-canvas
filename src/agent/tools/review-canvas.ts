@@ -20,6 +20,7 @@ export const FINDING_KINDS: readonly FindingKind[] = [
   'isolated',
   'duplicate',
   'overlap',
+  'hierarchy',
   'nearly_aligned',
 ];
 

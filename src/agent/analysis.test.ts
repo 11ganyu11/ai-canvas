@@ -375,3 +375,60 @@ describe('常量', () => {
     expect(OVERLAP_RATIO).toBeLessThan(1);
   });
 });
+
+describe('体检 · 层级混乱（线从下往上指）', () => {
+  it('箭头朝上就报出来', () => {
+    const lower = shape('low', 0, 400);
+    const upper = shape('up', 0, 100);
+    const report = analyzeCanvas([lower, upper, conn('c', 'low', 'up')]);
+    const found = kindsOf(report.findings, 'hierarchy');
+    expect(found).toHaveLength(1);
+    expect(found[0]!.title).toContain('1 条线');
+    expect(found[0]!.detail).toContain('low → up');
+    expect(found[0]!.elementIds).toEqual(['low', 'up']);
+  });
+
+  it('从上往下指是正常的，不报', () => {
+    const upper = shape('up', 0, 100);
+    const lower = shape('low', 0, 400);
+    const report = analyzeCanvas([upper, lower, conn('c', 'up', 'low')]);
+    expect(kindsOf(report.findings, 'hierarchy')).toHaveLength(0);
+  });
+
+  it('横向为主的分支（思维导图）不报 —— 往左往右都是正常长法', () => {
+    const parent = shape('p', 400, 300);
+    const child = shape('k', 800, 200);
+    const report = analyzeCanvas([parent, child, conn('c', 'p', 'k')]);
+    expect(kindsOf(report.findings, 'hierarchy')).toHaveLength(0);
+  });
+
+  it('同一行上下差不到 24px 不算「朝上」', () => {
+    const a = shape('a', 0, 400);
+    const b = shape('b', 0, 400 - 16);
+    const report = analyzeCanvas([a, b, conn('c', 'a', 'b')]);
+    expect(kindsOf(report.findings, 'hierarchy')).toHaveLength(0);
+  });
+
+  it('无箭头的线不谈方向 —— 「只是关联」本来就没有上下之分', () => {
+    const lower = shape('low', 0, 400);
+    const upper = shape('up', 0, 100);
+    const association: ConnectorElement = { ...conn('c', 'low', 'up'), style: { arrowEnd: false } };
+    const report = analyzeCanvas([lower, upper, association]);
+    expect(kindsOf(report.findings, 'hierarchy')).toHaveLength(0);
+  });
+
+  it('好几条朝上时合成一条结论，不刷屏', () => {
+    const els: CanvasElement[] = [
+      shape('a', 0, 400),
+      shape('b', 0, 100),
+      shape('c2', 400, 500),
+      shape('d', 400, 200),
+      conn('c1', 'a', 'b'),
+      conn('c9', 'c2', 'd'),
+    ];
+    const found = kindsOf(analyzeCanvas(els).findings, 'hierarchy');
+    expect(found).toHaveLength(1);
+    expect(found[0]!.title).toContain('2 条线');
+    expect(found[0]!.elementIds).toEqual(['a', 'b', 'c2', 'd']);
+  });
+});
