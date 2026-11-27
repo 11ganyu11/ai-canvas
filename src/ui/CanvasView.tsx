@@ -221,12 +221,25 @@ export function CanvasView({
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
   const [resize, setResize] = useState<ResizeState | null>(null);
   const [editing, setEditing] = useState<ElementId | null>(null);
+  // 连线标签的编辑框走**屏幕坐标**的普通 input（不用 foreignObject：
+  // 那里面 autoFocus 不生效、React 的 onBlur/onKeyDown 也挂不上）。
+  const [labelEdit, setLabelEdit] = useState<{ id: ElementId; left: number; top: number } | null>(null);
 
   // 菜单递进来的「编辑文字」。连线没有可编辑的文字，所以这里挡一道。
   useEffect(() => {
     if (editTarget === null || editTarget === undefined) return;
     const target = store.getElement(editTarget);
-    if (target !== undefined && isGeometric(target)) setEditing(editTarget);
+    if (target !== undefined && isGeometric(target)) {
+      setEditing(editTarget);
+    } else if (target !== undefined && isConnector(target)) {
+      // 右键「编辑文字」点的是连线：落在它的包围盒中心（标签一般就在附近）。
+      const box = getElementBounds(target, lookup);
+      setLabelEdit({
+        id: target.id,
+        left: (box.x + box.width / 2 - viewport.x) * viewport.zoom,
+        top: (box.y + box.height / 2 - viewport.y) * viewport.zoom,
+      });
+    }
     onEditStarted?.();
   }, [editTarget, store, onEditStarted]);
 
@@ -782,7 +795,11 @@ export function CanvasView({
                     // 连线上的字也能改：之前只有元素能双击，标签是「看得见改不了」。
                     if (mode !== 'select') return;
                     event.stopPropagation();
-                    setEditing(connector.id);
+                    setLabelEdit({
+                      id: connector.id,
+                      left: (label.x - viewport.x) * viewport.zoom,
+                      top: (label.y - viewport.y) * viewport.zoom,
+                    });
                   }}
                   onContextMenu={(event) => {
                     event.stopPropagation();
@@ -811,39 +828,6 @@ export function CanvasView({
                     connector.style?.arrowStart === true ? 'url(#cv-arrow-start)' : undefined
                   }
                 />
-                {editing === connector.id && (
-                  <foreignObject
-                    x={label.x - 70}
-                    y={label.y - 18}
-                    width={140}
-                    height={36}
-                    className="cv-label-editor"
-                  >
-                    <input
-                      className="cv-label-input"
-                      // foreignObject 里的 input 有两个坑：autoFocus 不生效；
-                      // React 的 onBlur/onKeyDown 也挂不上（SVG 子树的合成事件
-                      // 不可靠）。所以焦点和监听都用原生 API 直接挂。
-                      ref={(node) => {
-                        if (node === null || node.dataset.wired === '1') return;
-                        node.dataset.wired = '1';
-                        node.value = connector.label;
-                        node.focus();
-                        node.select();
-                        node.addEventListener('focusout', () => {
-                          setEditing(null);
-                          commitText(connector, node.value);
-                        });
-                        node.addEventListener('keydown', (event) => {
-                          if (event.key === 'Enter') node.blur();
-                          if (event.key === 'Escape') { setEditing(null); }
-                        });
-                      }}
-                      placeholder="写点什么"
-                      aria-label="连线上的文字"
-                    />
-                  </foreignObject>
-                )}
                 {connector.label !== '' && (
                   // 标签是普通 <text> 放在线的侧方，不是 textPath。
                   // 排在线上的话文字会跟着线的方向躺倒，而且线正好从字中间穿过去。
@@ -1004,6 +988,33 @@ export function CanvasView({
           />
         );
       })}
+      {labelEdit !== null && (() => {
+        const target = doc.elements.find((el) => el.id === labelEdit.id);
+        if (target === undefined || !isConnector(target)) return null;
+        return (
+          <input
+            className="cv-label-float"
+            style={{ left: labelEdit.left, top: labelEdit.top }}
+            placeholder="写点什么"
+            aria-label="连线上的文字"
+            ref={(node) => {
+              if (node === null || node.dataset.wired === '1') return;
+              node.dataset.wired = '1';
+              node.value = target.label;
+              node.focus();
+              node.select();
+              node.addEventListener('focusout', () => {
+                setLabelEdit(null);
+                commitText(target, node.value);
+              });
+              node.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter') node.blur();
+                if (event.key === 'Escape') setLabelEdit(null);
+              });
+            }}
+          />
+        );
+      })()}
       {handleStyle !== null && resizeTarget !== undefined && (
         <div className="cv-resize" style={handleStyle}>
           {RESIZE_HANDLES.map((handle) => (
