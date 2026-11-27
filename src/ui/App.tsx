@@ -3,6 +3,7 @@ import { createCanvasStore } from '../canvas/store';
 import { actorIdFor, loadActorName, saveActorName } from './identity';
 import { buildMenu, clampMenuPosition, selectionAfterContextMenu, type MenuItem } from './context-menu';
 import { duplicateSpecs, reorderZ, zSpecs } from '../canvas/element-ops';
+import { recenterAnchors } from '../canvas/tidy';
 import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/viewport';
 import { findFreeSpot } from '../canvas/placement';
 import { edgeAnchors } from '../canvas/connector-path';
@@ -362,6 +363,13 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
       case 'delete':
         if (ids.length > 0) store.deleteElements(ids, 'user');
         break;
+      case 'center-line': {
+        const anchors = recenterAnchors(store.listElements(), ids);
+        if (anchors.length === 0) { setFileNote('选中的连线已经不在了。'); break; }
+        store.updateElements(anchors.map((a) => ({ id: a.id, patch: { from: a.from, to: a.to } })), 'user');
+        setFileNote(`置中了 ${anchors.length} 条连线。`);
+        break;
+      }
       case 'select-all':
         store.setSelection(store.listElements().map((el) => el.id));
         break;

@@ -62,8 +62,8 @@ describe('右键点哪儿 · 先决定「这次操作的是谁」', () => {
 describe('菜单里有什么 · 按选中状态给', () => {
   it('单选一个图形：文字/复制/删除/置顶/置底/连线/全选/撤销 都在', () => {
     const menu = buildMenu({ targets: [shape('s1')], elementCount: 3, canUndo: true });
-    expect(ids(menu)).toEqual(['edit-text', 'connect', 'duplicate', 'bring-front', 'send-back', 'delete', 'select-all', 'undo']);
-    expect(menu.every((item) => !item.disabled)).toBe(true);
+    expect(ids(menu)).toEqual(['edit-text', 'connect', 'duplicate', 'bring-front', 'send-back', 'delete', 'center-line', 'select-all', 'undo']);
+    expect(menu.filter((item) => item.id !== 'center-line').every((item) => !item.disabled)).toBe(true);
   });
 
   it('一个都没选：要选中才能用的都变灰，而且说清为什么', () => {

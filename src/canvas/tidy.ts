@@ -297,23 +297,47 @@ function layeredLayout(
 }
 
 /**
- * 两个框之间该从哪条边出、进哪条边。
+ * 目标框上「朝着对方」的那条边。
  *
- * 不用 `edgeAnchors`：它按「哪条边最近」挑，一个框上挂三根线时常常三条
- * 都选同一条边，端点挤在一个点上——整理完看着像三条线穿过一个针眼。
- * 这里按**方向的主轴**决定（竖向为主就走上下、横向为主就走左右），
- * 竖着往下连的从底边出、往上连的从顶边出，自然就散开了。
+ * 不按「主轴」猜：两个框斜着相对时主轴会挑一条不朝向对方的边，
+ * 线绕过去、最后一段从框里往外走，箭头就朝反了。
+ * 这里把「框心 → 对方框心」这条射线和边框求交，交点落在哪条边就是哪条边，
+ * 于是最后一段一定是从外侧垂直扎进去，方向由几何保证。
  */
+function sideFacing(
+  box: { x: number; y: number; width: number; height: number },
+  other: { x: number; y: number; width: number; height: number },
+): 'top' | 'bottom' | 'left' | 'right' {
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const vx = other.x + other.width / 2 - cx;
+  const vy = other.y + other.height / 2 - cy;
+  if (vx === 0 && vy === 0) return 'bottom';
+  const halfW = Math.max(1, box.width / 2);
+  const halfH = Math.max(1, box.height / 2);
+  // 沿着方向走，先撞到哪条边就停在哪条边
+  const tx = vx === 0 ? Number.POSITIVE_INFINITY : halfW / Math.abs(vx);
+  const ty = vy === 0 ? Number.POSITIVE_INFINITY : halfH / Math.abs(vy);
+  if (tx < ty) return vx >= 0 ? 'right' : 'left';
+  return vy >= 0 ? 'bottom' : 'top';
+}
+
 function facingSides(
   fromBox: { x: number; y: number; width: number; height: number },
   toBox: { x: number; y: number; width: number; height: number },
 ): { from: 'top' | 'bottom' | 'left' | 'right'; to: 'top' | 'bottom' | 'left' | 'right' } {
-  const dx = toBox.x + toBox.width / 2 - (fromBox.x + fromBox.width / 2);
-  const dy = toBox.y + toBox.height / 2 - (fromBox.y + fromBox.height / 2);
-  if (Math.abs(dy) >= Math.abs(dx)) {
-    return dy >= 0 ? { from: 'bottom', to: 'top' } : { from: 'top', to: 'bottom' };
-  }
-  return dx >= 0 ? { from: 'right', to: 'left' } : { from: 'left', to: 'right' };
+  return { from: sideFacing(fromBox, toBox), to: sideFacing(toBox, fromBox) };
+}
+
+/** 选中若干条连线，把它们重新「置中」到当前落点最正的位置（给「线段置中」用）。 */
+export function recenterAnchors(
+  elements: readonly CanvasElement[],
+  ids: readonly ElementId[],
+): TidyAnchor[] {
+  const wanted = new Set(ids);
+  const at = new Map<ElementId, { x: number; y: number }>();
+  for (const el of elements) if (isGeometric(el)) at.set(el.id, { x: el.x, y: el.y });
+  return connectorAnchors(elements, at).filter((anchor) => wanted.has(anchor.id));
 }
 
 export function connectorAnchors(

@@ -1,4 +1,4 @@
-import { isGeometric, type CanvasElement, type ElementId } from '../types/canvas';
+import { isConnector, isGeometric, type CanvasElement, type ElementId } from '../types/canvas';
 import type { Point, Size } from '../canvas/viewport';
 
 /**
@@ -15,6 +15,7 @@ export type MenuActionId =
   | 'bring-front'
   | 'send-back'
   | 'delete'
+  | 'center-line'
   | 'select-all'
   | 'undo';
 
@@ -102,6 +103,7 @@ export function buildMenu(context: MenuContext): MenuItem[] {
   const only = context.targets.length === 1 ? context.targets[0] : undefined;
   const single = only !== undefined && isGeometric(only);
   const has = context.targets.length > 0;
+  const hasLine = context.targets.some((el) => isConnector(el));
   const emptyHint = has ? undefined : '先选中元素';
 
   return [
@@ -141,6 +143,12 @@ export function buildMenu(context: MenuContext): MenuItem[] {
       danger: true,
       disabled: !has,
       hint: emptyHint,
+    },
+    {
+      id: 'center-line',
+      label: '线段置中',
+      disabled: !hasLine,
+      ...(hasLine ? {} : { hint: '先选中一条连线' }),
     },
     {
       id: 'select-all',
