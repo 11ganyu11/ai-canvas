@@ -22,6 +22,7 @@ import {
   endpointPoint,
   isConnector,
   isGeometric,
+  type AnchorSide,
   type CanvasElement,
   type CanvasStoreApi,
   type ConnectorElement,
@@ -118,6 +119,9 @@ interface PanState {
   originX: number;
   originY: number;
 }
+
+/** 连线标签的默认字号。样式条里改过就按元素自己的来。 */
+const CONNECTOR_LABEL_FONT_SIZE = 13;
 
 interface ResizeState {
   id: ElementId;
@@ -737,23 +741,33 @@ export function CanvasView({
             const dragging = (id: ElementId): boolean =>
               drag !== null && drag.group.some((item) => item.id === id);
             const shift = { x: drag === null ? 0 : drag.dx + drag.snapDx, y: drag === null ? 0 : drag.dy + drag.snapDy };
-            // 改大小时元素只是「预览变大」，端点还按 store 里的旧盒子算，
-            // 于是线留在原地、等松手才跳过去。这里把正在改的那个元素的
-            // 预览位移补上（盒子中心挪了多少，端点就挪多少）。
-            const resizeShift = (id: ElementId | null): { x: number; y: number } => {
+            // 改大小时元素只是「预览变大」，端点还按 store 里的旧盒子算。
+            // **不能按中心位移补**：拖右边把手时中心只挪一半，右边缘却挪满，
+            // 于是拖动过程中线慢慢偏离、松手才「啪」地跳到位。
+            // 正确做法是看端点挂在哪条边，就把**那条边**的位移补上。
+            const resizeShift = (id: ElementId | null, side: AnchorSide | undefined): { x: number; y: number } => {
               if (id === null || resize === null || resize.id !== id) return { x: 0, y: 0 };
               const before = resize.startBounds;
               const now = resize.box;
-              return {
-                x: now.x + now.width / 2 - (before.x + before.width / 2),
-                y: now.y + now.height / 2 - (before.y + before.height / 2),
-              };
+              const dx =
+                side !== undefined && side.includes('e')
+                  ? now.x + now.width - (before.x + before.width)
+                  : side !== undefined && side.includes('w')
+                    ? now.x - before.x
+                    : 0;
+              const dy =
+                side !== undefined && side.includes('s')
+                  ? now.y + now.height - (before.y + before.height)
+                  : side !== undefined && side.includes('n')
+                    ? now.y - before.y
+                    : 0;
+              return { x: dx, y: dy };
             };
             const fromId = connector.from.kind === 'element' ? connector.from.elementId : null;
             const toId = connector.to.kind === 'element' ? connector.to.elementId : null;
             const fromDelta =
-              fromId !== null && dragging(fromId) ? shift : resizeShift(fromId);
-            const toDelta = toId !== null && dragging(toId) ? shift : resizeShift(toId);
+              fromId !== null && dragging(fromId) ? shift : resizeShift(fromId, sides?.fromSide);
+            const toDelta = toId !== null && dragging(toId) ? shift : resizeShift(toId, sides?.toSide);
             const fromLifted = { x: from.x + fromDelta.x, y: from.y + fromDelta.y };
             const toLifted = { x: to.x + toDelta.x, y: to.y + toDelta.y };
             const d = connectorPath(fromLifted, toLifted, connector.routing as ConnectorRouting, {
@@ -844,6 +858,8 @@ export function CanvasView({
                   // 排在线上的话文字会跟着线的方向躺倒，而且线正好从字中间穿过去。
                   <text
                     className="cv-connector-label"
+                    // 连线标签的字号也归样式条管（用户要求能改）。
+                    fontSize={connector.style?.fontSize ?? CONNECTOR_LABEL_FONT_SIZE}
                     x={label.x}
                     y={label.y}
                     textAnchor="middle"

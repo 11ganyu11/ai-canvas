@@ -191,6 +191,8 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   ]);
   const firstPaint = paintTargets[0]?.style;
   const connectorWidth = connectorTargets[0]?.style?.strokeWidth ?? 1;
+  /** 连线标签的字号（没设过就用默认 13），样式条上显示哪个看选中的是什么。 */
+  const currentFontSize = textTargets.length > 0 ? textStyle.fontSize : (connectorTargets[0]?.style?.fontSize ?? 13);
   function cycleArrow(): void {
     if (connectorTargets.length === 0) return;
     const next = nextArrowMode(arrowMode);
@@ -219,6 +221,14 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   }
 
   function applyTextStyle(style: ElementStyle): void {
+    // 连线也能改字号 —— 它没有「盒子」要撑，只需要把 fontSize 写进 style。
+    // 颜色和加粗对连线标签没意义，所以只放行字号。
+    if (style.fontSize !== undefined && connectorTargets.length > 0) {
+      store.updateElements(
+        connectorTargets.map((el) => ({ id: el.id, patch: { style: { ...el.style, fontSize: style.fontSize } } })),
+        'user',
+      );
+    }
     if (textTargets.length === 0) return;
     // 改字号之后纯文本元素要跟着长高 —— 否则字撑破了它自己的盒子，
     // 选中的时候就能看见字贴着选区边。图形不改尺寸（那是排版意图）。
@@ -1058,26 +1068,26 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
               <span className="tsb-label">
                 {textTargets.length > 0 ? '文字' : '连线'}
               </span>
-              {textTargets.length > 0 && (
+              {(textTargets.length > 0 || connectorTargets.length > 0) && (
                 <>
               <button
                 type="button"
                 className="tsb-step"
                 title="字小一点"
                 aria-label="字小一点"
-                onClick={() => applyTextStyle({ fontSize: stepFontSize(textStyle.fontSize, -1) })}
+                onClick={() => applyTextStyle({ fontSize: stepFontSize(currentFontSize, -1) })}
               >
                 −
               </button>
               <span className="tsb-size" title="当前字号（px）">
-                {textStyle.fontSize}
+                {currentFontSize}
               </span>
               <button
                 type="button"
                 className="tsb-step"
                 title="字大一点"
                 aria-label="字大一点"
-                onClick={() => applyTextStyle({ fontSize: stepFontSize(textStyle.fontSize, 1) })}
+                onClick={() => applyTextStyle({ fontSize: stepFontSize(currentFontSize, 1) })}
               >
                 +
               </button>
