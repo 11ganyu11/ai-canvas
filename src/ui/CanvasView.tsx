@@ -737,14 +737,25 @@ export function CanvasView({
             const dragging = (id: ElementId): boolean =>
               drag !== null && drag.group.some((item) => item.id === id);
             const shift = { x: drag === null ? 0 : drag.dx + drag.snapDx, y: drag === null ? 0 : drag.dy + drag.snapDy };
+            // 改大小时元素只是「预览变大」，端点还按 store 里的旧盒子算，
+            // 于是线留在原地、等松手才跳过去。这里把正在改的那个元素的
+            // 预览位移补上（盒子中心挪了多少，端点就挪多少）。
+            const resizeShift = (id: ElementId | null): { x: number; y: number } => {
+              if (id === null || resize === null || resize.id !== id) return { x: 0, y: 0 };
+              const before = resize.startBounds;
+              const now = resize.box;
+              return {
+                x: now.x + now.width / 2 - (before.x + before.width / 2),
+                y: now.y + now.height / 2 - (before.y + before.height / 2),
+              };
+            };
             const fromId = connector.from.kind === 'element' ? connector.from.elementId : null;
             const toId = connector.to.kind === 'element' ? connector.to.elementId : null;
-            const fromLifted =
-              fromId !== null && dragging(fromId)
-                ? { x: from.x + shift.x, y: from.y + shift.y }
-                : from;
-            const toLifted =
-              toId !== null && dragging(toId) ? { x: to.x + shift.x, y: to.y + shift.y } : to;
+            const fromDelta =
+              fromId !== null && dragging(fromId) ? shift : resizeShift(fromId);
+            const toDelta = toId !== null && dragging(toId) ? shift : resizeShift(toId);
+            const fromLifted = { x: from.x + fromDelta.x, y: from.y + fromDelta.y };
+            const toLifted = { x: to.x + toDelta.x, y: to.y + toDelta.y };
             const d = connectorPath(fromLifted, toLifted, connector.routing as ConnectorRouting, {
               ...(sides === undefined ? {} : { fromSide: sides.fromSide, toSide: sides.toSide }),
             });
