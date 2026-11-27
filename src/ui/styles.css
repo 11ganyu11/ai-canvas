@@ -844,41 +844,50 @@ button.ghost:hover:not(:disabled) {
   background: var(--surface-2);
 }
 
-.suggest-head {
+/* 「试试这几句」这一行只说「这是什么」，控件单独一行 —— 挤在一起时
+   标签会被按钮压成两行，看着像排版坏了。 */
+.suggest-label {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  align-items: baseline;
   gap: 8px;
-  margin-bottom: 2px;
-}
-
-.suggest-head .muted {
   margin: 0;
-  flex: 1 1 auto;
-  min-width: 0;
+  color: var(--ink-2);
+  font-size: 11.5px;
 }
 
-/* 「换一批」要小、要轻 —— 它是给建议卡配的，不该和下面的建议句子抢注意力。 */
+.suggest-source {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+/* 「换一批」自己占一行、整行宽 —— 它是这张卡的动作，不是一个标签。 */
 .suggest-refresh {
-  /* 别让它在窄侧栏里被挤成一列字 —— 「换一批」竖排看着像坏了。 */
-  flex: 0 0 auto;
-  white-space: nowrap;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-pill);
-  background: var(--surface);
+  justify-content: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  width: 100%;
+  margin-top: 4px;
+  padding: 5px 8px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-md);
+  background: transparent;
   color: var(--ink-2);
   font: inherit;
   font-size: 11.5px;
   cursor: pointer;
 }
 
-.suggest-refresh:hover {
+.suggest-refresh:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.suggest-refresh:disabled {
+  cursor: progress;
+  opacity: 0.7;
 }
 
 .suggest-refresh svg {

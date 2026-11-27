@@ -4,6 +4,7 @@ import { createContextBuilder } from '../agent/context/builder';
 import { hiddenStepCount, summarizeRun, traceHeadline, traceSteps } from './trace';
 import { suggestFollowUps, toolNamesOf } from './follow-ups';
 import { factsFrom, pickSuggestions } from './suggestions';
+import { requestSuggestions, type SuggestionSource } from './ai-suggestions';
 import { describePatch, type AgentEvent, type ContextBuilder, type ApprovalDecision, type ExecutionMode, type PendingAction, type PlanStep, type ToolCallView, type ToolResult } from '../agent/protocol';
 import { createAgentSession, type AgentSession } from '../agent/session';
 import { createDefaultToolRegistry } from '../agent/tools/index';
@@ -211,6 +212,13 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
    * 而 React 重渲染不会换（种子存在 state 里，不是每次 render 现算）。
    */
   const [suggestSeed, setSuggestSeed] = useState(() => Math.floor(Date.now() / 1000) % 100000);
+  /** 当前显示的那几句。先用本地池子填上，AI 的回来了再替换。 */
+  const [suggestions, setSuggestions] = useState<readonly string[]>([]);
+  const [suggestSource, setSuggestSource] = useState<SuggestionSource>('local');
+  const [suggestLoading, setSuggestLoading] = useState(false);
+  const suggestAbort = useRef<AbortController | null>(null);
+  /** 上一次实际显示过的几句 —— 让模型换角度，别把同一件事换个说法。 */
+  const lastSuggestionsRef = useRef<readonly string[]>([]);
   useEffect(() => {
     const node = chatLogRef.current;
     if (node === null) return;
@@ -327,18 +335,62 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
   // 后者是撤销栈，点一次撤销那条记录就没了。
   const log = store.getLog();
 
-  // 建议跟着「画布现在什么样」和「这次打开的种子」变：空画布不劝你去整理，
-  // 有重复内容就一定提「合并」，没历史就不提「总结历史」。
-  const suggestions = pickSuggestions(
-    factsFrom({
-      seed: suggestSeed,
-      elements: store.listElements(),
-      connectorCount: store.listElements().filter(isConnector).length,
-      findingKinds: [...new Set(analyzeCanvas(store.listElements()).findings.map((finding) => finding.kind))],
+  /** 把画布现状翻成「建议需要的事实」。弹窗、按钮、AI 请求都用这一份。 */
+  function suggestionFactsNow(seed: number) {
+    const list = store.listElements();
+    return factsFrom({
+      seed,
+      elements: list,
+      connectorCount: list.filter(isConnector).length,
+      findingKinds: [...new Set(analyzeCanvas(list).findings.map((finding) => finding.kind))],
       historyCount: log.length,
       selectionCount: store.getSelection().length,
-    }),
-  );
+    });
+  }
+
+  /**
+   * 换一批：**先立刻换成本地挑的**，再等 AI 现写（回到了就替换）。
+   *
+   * 为什么不等 AI 再显示：等两秒才出现建议，比立刻给一组略旧的建议糟得多。
+   */
+  function refreshSuggestions(): void {
+    const nextSeed = suggestSeed + 1 + (Math.floor(Date.now() / 1000) % 97);
+    setSuggestSeed(nextSeed);
+    const nextFacts = suggestionFactsNow(nextSeed);
+    setSuggestions(pickSuggestions(nextFacts));
+    setSuggestSource('local');
+
+    suggestAbort.current?.abort();
+    const controller = new AbortController();
+    suggestAbort.current = controller;
+    setSuggestLoading(true);
+    const avoid = lastSuggestionsRef.current;
+    void requestSuggestions({
+      config: configRef.current,
+      facts: {
+        ...nextFacts,
+        title: store.getDoc().title,
+        recent: log.slice(-3).map((patch) => patch.summary),
+        ...(avoid.length === 0 ? {} : { avoid }),
+      },
+      signal: controller.signal,
+    }).then((result) => {
+      // 已经换过一批了，这次的结果作废
+      if (controller.signal.aborted) return;
+      setSuggestions(result.items);
+      setSuggestSource(result.source);
+      lastSuggestionsRef.current = result.items;
+      setSuggestLoading(false);
+    });
+  }
+
+  // 打开就更新一次：本地先上，AI 的随后到
+  useEffect(() => {
+    refreshSuggestions();
+    return () => suggestAbort.current?.abort();
+    // 只在挂载时跑一次 —— 之后的更新靠「换一批」和发送消息
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /**
    * 这一轮干完之后给几个「接下来可以做什么」。
@@ -459,18 +511,10 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
           // 每条提示单独一行并且能点。原来三个例子挤成一段用 / 分隔，
           // 在 320px 宽的侧栏里会断在词中间（「记得改密 / 码」）。
           <div className="suggest">
-            <div className="suggest-head">
-              <p className="muted">试试这几句：</p>
-              <button
-                type="button"
-                className="suggest-refresh"
-                onClick={() => setSuggestSeed((seed) => seed + 1 + (Math.floor(Date.now() / 1000) % 97))}
-                title="换一批 —— 每次刷新页面也都会不一样"
-              >
-                <RefreshIcon />
-                换一批
-              </button>
-            </div>
+            <p className="suggest-label">
+              试试这几句
+              <span className="suggest-source">{suggestSource === 'ai' ? 'AI 现想的' : '按画布现况挑的'}</span>
+            </p>
             {suggestions.map((text) => (
               <button
                 key={text}
@@ -481,6 +525,16 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
                 {text}
               </button>
             ))}
+            <button
+              type="button"
+              className="suggest-refresh"
+              onClick={refreshSuggestions}
+              disabled={suggestLoading}
+              title="换一批 —— 能联网就让 AI 重新想四句"
+            >
+              <RefreshIcon />
+              {suggestLoading ? '在想…' : '换一批'}
+            </button>
           </div>
         )}
 
