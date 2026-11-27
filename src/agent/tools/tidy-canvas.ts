@@ -51,7 +51,7 @@ const definition: ToolDefinition<Record<string, never>, TidyCanvasData> = {
   async execute(_args, ctx): Promise<ToolResult<TidyCanvasData>> {
     try {
       const plan = planTidy(ctx.canvas.listElements());
-      if (plan.moves.length === 0) {
+      if (plan.moves.length === 0 && plan.anchors.length === 0) {
         return ok(
           { moved: 0, groups: plan.clusters.length, labels: [] },
           null,
@@ -59,7 +59,10 @@ const definition: ToolDefinition<Record<string, never>, TidyCanvasData> = {
         );
       }
       const patch = ctx.canvas.updateElements(
-        plan.moves.map((move) => ({ id: move.id, patch: { x: move.x, y: move.y } })),
+        [
+          ...plan.moves.map((move) => ({ id: move.id, patch: { x: move.x, y: move.y } })),
+          ...plan.anchors.map((anchor) => ({ id: anchor.id, patch: { from: anchor.from, to: anchor.to } })),
+        ],
         'agent',
       );
       const labels = plan.clusters.slice(0, 4).map((cluster) => cluster.label);

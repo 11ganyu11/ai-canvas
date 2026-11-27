@@ -68,7 +68,7 @@ function applyMoves(elements: readonly CanvasElement[], moves: { id: string; x: 
 
 describe('planTidy · 分组', () => {
   it('空画布什么都不做', () => {
-    expect(planTidy([])).toEqual({ moves: [], clusters: [] });
+    expect(planTidy([])).toEqual({ moves: [], clusters: [], anchors: [] });
   });
 
   it('只有一个元素且已经在原点 —— 不用动', () => {
@@ -196,5 +196,52 @@ describe('planTidy · 常量', () => {
   it('相似度阈值不该低到「随便两句话都算像」', () => {
     expect(SIMILAR_RATIO).toBeGreaterThan(0.2);
     expect(SIMILAR_RATIO).toBeLessThan(0.6);
+  });
+});
+describe('planTidy · 有连线的图排成一列，顺序照旧', () => {
+  /** 整理之后这个元素会在哪：有 move 用 move，已经到位就用原位（不写空记录）。 */
+  const after = (plan: ReturnType<typeof planTidy>, el: { id: string; x: number; y: number }) => {
+    const move = plan.moves.find((item) => item.id === el.id);
+    return move === undefined ? { x: el.x, y: el.y } : { x: move.x, y: move.y };
+  };
+
+  it('一条链排成竖着的一列（同 x，y 递增）', () => {
+    const a = shape('a', 400, 100);
+    const b = shape('b', 120, 380);
+    const c = shape('c', 700, 640);
+    const plan = planTidy([a, b, c, connector('c1', 'a', 'b'), connector('c2', 'b', 'c')]);
+    const pa = after(plan, a);
+    const pb = after(plan, b);
+    const pc = after(plan, c);
+    expect(pa.x).toBe(pb.x);
+    expect(pb.x).toBe(pc.x);
+    expect(pa.y).toBeLessThan(pb.y);
+    expect(pb.y).toBeLessThan(pc.y);
+  });
+
+  it('顺序按现在的上下位置来，不按 z、也不按箭头', () => {
+    // 箭头的方向故意和上下位置相反：整理不该把它翻过来
+    const top = shape('top', 0, 20);
+    const bottom = shape('bottom', 0, 400);
+    const plan = planTidy([bottom, top, connector('c1', 'bottom', 'top')]);
+    expect(after(plan, top).y).toBeLessThan(after(plan, bottom).y);
+  });
+
+  it('宽度不一样的元素居中对齐', () => {
+    const wide = shape('wide', 50, 10);
+    wide.width = 300;
+    const narrow = shape('narrow', 400, 300);
+    const plan = planTidy([wide, narrow, connector('c1', 'wide', 'narrow')]);
+    const pw = after(plan, wide);
+    const pn = after(plan, narrow);
+    // 两者的中线对齐
+    expect(pw.x + 150).toBe(pn.x + 80);
+  });
+
+  it('没连线的便签墙还是按网格铺，不排成一列', () => {
+    const notes = [note('n1', 0, 0), note('n2', 300, 0), note('n3', 0, 300), note('n4', 300, 300)];
+    const plan = planTidy(notes);
+    const ys = new Set(plan.moves.map((move) => move.y));
+    expect(ys.size).toBeGreaterThan(1);
   });
 });

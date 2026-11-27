@@ -426,12 +426,17 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
    */
   function tidyCanvas(): void {
     const plan = planTidy(store.listElements());
-    if (plan.moves.length === 0) {
+    if (plan.moves.length === 0 && plan.anchors.length === 0) {
       setFileNote('已经很整齐了，没找到要挪的东西。');
       return;
     }
+    // 位置和连线的「从哪条边出」一起改，而且算同一条 patch：
+    // 只挪元素不挑边的话，原来横着连的线会绕一大圈穿过中间那几个框。
     store.updateElements(
-      plan.moves.map((move) => ({ id: move.id, patch: { x: move.x, y: move.y } })),
+      [
+        ...plan.moves.map((move) => ({ id: move.id, patch: { x: move.x, y: move.y } })),
+        ...plan.anchors.map((anchor) => ({ id: anchor.id, patch: { from: anchor.from, to: anchor.to } })),
+      ],
       'user',
     );
     const groups = plan.clusters.length;

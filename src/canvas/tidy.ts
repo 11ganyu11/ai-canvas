@@ -3,9 +3,11 @@ import {
   isConnector,
   isGeometric,
   type CanvasElement,
+  type ConnectorEndpoint,
   type ElementId,
   type GeometricElement,
 } from '../types/canvas';
+import { edgeAnchors } from './connector-path';
 
 /**
  * 一键整理：把画布上的内容**按关系分组**，组内排成整齐的网格，组与组之间拉开距离。
@@ -46,9 +48,12 @@ export interface TidyCluster {
   label: string;
 }
 
+export interface TidyAnchor { id: ElementId; from: ConnectorEndpoint; to: ConnectorEndpoint }
+
 export interface TidyPlan {
   moves: TidyMove[];
   clusters: TidyCluster[];
+  anchors: TidyAnchor[];
 }
 
 /** 中文按相邻两字切，英文按词切 —— 和检索引擎同一套切法，不另起一份。 */
@@ -124,7 +129,7 @@ export function planTidy(
   const columns = Math.max(1, Math.floor(options.columns ?? TIDY_COLUMNS));
 
   const shapes = elements.filter(isGeometric);
-  if (shapes.length === 0) return { moves: [], clusters: [] };
+  if (shapes.length === 0) return { moves: [], clusters: [], anchors: [] };
 
   // ---- 分组 ----
   const byId = new Map(shapes.map((el) => [el.id, el]));
@@ -204,9 +209,52 @@ export function planTidy(
 
   const moves: TidyMove[] = [];
   const clusters: TidyCluster[] = [];
+  const nextAt = new Map<ElementId, { x: number; y: number }>();
   let cursorY = originY;
 
   for (const cluster of rawClusters) {
+    const memberIds = new Set(cluster.map((el) => el.id));
+    const hasEdges = elements.some((el) => {
+      if (!isConnector(el)) return false;
+      const from = el.from.kind === 'element' ? el.from.elementId : null;
+      const to = el.to.kind === 'element' ? el.to.elementId : null;
+      return from !== null && to !== null && memberIds.has(from) && memberIds.has(to);
+    });
+
+    if (hasEdges) {
+      // 有连线的簇：**排成一列，保持现在的上下顺序**。
+      //
+      // 试过两种更聪明的办法，都不如这个：
+      // ① 三列网格（最初那版）—— 线从一个框斜穿到另一行的框，用户说
+      //    「按完一键整理，图反而更乱了」；
+      // ② 按箭头方向分层（第二版）—— 模型画的图里有回边（重试回路），
+      //    最长路径分层会退化，整条链被拆开、顺序还反了。
+      // 用户的图是他自己排出来的，顺序本身就是信息。整理该做的是
+      // 「按你现在的顺序排整齐、别挤在一起」，不是替他重画。
+      const members = [...cluster].sort((a, b) => {
+        const ba = bounds.get(a.id);
+        const bb = bounds.get(b.id);
+        const rowA = ba === undefined ? 0 : Math.round(ba.y / 10);
+        const rowB = bb === undefined ? 0 : Math.round(bb.y / 10);
+        if (rowA !== rowB) return rowA - rowB;
+        return (ba?.x ?? 0) - (bb?.x ?? 0);
+      });
+      const widest = Math.max(...members.map((el) => el.width));
+      const centerX = Math.round(originX + (cellW - widest) / 2);
+      members.forEach((el, index) => {
+        const x = Math.round(centerX + (widest - el.width) / 2);
+        const y = Math.round(cursorY + index * stepY);
+        nextAt.set(el.id, { x, y });
+        if (Math.abs(el.x - x) > 0.5 || Math.abs(el.y - y) > 0.5) {
+          moves.push({ id: el.id, x, y });
+        }
+      });
+      cursorY += members.length * stepY - gapY + clusterGap;
+      clusters.push({ ids: members.map((el) => el.id), label: describeCluster(members) });
+      continue;
+    }
+
+    // 没连线的簇：保持原来的三列网格（便签墙、散落的形状就该这么排）
     const members = [...cluster].sort((a, b) => {
       const ba = bounds.get(a.id);
       const bb = bounds.get(b.id);
@@ -222,6 +270,7 @@ export function planTidy(
       const row = Math.floor(index / cols);
       const x = Math.round(originX + col * stepX);
       const y = Math.round(cursorY + row * stepY);
+      nextAt.set(el.id, { x, y });
       if (Math.abs(el.x - x) > 0.5 || Math.abs(el.y - y) > 0.5) {
         moves.push({ id: el.id, x, y });
       }
@@ -233,7 +282,35 @@ export function planTidy(
     clusters.push({ ids: members.map((el) => el.id), label: describeCluster(members) });
   }
 
-  return { moves, clusters };
+  // ---- 连线也要重新挑边 ----
+  // 元素从横排变成竖排之后，原来「从右边出、进左边」的锚点会让线绕一个大圈，
+  // 穿过中间那几个框（实测 5 条线里有 5 条穿框）。按新位置重新挑边，
+  // 线就变成「从下边出、进上边」的短线。
+  const anchors: TidyAnchor[] = [];
+  const boxAt = (el: GeometricElement) => {
+    const at = nextAt.get(el.id) ?? { x: el.x, y: el.y };
+    return { x: at.x, y: at.y, width: el.width, height: el.height };
+  };
+  for (const el of elements) {
+    if (!isConnector(el)) continue;
+    const fromId = el.from.kind === 'element' ? el.from.elementId : null;
+    const toId = el.to.kind === 'element' ? el.to.elementId : null;
+    if (fromId === null || toId === null) continue;
+    const fromEl = byId.get(fromId);
+    const toEl = byId.get(toId);
+    if (fromEl === undefined || toEl === undefined) continue;
+    const sides = edgeAnchors(boxAt(fromEl), boxAt(toEl));
+    const changed = el.from.kind === 'element' && el.to.kind === 'element'
+      && (el.from.anchor === sides.from && el.to.anchor === sides.to);
+    if (changed) continue;
+    anchors.push({
+      id: el.id,
+      from: { kind: 'element', elementId: fromId, anchor: sides.from },
+      to: { kind: 'element', elementId: toId, anchor: sides.to },
+    });
+  }
+
+  return { moves, clusters, anchors };
 }
 
 function describeCluster(members: readonly CanvasElement[]): string {
