@@ -3,7 +3,9 @@ import { createCanvasStore } from '../canvas/store';
 import { actorIdFor, loadActorName, saveActorName } from './identity';
 import { buildMenu, clampMenuPosition, selectionAfterContextMenu, type MenuItem } from './context-menu';
 import { duplicateSpecs, reorderZ, zSpecs } from '../canvas/element-ops';
-import { planTidy } from '../canvas/tidy';
+import { connectorAnchors, planTidy, type TidyMove } from '../canvas/tidy';
+import { requestLayout } from './ai-layout';
+import { loadModelConfig } from './model-config';
 import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/viewport';
 import { findFreeSpot } from '../canvas/placement';
 import { edgeAnchors } from '../canvas/connector-path';
@@ -420,27 +422,58 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   }
 
   /**
-   * 一键整理：按关系分组 → 组内排成网格 → 组与组拉开距离。
+   * 一键整理：先让 AI 给每个元素一个新坐标（它懂图的结构），
+   * 拿不到再退回「按关系分组 → 组内成网格」的规则排版。
    * 整件事落成**一条** patch，按一次撤销就全回去 —— 这种「大动干戈」的功能
    * 必须能一步反悔，否则用户不敢按。
    */
-  function tidyCanvas(): void {
-    const plan = planTidy(store.listElements());
-    if (plan.moves.length === 0 && plan.anchors.length === 0) {
-      setFileNote('已经很整齐了，没找到要挪的东西。');
+  const [tidyBusy, setTidyBusy] = useState(false);
+
+  async function tidyCanvas(): Promise<void> {
+    // 先让 AI 排一版（它懂图的结构：谁该在谁下面、判断节点两个分支各往哪边）。
+    // 拿不到就退回脚本排版 —— 那一刻用户至少还能用，不是按一下没反应。
+    const elements = store.listElements();
+    if (elements.length === 0) {
+      setFileNote('画布是空的，没什么要整理的。');
       return;
     }
-    // 位置和连线的「从哪条边出」一起改，而且算同一条 patch：
-    // 只挪元素不挑边的话，原来横着连的线会绕一大圈穿过中间那几个框。
+    setTidyBusy(true);
+    let moves: TidyMove[] | null = null;
+    try {
+      moves = await requestLayout({ config: loadModelConfig(), elements });
+    } finally {
+      setTidyBusy(false);
+    }
+
+    if (moves === null) {
+      const plan = planTidy(elements);
+      if (plan.moves.length === 0 && plan.anchors.length === 0) {
+        setFileNote('已经很整齐了，没找到要挪的东西。');
+        return;
+      }
+      store.updateElements(
+        [
+          ...plan.moves.map((move) => ({ id: move.id, patch: { x: move.x, y: move.y } })),
+          ...plan.anchors.map((anchor) => ({ id: anchor.id, patch: { from: anchor.from, to: anchor.to, ...(anchor.routing === undefined ? {} : { routing: anchor.routing }) } })),
+        ],
+        'user',
+      );
+      setFileNote(`整理好了（用规则摆的）：${plan.moves.length} 个元素重新摆过，分成 ${plan.clusters.length} 组。按 Ctrl+Z 可以回去。`);
+      return;
+    }
+
+    // AI 只给了坐标，连线从哪条边出还得按新位置重挑一遍，
+    // 而且和位置一起算同一条 patch —— 否则线会先绕一圈再归位。
+    const at = new Map(moves.map((move) => [move.id, { x: move.x, y: move.y }]));
+    const anchors = connectorAnchors(elements, at);
     store.updateElements(
       [
-        ...plan.moves.map((move) => ({ id: move.id, patch: { x: move.x, y: move.y } })),
-        ...plan.anchors.map((anchor) => ({ id: anchor.id, patch: { from: anchor.from, to: anchor.to, ...(anchor.routing === undefined ? {} : { routing: anchor.routing }) } })),
+        ...moves.map((move) => ({ id: move.id, patch: { x: move.x, y: move.y } })),
+        ...anchors.map((anchor) => ({ id: anchor.id, patch: { from: anchor.from, to: anchor.to, ...(anchor.routing === undefined ? {} : { routing: anchor.routing }) } })),
       ],
       'user',
     );
-    const groups = plan.clusters.length;
-    setFileNote(`整理好了：${plan.moves.length} 个元素重新摆过，分成 ${groups} 组。按 Ctrl+Z 可以回去。`);
+    setFileNote(`整理好了（AI 排的版）：${moves.length} 个元素重新摆过。按 Ctrl+Z 可以回去。`);
   }
 
   function runExport(kind: 'png' | 'svg' | 'json'): void {
@@ -964,12 +997,12 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
           </button>
           <button
             type="button"
-            onClick={tidyCanvas}
-            disabled={store.listElements().length === 0}
-            title="把相关的东西摆到一起，不相关的分开（整张画布，不分选中）"
+            onClick={() => void tidyCanvas()}
+            disabled={store.listElements().length === 0 || tidyBusy}
+            title="让 AI 重新排一版（拿不到就退回规则排版）；整张画布，不分选中"
           >
             <TidyIcon />
-            一键整理
+            {tidyBusy ? 'AI 排版中…' : '一键整理'}
           </button>
           <button
             type="button"

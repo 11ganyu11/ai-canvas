@@ -296,6 +296,40 @@ function layeredLayout(
   return placed;
 }
 
+export function connectorAnchors(
+  elements: readonly CanvasElement[],
+  at: ReadonlyMap<ElementId, { x: number; y: number }>,
+): TidyAnchor[] {
+  const byId = new Map(elements.filter(isGeometric).map((el) => [el.id, el]));
+  const boxOf = (el: GeometricElement) => {
+    const pos = at.get(el.id) ?? { x: el.x, y: el.y };
+    return { x: pos.x, y: pos.y, width: el.width, height: el.height };
+  };
+  const anchors: TidyAnchor[] = [];
+  for (const el of elements) {
+    if (!isConnector(el)) continue;
+    const fromId = el.from.kind === 'element' ? el.from.elementId : null;
+    const toId = el.to.kind === 'element' ? el.to.elementId : null;
+    if (fromId === null || toId === null) continue;
+    const fromEl = byId.get(fromId);
+    const toEl = byId.get(toId);
+    if (fromEl === undefined || toEl === undefined) continue;
+    const fromBox = boxOf(fromEl);
+    const toBox = boxOf(toEl);
+    const sides =
+      toBox.y + toBox.height <= fromBox.y + 1
+        ? { from: 'left' as const, to: 'left' as const }
+        : edgeAnchors(fromBox, toBox);
+    anchors.push({
+      id: el.id,
+      from: { kind: 'element', elementId: fromId, anchor: sides.from },
+      to: { kind: 'element', elementId: toId, anchor: sides.to },
+      ...(el.routing === 'elbow' ? {} : { routing: 'elbow' as const }),
+    });
+  }
+  return anchors;
+}
+
 export function planTidy(
   elements: readonly CanvasElement[],
   options: TidyOptions = {},
