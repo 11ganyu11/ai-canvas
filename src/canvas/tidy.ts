@@ -119,6 +119,77 @@ function unionFind(ids: readonly ElementId[]): {
   return { find, union };
 }
 
+/**
+ * 按箭头方向分层，**回边不算数**。
+ *
+ * 为什么不能用「最长路径」直接算：流程图里常有回边（重试 → 回到上一步），
+ * 它在图上是个环，最长路径遇到环会一路加下去，最后整条链被拆散、顺序还反了。
+ * 所以先用深度优先找出一组「回边」丢掉，剩下的图是 DAG，再按最长路径分层。
+ * 回边本身照样画出来（它通常还要绕着画）。
+ */
+function layerGraph(
+  members: readonly GeometricElement[],
+  connectors: readonly CanvasElement[],
+): { layers: GeometricElement[][]; backEdges: Array<[ElementId, ElementId]> } {
+  const ids = new Set(members.map((el) => el.id));
+  const edges: Array<[ElementId, ElementId]> = [];
+  for (const el of connectors) {
+    if (!isConnector(el)) continue;
+    const from = el.from.kind === 'element' ? el.from.elementId : null;
+    const to = el.to.kind === 'element' ? el.to.elementId : null;
+    if (from === null || to === null || !ids.has(from) || !ids.has(to) || from === to) continue;
+    edges.push([from, to]);
+  }
+
+  // 深度优先标出回边（指向「还在栈里」的节点）
+  const outgoing = new Map<ElementId, ElementId[]>();
+  for (const [from, to] of edges) {
+    const bucket = outgoing.get(from);
+    if (bucket === undefined) outgoing.set(from, [to]);
+    else bucket.push(to);
+  }
+  const state = new Map<ElementId, 'visiting' | 'done'>();
+  const backEdges: Array<[ElementId, ElementId]> = [];
+  const walk = (id: ElementId): void => {
+    state.set(id, 'visiting');
+    for (const next of outgoing.get(id) ?? []) {
+      const seen = state.get(next);
+      if (seen === 'visiting') backEdges.push([id, next]);
+      else if (seen === undefined) walk(next);
+    }
+    state.set(id, 'done');
+  };
+  // 从「没有入边」的节点开始走，剩下的（纯环）也走一遍
+  const hasIncoming = new Set(edges.map(([, to]) => to));
+  for (const el of members) if (!hasIncoming.has(el.id)) walk(el.id);
+  for (const el of members) if (state.get(el.id) === undefined) walk(el.id);
+
+  const back = new Set(backEdges.map(([from, to]) => `${from}->${to}`));
+  const layerOf = new Map<ElementId, number>(members.map((el) => [el.id, 0]));
+  const dag = edges.filter(([from, to]) => !back.has(`${from}->${to}`));
+  for (let round = 0; round < members.length + 1; round += 1) {
+    let changed = false;
+    for (const [from, to] of dag) {
+      const next = (layerOf.get(from) ?? 0) + 1;
+      if (next > (layerOf.get(to) ?? 0) && next < members.length) {
+        layerOf.set(to, next);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+
+  const layers: GeometricElement[][] = [];
+  for (const el of members) {
+    const index = layerOf.get(el.id) ?? 0;
+    const bucket = layers[index];
+    if (bucket === undefined) layers[index] = [el];
+    else bucket.push(el);
+  }
+  for (const bucket of layers) bucket?.sort((a, b) => a.z - b.z);
+  return { layers: layers.filter((bucket): bucket is GeometricElement[] => bucket !== undefined), backEdges };
+}
+
 export function planTidy(
   elements: readonly CanvasElement[],
   options: TidyOptions = {},
@@ -222,35 +293,23 @@ export function planTidy(
     });
 
     if (hasEdges) {
-      // 有连线的簇：**排成一列，保持现在的上下顺序**。
-      //
-      // 试过两种更聪明的办法，都不如这个：
-      // ① 三列网格（最初那版）—— 线从一个框斜穿到另一行的框，用户说
-      //    「按完一键整理，图反而更乱了」；
-      // ② 按箭头方向分层（第二版）—— 模型画的图里有回边（重试回路），
-      //    最长路径分层会退化，整条链被拆开、顺序还反了。
-      // 用户的图是他自己排出来的，顺序本身就是信息。整理该做的是
-      // 「按你现在的顺序排整齐、别挤在一起」，不是替他重画。
-      const members = [...cluster].sort((a, b) => {
-        const ba = bounds.get(a.id);
-        const bb = bounds.get(b.id);
-        const rowA = ba === undefined ? 0 : Math.round(ba.y / 10);
-        const rowB = bb === undefined ? 0 : Math.round(bb.y / 10);
-        if (rowA !== rowB) return rowA - rowB;
-        return (ba?.x ?? 0) - (bb?.x ?? 0);
+      // 有连线的簇：顺着箭头一层一层往下排，**同层的横向排开**。
+      // 回边（重试回路）不参与分层，否则环会把整条链拆散、顺序还反了。
+      const { layers } = layerGraph(cluster, elements);
+      const widest = Math.max(...layers.map((layer) => layer.length));
+      layers.forEach((layer, depth) => {
+        const offset = Math.round(((widest - layer.length) / 2) * stepX);
+        layer.forEach((el, index) => {
+          const x = Math.round(originX + offset + index * stepX + (cellW - el.width) / 2);
+          const y = Math.round(cursorY + depth * stepY);
+          nextAt.set(el.id, { x, y });
+          if (Math.abs(el.x - x) > 0.5 || Math.abs(el.y - y) > 0.5) {
+            moves.push({ id: el.id, x, y });
+          }
+        });
       });
-      const widest = Math.max(...members.map((el) => el.width));
-      const centerX = Math.round(originX + (cellW - widest) / 2);
-      members.forEach((el, index) => {
-        const x = Math.round(centerX + (widest - el.width) / 2);
-        const y = Math.round(cursorY + index * stepY);
-        nextAt.set(el.id, { x, y });
-        if (Math.abs(el.x - x) > 0.5 || Math.abs(el.y - y) > 0.5) {
-          moves.push({ id: el.id, x, y });
-        }
-      });
-      cursorY += members.length * stepY - gapY + clusterGap;
-      clusters.push({ ids: members.map((el) => el.id), label: describeCluster(members) });
+      cursorY += layers.length * stepY - gapY + clusterGap;
+      clusters.push({ ids: cluster.map((el) => el.id), label: describeCluster(cluster) });
       continue;
     }
 

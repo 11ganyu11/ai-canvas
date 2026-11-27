@@ -219,12 +219,29 @@ describe('planTidy · 有连线的图排成一列，顺序照旧', () => {
     expect(pb.y).toBeLessThan(pc.y);
   });
 
-  it('顺序按现在的上下位置来，不按 z、也不按箭头', () => {
-    // 箭头的方向故意和上下位置相反：整理不该把它翻过来
-    const top = shape('top', 0, 20);
-    const bottom = shape('bottom', 0, 400);
-    const plan = planTidy([bottom, top, connector('c1', 'bottom', 'top')]);
-    expect(after(plan, top).y).toBeLessThan(after(plan, bottom).y);
+  it('箭头的方向决定上下：被指向的那个排在下面', () => {
+    const first = shape('first', 0, 400);
+    const second = shape('second', 0, 20);
+    const plan = planTidy([first, second, connector('c1', 'first', 'second')]);
+    expect(after(plan, second).y).toBeGreaterThan(after(plan, first).y);
+  });
+
+  it('分叉的同一层横向排开，不是全塞进一列', () => {
+    const root = shape('r', 0, 0);
+    const left = shape('l', 400, 500);
+    const right = shape('x', 800, 30);
+    const plan = planTidy([root, left, right, connector('c1', 'r', 'l'), connector('c2', 'r', 'x')]);
+    expect(after(plan, left).y).toBe(after(plan, right).y);
+    expect(after(plan, left).x).not.toBe(after(plan, right).x);
+  });
+
+  it('有回边（重试回路）时不会把整条链翻过来', () => {
+    const a = shape('a', 300, 500);
+    const b = shape('b', 300, 40);
+    const c = shape('c', 300, 900);
+    const plan = planTidy([a, b, c, connector('c1', 'a', 'b'), connector('c2', 'b', 'c'), connector('c3', 'c', 'a')]);
+    expect(after(plan, a).y).toBeLessThan(after(plan, b).y);
+    expect(after(plan, b).y).toBeLessThan(after(plan, c).y);
   });
 
   it('宽度不一样的元素居中对齐', () => {
