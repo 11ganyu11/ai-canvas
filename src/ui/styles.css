@@ -2380,3 +2380,16 @@ button.ghost:hover:not(:disabled) {
   text-align: center;
 }
 .cv-label-input:focus { outline: 2px solid var(--accent-soft, #c7d2fe); outline-offset: 1px; }
+
+/* 画布左下角那句提示：双击空白处会选中它（浏览器把提示当正文去选词），
+   看起来像「双击选中了左下角的内容」。提示不是内容，不参与选中和命中也对。 */
+.canvas-hint,
+.cv-hint,
+.chat-hint {
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+.cv-viewport { user-select: none; -webkit-user-select: none; }
+.cv-el-text[contenteditable='true'],
+.cv-label-input { user-select: text; -webkit-user-select: text; }
