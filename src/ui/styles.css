@@ -847,6 +847,9 @@ button.ghost:hover:not(:disabled) {
 /* 「试试这几句」这一行只说「这是什么」，控件单独一行 —— 挤在一起时
    标签会被按钮压成两行，看着像排版坏了。 */
 .suggest-label {
+  /* 整行独占：不占满的话第一颗胶囊会挤到标签右边，长句子被卡片边缘切掉
+     （「用连线把五个形状按」后面就没了）。 */
+  flex: 0 0 100%;
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -902,7 +905,14 @@ button.ghost:hover:not(:disabled) {
 }
 
 .suggest-chip {
-  padding: 4px 10px;
+  /* 一句建议可以长到两行，但不能被切掉半个词 */
+  flex: 1 1 100%;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.45;
+  padding: 5px 10px;
   border-radius: var(--r-pill);
   border: 1px solid var(--line);
   background: var(--surface-2);

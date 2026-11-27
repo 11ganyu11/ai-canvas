@@ -236,6 +236,18 @@ export function pickSuggestions(facts: SuggestionFacts, count = 4): string[] {
 }
 
 /** 从元素/体检结果里抽出建议需要的事实（放在这里，UI 和测试共用一份）。 */
+/**
+ * 「换一批」用的新种子。
+ *
+ * 只 +1 的话，同一秒内连点两次会拿到同一批（种子一样）；只按时间的话，
+ * 相隔一秒点两次也可能撞上。两者相加：**保证跟上一批不同**，同时每次仍然
+ * 不一样 —— 这两条都是用户能立刻看出来的。
+ */
+export function nextSuggestionSeed(previous: number, now: number = Date.now()): number {
+  const bump = 1 + (Math.floor(now / 1000) % 97);
+  return (previous + bump) % 1_000_000;
+}
+
 export function factsFrom(response: {
   seed: number;
   elements: readonly { type: ElementType }[];

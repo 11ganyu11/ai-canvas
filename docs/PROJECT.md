@@ -29,7 +29,7 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify     # 应该看到 Tests 1515 passed (57)
+npm run verify     # 应该看到 Tests 1518 passed (57)
 npm run dev        # 打开 http://localhost:5173/
 ```
 

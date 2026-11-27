@@ -3,7 +3,7 @@ import { analyzeCanvas } from '../agent/analysis';
 import { createContextBuilder } from '../agent/context/builder';
 import { hiddenStepCount, summarizeRun, traceHeadline, traceSteps } from './trace';
 import { suggestFollowUps, toolNamesOf } from './follow-ups';
-import { factsFrom, pickSuggestions } from './suggestions';
+import { factsFrom, nextSuggestionSeed, pickSuggestions } from './suggestions';
 import { requestSuggestions, type SuggestionSource } from './ai-suggestions';
 import { describePatch, type AgentEvent, type ContextBuilder, type ApprovalDecision, type ExecutionMode, type PendingAction, type PlanStep, type ToolCallView, type ToolResult } from '../agent/protocol';
 import { createAgentSession, type AgentSession } from '../agent/session';
@@ -349,16 +349,24 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
   }
 
   /**
-   * 换一批：**先立刻换成本地挑的**，再等 AI 现写（回到了就替换）。
+   * 换一批。
    *
-   * 为什么不等 AI 再显示：等两秒才出现建议，比立刻给一组略旧的建议糟得多。
+   * `initial`：首次进页面 —— **先立刻上本地挑的那组**，AI 的两秒后回来替换。
+   * 空着等两秒比给一组略旧的建议糟得多。
+   *
+   * `manual`：用户点了「换一批」—— **不先换本地**。他刚看完四句、正等着新的，
+   * 这时候先把本地池子塞进去（再被 AI 顶掉）等于「闪两次」：第一次是旧内容没了，
+   * 第二次是另一个版本，中间还看不清哪句是哪句。改成原地等着，只换一次。
    */
-  function refreshSuggestions(): void {
-    const nextSeed = suggestSeed + 1 + (Math.floor(Date.now() / 1000) % 97);
+  function refreshSuggestions(mode: 'initial' | 'manual' = 'manual'): void {
+    const nextSeed = nextSuggestionSeed(suggestSeed);
     setSuggestSeed(nextSeed);
     const nextFacts = suggestionFactsNow(nextSeed);
-    setSuggestions(pickSuggestions(nextFacts));
-    setSuggestSource('local');
+
+    if (mode === 'initial') {
+      setSuggestions(pickSuggestions(nextFacts));
+      setSuggestSource('local');
+    }
 
     suggestAbort.current?.abort();
     const controller = new AbortController();
@@ -377,16 +385,18 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
     }).then((result) => {
       // 已经换过一批了，这次的结果作废
       if (controller.signal.aborted) return;
-      setSuggestions(result.items);
-      setSuggestSource(result.source);
-      lastSuggestionsRef.current = result.items;
+      // 没拿到 AI 的就用本地池子顶上 —— 页面永远得有四句可点
+      const items = result.source === 'ai' && result.items.length > 0 ? result.items : pickSuggestions(nextFacts);
+      setSuggestions(items);
+      setSuggestSource(result.source === 'ai' ? 'ai' : 'local');
+      lastSuggestionsRef.current = items;
       setSuggestLoading(false);
     });
   }
 
   // 打开就更新一次：本地先上，AI 的随后到
   useEffect(() => {
-    refreshSuggestions();
+    refreshSuggestions('initial');
     return () => suggestAbort.current?.abort();
     // 只在挂载时跑一次 —— 之后的更新靠「换一批」和发送消息
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -528,7 +538,7 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
             <button
               type="button"
               className="suggest-refresh"
-              onClick={refreshSuggestions}
+              onClick={() => refreshSuggestions('manual')}
               disabled={suggestLoading}
               title="换一批 —— 能联网就让 AI 重新想四句"
             >

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { factsFrom, pickSuggestions, SUGGESTION_POOL, type SuggestionFacts } from './suggestions';
+import { factsFrom, nextSuggestionSeed, pickSuggestions, SUGGESTION_POOL, type SuggestionFacts } from './suggestions';
 
 function facts(over: Partial<SuggestionFacts> = {}): SuggestionFacts {
   return {
@@ -113,5 +113,27 @@ describe('建议池本身', () => {
   it('句子不重复 —— 两条一样的会让「换一批」看着没换', () => {
     const texts = SUGGESTION_POOL.map((item) => item.text);
     expect(new Set(texts).size).toBe(texts.length);
+  });
+});
+describe('nextSuggestionSeed · 换一批的新种子', () => {
+  it('一定和上一批不同', () => {
+    for (let previous = 0; previous < 50; previous += 1) {
+      expect(nextSuggestionSeed(previous, 1_700_000_000_000)).not.toBe(previous);
+    }
+  });
+
+  it('同一毫秒连点两次也能分开（用户会连点）', () => {
+    const now = 1_700_000_000_000;
+    const first = nextSuggestionSeed(7, now);
+    const second = nextSuggestionSeed(first, now);
+    expect(second).not.toBe(first);
+  });
+
+  it('永远是安全的非负整数', () => {
+    for (const now of [0, 1_700_000_000_000, Number.MAX_SAFE_INTEGER]) {
+      const seed = nextSuggestionSeed(999_999, now);
+      expect(Number.isSafeInteger(seed)).toBe(true);
+      expect(seed).toBeGreaterThanOrEqual(0);
+    }
   });
 });
