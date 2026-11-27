@@ -114,7 +114,7 @@ export async function requestLayout(request: LayoutRequest): Promise<TidyMove[] 
       body: JSON.stringify({
         model: config.model,
         temperature: 0.2,
-        max_tokens: 1600,
+        max_tokens: 3000,
         stream: false,
         messages: [
           { role: 'system', content: LAYOUT_SYSTEM_PROMPT },
@@ -124,10 +124,20 @@ export async function requestLayout(request: LayoutRequest): Promise<TidyMove[] 
       ...(request.signal === undefined ? {} : { signal: request.signal }),
     });
     if (!response.ok) return null;
-    const payload = (await response.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
-    const content = payload.choices?.[0]?.message?.content;
-    if (typeof content !== 'string') return null;
-    return parseLayout(content, elements);
+    const payload = (await response.json()) as {
+      choices?: Array<{ message?: { content?: unknown; reasoning_content?: unknown } }>;
+    };
+    const message = payload.choices?.[0]?.message;
+    const content = typeof message?.content === 'string' ? message.content.trim() : '';
+    if (content !== '') {
+      const parsed = parseLayout(content, elements);
+      if (parsed !== null) return parsed;
+    }
+    // 推理型模型会把话都写在 reasoning_content 里，content 是空的
+    // （max_tokens 被思考吃掉时会这样，finish_reason = 'length'）。
+    // 坐标就在那段思考里，捞一次也比整批退回规则排版强。
+    const reasoning = typeof message?.reasoning_content === 'string' ? message.reasoning_content : '';
+    return reasoning === '' ? null : parseLayout(reasoning, elements);
   } catch {
     return null;
   }
