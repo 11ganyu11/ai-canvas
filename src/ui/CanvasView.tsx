@@ -331,10 +331,21 @@ export function CanvasView({
   const connectors = doc.elements.filter(isConnector);
   // 端点被删掉的连线交给 `endpointPoint` 的既有兜底（画在原点），
   // `assignEndpoints` 会主动跳过它们。
-  const ends = assignEndpoints(connectors, lookup);
+  // 改大小时元素只是「预览」，store 里的盒子要松手才变。连线端点若仍按
+  // 旧盒子算，拖动过程和松手后就是两套几何（用户看到的「停下之后线不是
+  // 停下时的位置」）。把预览盒子直接喂给同一个求端点的函数，两边算法一致。
+  const lookupForRender = (id: ElementId): GeometricElement | undefined => {
+    if (resize !== null && resize.id === id) {
+      const base = doc.elements.find((el) => el.id === id);
+      return base !== undefined && isGeometric(base) ? { ...base, ...resize.box } : undefined;
+    }
+    const found = lookup(id);
+    return found !== undefined && isGeometric(found) ? found : undefined;
+  };
+  const ends = assignEndpoints(connectors, lookupForRender);
   const fallbackEnds = (connector: ConnectorElement): { start: Point; end: Point } => ({
-    start: endpointPoint(connector.from, lookup),
-    end: endpointPoint(connector.to, lookup),
+    start: endpointPoint(connector.from, lookupForRender),
+    end: endpointPoint(connector.to, lookupForRender),
   });
   const shapes = doc.elements.filter((el): el is GeometricElement => !isConnector(el));
 
