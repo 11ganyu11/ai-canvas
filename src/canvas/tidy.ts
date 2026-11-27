@@ -341,9 +341,17 @@ export function planTidy(
     }
   }
 
+  // 大字号文本当「标题」：它属于下面那张图，不该被当成一张独立的便签墙。
+  // 判据用字号（>=22）：这是模型画图时给整张图起标题的既有习惯。
+  const isTitle = (el: GeometricElement): boolean =>
+    el.type === 'text' && (el.style?.fontSize ?? 16) >= 22;
+  const titles: GeometricElement[] = [];
+  const looseBody: GeometricElement[] = [];
+  for (const el of loose) (isTitle(el) ? titles : looseBody).push(el);
+
   // 没连线的按「文字像 / 同类」归并
   const freeGroups: GeometricElement[][] = [];
-  for (const el of loose) {
+  for (const el of looseBody) {
     const elText = textOf(el);
     const elGrams = grams(elText);
     const target = freeGroups.find((group) => {
@@ -441,6 +449,50 @@ export function planTidy(
     cursorY += rows * stepY - gapY + clusterGap;
 
     clusters.push({ ids: members.map((el) => el.id), label: describeCluster(members) });
+  }
+
+  // ---- 标题贴回它的图 ----
+  // 大字号标题是「整张图的名字」，得站在那张图上面，而不是被当成一张便签
+  // 摆到最下面（用户原话：「标题和图标都分开了，要把标题与相应的内容放在一起」）。
+  const placedBox = (el: GeometricElement) => {
+    const at = nextAt.get(el.id) ?? { x: el.x, y: el.y };
+    return { x: at.x, y: at.y, width: el.width, height: el.height };
+  };
+  if (titles.length > 0 && clusters.length > 0) {
+    for (const title of titles) {
+      let best = 0;
+      let bestDistance = Number.POSITIVE_INFINITY;
+      clusters.forEach((cluster, index) => {
+        const members = cluster.ids
+          .map((id) => byId.get(id))
+          .filter((el): el is GeometricElement => el !== undefined);
+        if (members.length === 0) return;
+        const boxes = members.map(placedBox);
+        const cx = Math.min(...boxes.map((b) => b.x)) + Math.max(...boxes.map((b) => b.x + b.width));
+        const cy = Math.min(...boxes.map((b) => b.y)) + Math.max(...boxes.map((b) => b.y + b.height));
+        const distance = Math.hypot(title.x * 2 - cx, title.y * 2 - cy);
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          best = index;
+        }
+      });
+      const target = clusters[best];
+      if (target === undefined) continue;
+      const boxes = target.ids
+        .map((id) => byId.get(id))
+        .filter((el): el is GeometricElement => el !== undefined)
+        .map(placedBox);
+      if (boxes.length === 0) continue;
+      const top = Math.min(...boxes.map((b) => b.y));
+      const left = Math.min(...boxes.map((b) => b.x));
+      const x = Math.round(left);
+      const y = Math.round(top - title.height - gapY);
+      nextAt.set(title.id, { x, y });
+      if (Math.abs(title.x - x) > 0.5 || Math.abs(title.y - y) > 0.5) {
+        moves.push({ id: title.id, x, y });
+      }
+      target.ids = [title.id, ...target.ids];
+    }
   }
 
   // ---- 连线也要重新挑边 ----

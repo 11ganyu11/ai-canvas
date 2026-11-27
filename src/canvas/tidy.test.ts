@@ -317,3 +317,25 @@ describe('planTidy · 往回指的边绕外侧', () => {
     expect(plan.anchors.find((anchor) => anchor.id === 'c2')?.routing).toBe('elbow');
   });
 });
+
+describe('planTidy · 标题跟着它那张图走', () => {
+  it('大字号标题被摆到所属那张图的上方，而不是单独一列', () => {
+    const title = text('title', 900, 1200);
+    title.style = { fontSize: 40 };
+    const a = shape('a', 0, 0);
+    const b = shape('b', 0, 200);
+    const plan = planTidy([title, a, b, connector('c1', 'a', 'b')]);
+    const move = plan.moves.find((item) => item.id === 'title')!;
+    const aMove = plan.moves.find((item) => item.id === 'a');
+    const ay = aMove === undefined ? 0 : aMove.y;
+    expect(move.y).toBeLessThan(ay);
+    expect(plan.clusters[0]!.ids).toContain('title');
+  });
+
+  it('小字号便签不会被当成标题', () => {
+    const note1 = note('n1', 0, 0);
+    const a = shape('a', 0, 300);
+    const plan = planTidy([note1, a, connector('c1', 'a', 'a')]);
+    expect(plan.clusters.some((cluster) => cluster.ids.includes('n1'))).toBe(true);
+  });
+});

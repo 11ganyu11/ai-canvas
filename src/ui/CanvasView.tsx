@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { assignEndpoints } from '../canvas/anchor-spread';
 import { connectorLabelOnPath, connectorLabelPoint, connectorPath, type ConnectorRouting } from '../canvas/connector-path';
+import { getElementBounds } from '../types/canvas';
 import { elementsInRect, normalizeRect } from '../canvas/marquee';
 import { RESIZE_HANDLES, resizeBounds, type ResizeHandle } from '../canvas/resize';
 import { elementPaintStyle } from '../canvas/element-paint';
@@ -737,9 +738,29 @@ export function CanvasView({
             // 标签贴在**真正画出来的那条线**上（沿路径走一半再让开），
             // 不能只取两端的中点 —— 折线绕开时中点会落在空地上，
             // 用户看到的是一句「否」飘在画布中央，不知道它属于哪条线。
-            const label =
-              connectorLabelOnPath(d, 12) ??
-              connectorLabelPoint(fromLifted, toLifted, 12, connector.routing as ConnectorRouting);
+            // 标签默认让开 12px。但线从框边出来时，12px 可能正好落在框里
+            // （用户原话：「线段之间有字体的话，他会跟框粘在一起」）——
+            // 依次试更远的位置，挑第一个不压在任何一个元素上的。
+            const labelPoint = (offset: number) =>
+              connectorLabelOnPath(d, offset) ??
+              connectorLabelPoint(fromLifted, toLifted, offset, connector.routing as ConnectorRouting);
+            const hitsElement = (point: { x: number; y: number }): boolean =>
+              store.listElements().some((other) => {
+                if (!isGeometric(other)) return false;
+                const box = getElementBounds(other);
+                const pad = 4;
+                return (
+                  point.x > box.x - pad &&
+                  point.x < box.x + box.width + pad &&
+                  point.y > box.y - pad &&
+                  point.y < box.y + box.height + pad
+                );
+              });
+            let label = labelPoint(12);
+            for (const offset of [20, 28, 36]) {
+              if (!hitsElement(label)) break;
+              label = labelPoint(offset);
+            }
             const active = selected.has(connector.id);
             return (
               <g key={connector.id}>
