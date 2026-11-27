@@ -318,7 +318,10 @@ export function connectorAnchors(
     const toBox = boxOf(toEl);
     const sides =
       toBox.y + toBox.height <= fromBox.y + 1
-        ? { from: 'left' as const, to: 'left' as const }
+        // 往回指的边（下面那个框连回上面那个框）绕到外侧走，并且从
+        // **上方正中间**进目标框 —— 从右边中点进去会斜着扎在框角上，
+        // 用户看着像「线没连上」。
+        ? { from: 'left' as const, to: 'top' as const }
         : edgeAnchors(fromBox, toBox);
     anchors.push({
       id: el.id,

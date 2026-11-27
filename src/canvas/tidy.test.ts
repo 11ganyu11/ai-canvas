@@ -3,11 +3,12 @@ import { describe, expect, it } from 'vitest';
 import type { CanvasElement, ConnectorElement, NoteElement, ShapeElement, TextElement } from '../types/canvas';
 import {
   POLISH_ROW_GAP,
-  planPolish,
-  planTidy,
   SIMILAR_RATIO,
   TIDY_CLUSTER_GAP,
   TIDY_GAP_Y,
+  connectorAnchors,
+  planPolish,
+  planTidy,
 } from './tidy';
 
 const meta = { createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
@@ -369,5 +370,18 @@ describe('planPolish · 把框摆成整齐的网格', () => {
 
   it('空画布不炸', () => {
     expect(planPolish([]).moves).toHaveLength(0);
+  });
+});
+
+describe('connectorAnchors · 往回指的边', () => {
+  it('回边从起点左侧出去、从目标的上方正中间进去', () => {
+    const from = shape('lower', 0, 400, 160, 60);
+    const to = shape('upper', 0, 100, 160, 60);
+    const edge = connector('back', 'lower', 'upper');
+    const anchors = connectorAnchors([from, to, edge], new Map());
+    const back = anchors.find((a) => a.id === 'back');
+    expect(back?.from).toMatchObject({ kind: 'element', elementId: 'lower', anchor: 'left' });
+    // 从右边中点进会斜着扎在框角上；顶边中点才是「绕上去然后下来」的正解。
+    expect(back?.to).toMatchObject({ kind: 'element', elementId: 'upper', anchor: 'top' });
   });
 });
