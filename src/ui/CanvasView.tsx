@@ -821,21 +821,26 @@ export function CanvasView({
                   >
                     <input
                       className="cv-label-input"
-                      // foreignObject 里的 autoFocus 常常不生效（SVG 子树不参与
-                      // 常规的自动聚焦），用 ref 回调直接 focus，再全选一遍。
-                      ref={(node) => { if (node !== null && document.activeElement !== node) { node.focus(); node.select(); } }}
-                      autoFocus
-                      defaultValue={connector.label}
+                      // foreignObject 里的 input 有两个坑：autoFocus 不生效；
+                      // React 的 onBlur/onKeyDown 也挂不上（SVG 子树的合成事件
+                      // 不可靠）。所以焦点和监听都用原生 API 直接挂。
+                      ref={(node) => {
+                        if (node === null || node.dataset.wired === '1') return;
+                        node.dataset.wired = '1';
+                        node.value = connector.label;
+                        node.focus();
+                        node.select();
+                        node.addEventListener('focusout', () => {
+                          setEditing(null);
+                          commitText(connector, node.value);
+                        });
+                        node.addEventListener('keydown', (event) => {
+                          if (event.key === 'Enter') node.blur();
+                          if (event.key === 'Escape') { setEditing(null); }
+                        });
+                      }}
                       placeholder="写点什么"
                       aria-label="连线上的文字"
-                      onBlur={(event) => {
-                        setEditing(null);
-                        commitText(connector, event.currentTarget.value);
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') event.currentTarget.blur();
-                        if (event.key === 'Escape') setEditing(null);
-                      }}
                     />
                   </foreignObject>
                 )}
