@@ -3,6 +3,7 @@ import {
   isConnector,
   isGeometric,
   type CanvasElement,
+  type ConnectorElement,
   type ConnectorEndpoint,
   type ElementId,
   type GeometricElement,
@@ -48,7 +49,13 @@ export interface TidyCluster {
   label: string;
 }
 
-export interface TidyAnchor { id: ElementId; from: ConnectorEndpoint; to: ConnectorEndpoint }
+export interface TidyAnchor {
+  id: ElementId;
+  from: ConnectorEndpoint;
+  to: ConnectorEndpoint;
+  /** 顺带把「一条斜线穿过去」的走线改成直角折线。 */
+  routing?: ConnectorElement['routing'];
+}
 
 export interface TidyPlan {
   moves: TidyMove[];
@@ -360,12 +367,15 @@ export function planTidy(
     if (fromEl === undefined || toEl === undefined) continue;
     const sides = edgeAnchors(boxAt(fromEl), boxAt(toEl));
     const changed = el.from.kind === 'element' && el.to.kind === 'element'
-      && (el.from.anchor === sides.from && el.to.anchor === sides.to);
+      && el.from.anchor === sides.from && el.to.anchor === sides.to && el.routing === 'elbow';
     if (changed) continue;
     anchors.push({
       id: el.id,
       from: { kind: 'element', elementId: fromId, anchor: sides.from },
       to: { kind: 'element', elementId: toId, anchor: sides.to },
+      // 斜线在整理后的图里几乎一定会穿过别的框（用户截图里的那几条长斜线）。
+      // 整理顺手把走线改成直角折线：它只走横竖两段，绕得过就绕得过。
+      ...(el.routing === 'elbow' ? {} : { routing: 'elbow' as const }),
     });
   }
 

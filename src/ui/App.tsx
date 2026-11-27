@@ -435,7 +435,7 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
     store.updateElements(
       [
         ...plan.moves.map((move) => ({ id: move.id, patch: { x: move.x, y: move.y } })),
-        ...plan.anchors.map((anchor) => ({ id: anchor.id, patch: { from: anchor.from, to: anchor.to } })),
+        ...plan.anchors.map((anchor) => ({ id: anchor.id, patch: { from: anchor.from, to: anchor.to, ...(anchor.routing === undefined ? {} : { routing: anchor.routing }) } })),
       ],
       'user',
     );
