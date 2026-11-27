@@ -821,6 +821,9 @@ export function CanvasView({
                   >
                     <input
                       className="cv-label-input"
+                      // foreignObject 里的 autoFocus 常常不生效（SVG 子树不参与
+                      // 常规的自动聚焦），用 ref 回调直接 focus，再全选一遍。
+                      ref={(node) => { if (node !== null && document.activeElement !== node) { node.focus(); node.select(); } }}
                       autoFocus
                       defaultValue={connector.label}
                       placeholder="写点什么"
