@@ -253,9 +253,16 @@ describe('connectorPath · 圆角折线（elbow）', () => {
     expect(connectorPath(from, to, 'elbow')).toMatch(/[QCA]/);
   });
 
-  it('两端高度差不多时退化成一条直线，不给平地上硬拐两个弯', () => {
+  it('两端高度差不多时不画斜线，走「横 → 竖」两段（斜线看着像没对齐）', () => {
     const d = connectorPath({ x: 100, y: 100 }, { x: 400, y: 104 }, 'elbow');
-    expect(d).toBe('M 100 100 L 400 104');
+    expect(d).toBe('M 100 100 L 400 100 L 400 104');
+    // 任何一段都不该是斜的：拆出来的点要么 x 相同、要么 y 相同。
+    expect(d).not.toBe('M 100 100 L 400 104');
+  });
+
+  it('两端左右差不多时也不画斜线，走「竖 → 横」两段', () => {
+    const d = connectorPath({ x: 100, y: 100 }, { x: 103, y: 400 }, 'elbow');
+    expect(d).toBe('M 100 100 L 100 400 L 103 400');
   });
 
   it('竖着连（|dy| 更大）时先下、再横、再下', () => {

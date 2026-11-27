@@ -68,8 +68,8 @@ function elbowPath(x1: number, y1: number, x2: number, y2: number, options: Elbo
   const dx = x2 - x1;
   const dy = y2 - y1;
 
-  if (Math.abs(dy) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
-  if (Math.abs(dx) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
+  if (Math.abs(dy) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y1} L ${x2} ${y2}`;
+  if (Math.abs(dx) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x1} ${y2} L ${x2} ${y2}`;
   // 两个节点挨得很近时（比如父节点右边缘到孩子左边缘只有 30px），
   // 折线得在这么短的一段里拐两个 90 度弯，看着像被揉皱的线。
   // 这种距离直接斜着连一条直线更干净。
@@ -137,9 +137,8 @@ function sidePath(
 function pathH(x1: number, y1: number, x2: number, y2: number, rounded: boolean): string {
   const dx = x2 - x1;
   const dy = y2 - y1;
-  if (Math.abs(dy) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
-  if (Math.abs(dx) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
-  if (Math.abs(dx) < ELBOW_STUB * 2 || Math.abs(dy) < ELBOW_STUB * 2) return `M ${x1} ${y1} L ${x2} ${y2}`;
+  if (Math.abs(dy) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y1} L ${x2} ${y2}`;
+  if (Math.abs(dx) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x1} ${y2} L ${x2} ${y2}`;
   const sx = dx >= 0 ? 1 : -1;
   const sy = dy >= 0 ? 1 : -1;
   // 先横到 mid、竖着走到 y2、再横进孩子
@@ -160,9 +159,8 @@ function pathH(x1: number, y1: number, x2: number, y2: number, rounded: boolean)
 function pathV(x1: number, y1: number, x2: number, y2: number, rounded: boolean): string {
   const dx = x2 - x1;
   const dy = y2 - y1;
-  if (Math.abs(dy) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
-  if (Math.abs(dx) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
-  if (Math.abs(dx) < ELBOW_STUB * 2 || Math.abs(dy) < ELBOW_STUB * 2) return `M ${x1} ${y1} L ${x2} ${y2}`;
+  if (Math.abs(dy) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y1} L ${x2} ${y2}`;
+  if (Math.abs(dx) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x1} ${y2} L ${x2} ${y2}`;
   const sx = dx >= 0 ? 1 : -1;
   const sy = dy >= 0 ? 1 : -1;
   const mid = n(y1 + sy * Math.min(ELBOW_STUB, Math.abs(dy) / 2));
