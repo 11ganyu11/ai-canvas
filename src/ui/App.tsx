@@ -226,13 +226,14 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
     // 选中的时候就能看见字贴着选区边。图形不改尺寸（那是排版意图）。
     const specs = styleUpdates(textTargets, style).map((spec) => {
       const target = textTargets.find((el) => el.id === spec.id);
-      if (target === undefined || !isGeometric(target) || target.type !== 'text') return spec;
-      if (target.autoSize === false) return spec;
+      if (target === undefined || !isGeometric(target)) return spec;
       const fontSize =
         typeof spec.patch.style?.fontSize === 'number' ? spec.patch.style.fontSize : textStyleOf(target.style).fontSize;
       const fitted = fitBoxToText({ width: target.width, height: target.height }, target.text, fontSize);
-      if (fitted.height === target.height) return spec;
-      return { id: spec.id, patch: { ...spec.patch, height: fitted.height } };
+      // 图形也要跟着长：字号一加大，字就从方框里穿出去了（用户截图那种）。
+      // 宽度不够先补宽，高度不够再补高；原来的尺寸已经够就不动。
+      if (fitted.width === target.width && fitted.height === target.height) return spec;
+      return { id: spec.id, patch: { ...spec.patch, width: fitted.width, height: fitted.height } };
     });
     store.updateElements(specs, 'user');
   }
