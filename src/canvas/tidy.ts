@@ -127,17 +127,33 @@ function unionFind(ids: readonly ElementId[]): {
 }
 
 /**
- * 按箭头方向分层，**回边不算数**。
+ * 分层排版（Sugiyama 三步里最关键的两步：分层 + 去交叉）。
  *
- * 为什么不能用「最长路径」直接算：流程图里常有回边（重试 → 回到上一步），
- * 它在图上是个环，最长路径遇到环会一路加下去，最后整条链被拆散、顺序还反了。
- * 所以先用深度优先找出一组「回边」丢掉，剩下的图是 DAG，再按最长路径分层。
- * 回边本身照样画出来（它通常还要绕着画）。
+ * 为什么不能只分层：同层里谁左谁右没定的话，跨层的边就从左绕到右，
+ * 交叉一堆 —— 用户截图里那种「线段全绞在一起」。
+ *
+ * 做法：
+ * ① 深度优先标出回边，剩下的图是 DAG（回边不参与分层，但它照样画）；
+ * ② 最长路径分层；
+ * ③ 跨多层的边拆成「虚拟节点」串起来，这样它和普通边一样参与排序；
+ * ④ 重心法：从上往下、再从下往上各扫几轮，每层按邻居的平均位置排序 ——
+ *    父节点在左边的，孩子也尽量排左边，交叉自然就少了。
  */
-function layerGraph(
+interface LayerNode {
+  key: string;
+  element: GeometricElement | null;
+  layer: number;
+  order: number;
+  width: number;
+  height: number;
+}
+
+function layeredLayout(
   members: readonly GeometricElement[],
   connectors: readonly CanvasElement[],
-): { layers: GeometricElement[][]; backEdges: Array<[ElementId, ElementId]> } {
+  gapX: number,
+  gapY: number,
+): Map<ElementId, { x: number; y: number }> {
   const ids = new Set(members.map((el) => el.id));
   const edges: Array<[ElementId, ElementId]> = [];
   for (const el of connectors) {
@@ -148,7 +164,7 @@ function layerGraph(
     edges.push([from, to]);
   }
 
-  // 深度优先标出回边（指向「还在栈里」的节点）
+  // ① 回边
   const outgoing = new Map<ElementId, ElementId[]>();
   for (const [from, to] of edges) {
     const bucket = outgoing.get(from);
@@ -156,24 +172,23 @@ function layerGraph(
     else bucket.push(to);
   }
   const state = new Map<ElementId, 'visiting' | 'done'>();
-  const backEdges: Array<[ElementId, ElementId]> = [];
+  const back = new Set<string>();
   const walk = (id: ElementId): void => {
     state.set(id, 'visiting');
     for (const next of outgoing.get(id) ?? []) {
       const seen = state.get(next);
-      if (seen === 'visiting') backEdges.push([id, next]);
+      if (seen === 'visiting') back.add(`${id}->${next}`);
       else if (seen === undefined) walk(next);
     }
     state.set(id, 'done');
   };
-  // 从「没有入边」的节点开始走，剩下的（纯环）也走一遍
   const hasIncoming = new Set(edges.map(([, to]) => to));
   for (const el of members) if (!hasIncoming.has(el.id)) walk(el.id);
   for (const el of members) if (state.get(el.id) === undefined) walk(el.id);
-
-  const back = new Set(backEdges.map(([from, to]) => `${from}->${to}`));
-  const layerOf = new Map<ElementId, number>(members.map((el) => [el.id, 0]));
   const dag = edges.filter(([from, to]) => !back.has(`${from}->${to}`));
+
+  // ② 分层
+  const layerOf = new Map<ElementId, number>(members.map((el) => [el.id, 0]));
   for (let round = 0; round < members.length + 1; round += 1) {
     let changed = false;
     for (const [from, to] of dag) {
@@ -186,15 +201,99 @@ function layerGraph(
     if (!changed) break;
   }
 
-  const layers: GeometricElement[][] = [];
+  // ③ 虚拟节点
+  const nodes = new Map<string, LayerNode>();
   for (const el of members) {
-    const index = layerOf.get(el.id) ?? 0;
-    const bucket = layers[index];
-    if (bucket === undefined) layers[index] = [el];
-    else bucket.push(el);
+    nodes.set(el.id, {
+      key: el.id,
+      element: el,
+      layer: layerOf.get(el.id) ?? 0,
+      order: 0,
+      width: el.width,
+      height: el.height,
+    });
   }
-  for (const bucket of layers) bucket?.sort((a, b) => a.z - b.z);
-  return { layers: layers.filter((bucket): bucket is GeometricElement[] => bucket !== undefined), backEdges };
+  const chains: string[][] = [];
+  for (const [from, to] of dag) {
+    const a = layerOf.get(from) ?? 0;
+    const b = layerOf.get(to) ?? 0;
+    const path = [from];
+    for (let layer = a + 1; layer < b; layer += 1) {
+      const key = `~${from}->${to}@${layer}`;
+      nodes.set(key, { key, element: null, layer, order: 0, width: 0, height: 0 });
+      path.push(key);
+    }
+    path.push(to);
+    chains.push(path);
+  }
+
+  // ④ 重心法排序
+  const layers: string[][] = [];
+  for (const node of nodes.values()) {
+    const bucket = layers[node.layer];
+    if (bucket === undefined) layers[node.layer] = [node.key];
+    else bucket.push(node.key);
+  }
+  for (let i = 0; i < layers.length; i += 1) {
+    const bucket = layers[i] ?? [];
+    bucket.sort((a, b) => {
+      const ea = nodes.get(a)?.element;
+      const eb = nodes.get(b)?.element;
+      return (ea?.z ?? 0) - (eb?.z ?? 0);
+    });
+    layers[i] = bucket;
+  }
+
+  const neighbours = new Map<string, string[]>();
+  for (const path of chains) {
+    for (let i = 0; i < path.length; i += 1) {
+      const key = path[i]!;
+      const bucket = neighbours.get(key);
+      const prev = path[i - 1];
+      const next = path[i + 1];
+      if (bucket === undefined) neighbours.set(key, [...(prev === undefined ? [] : [prev]), ...(next === undefined ? [] : [next])]);
+      else {
+        if (prev !== undefined) bucket.push(prev);
+        if (next !== undefined) bucket.push(next);
+      }
+    }
+  }
+
+  const indexOf = (layer: number, key: string): number => (layers[layer] ?? []).indexOf(key);
+  const sortByBarycenter = (layer: number, reference: number): void => {
+    const bucket = layers[layer];
+    if (bucket === undefined) return;
+    const weight = new Map<string, number>();
+    bucket.forEach((key, index) => {
+      const around = (neighbours.get(key) ?? []).filter((other) => nodes.get(other)?.layer === reference);
+      const sum = around.reduce((acc, other) => acc + indexOf(reference, other), 0);
+      weight.set(key, around.length === 0 ? index : sum / around.length);
+    });
+    bucket.sort((a, b) => (weight.get(a) ?? 0) - (weight.get(b) ?? 0));
+  };
+  for (let pass = 0; pass < 4; pass += 1) {
+    for (let layer = 1; layer < layers.length; layer += 1) sortByBarycenter(layer, layer - 1);
+    for (let layer = layers.length - 2; layer >= 0; layer -= 1) sortByBarycenter(layer, layer + 1);
+  }
+
+  // ⑤ 落坐标：每层按顺序横向排，整层相对画布居中
+  const rowWidth = layers.map((bucket) =>
+    bucket.reduce((sum, key) => sum + (nodes.get(key)?.width ?? 0), 0) + gapX * Math.max(0, bucket.length - 1),
+  );
+  const widest = Math.max(1, ...rowWidth);
+  const placed = new Map<ElementId, { x: number; y: number }>();
+  layers.forEach((bucket, layer) => {
+    let cursor = Math.round((widest - (rowWidth[layer] ?? 0)) / 2);
+    for (const key of bucket) {
+      const node = nodes.get(key);
+      if (node === undefined) continue;
+      if (node.element !== null) {
+        placed.set(node.element.id, { x: cursor, y: layer * Math.round(gapY + 60) });
+      }
+      cursor += node.width + gapX;
+    }
+  });
+  return placed;
 }
 
 export function planTidy(
@@ -300,22 +399,18 @@ export function planTidy(
     });
 
     if (hasEdges) {
-      // 有连线的簇：顺着箭头一层一层往下排，**同层的横向排开**。
-      // 回边（重试回路）不参与分层，否则环会把整条链拆散、顺序还反了。
-      const { layers } = layerGraph(cluster, elements);
-      const widest = Math.max(...layers.map((layer) => layer.length));
-      layers.forEach((layer, depth) => {
-        const offset = Math.round(((widest - layer.length) / 2) * stepX);
-        layer.forEach((el, index) => {
-          const x = Math.round(originX + offset + index * stepX + (cellW - el.width) / 2);
-          const y = Math.round(cursorY + depth * stepY);
-          nextAt.set(el.id, { x, y });
-          if (Math.abs(el.x - x) > 0.5 || Math.abs(el.y - y) > 0.5) {
-            moves.push({ id: el.id, x, y });
-          }
-        });
-      });
-      cursorY += layers.length * stepY - gapY + clusterGap;
+      const placed = layeredLayout(cluster, elements, gapX, gapY);
+      for (const el of cluster) {
+        const target = placed.get(el.id);
+        if (target === undefined) continue;
+        const x = Math.round(originX + target.x);
+        const y = Math.round(cursorY + target.y);
+        nextAt.set(el.id, { x, y });
+        if (Math.abs(el.x - x) > 0.5 || Math.abs(el.y - y) > 0.5) moves.push({ id: el.id, x, y });
+      }
+      const depths = cluster.map((el) => Math.round(((nextAt.get(el.id)?.y ?? cursorY) - cursorY) / Math.round(gapY + 60)));
+      const rows = Math.max(1, ...depths);
+      cursorY += rows * Math.round(gapY + 60) + clusterGap;
       clusters.push({ ids: cluster.map((el) => el.id), label: describeCluster(cluster) });
       continue;
     }

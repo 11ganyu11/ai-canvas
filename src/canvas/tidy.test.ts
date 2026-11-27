@@ -262,3 +262,34 @@ describe('planTidy · 有连线的图排成一列，顺序照旧', () => {
     expect(ys.size).toBeGreaterThan(1);
   });
 });
+
+describe('planTidy · 去交叉（重心法）', () => {
+  const after = (plan: ReturnType<typeof planTidy>, el: { id: string; x: number; y: number }) => {
+    const move = plan.moves.find((item) => item.id === el.id);
+    return move === undefined ? { x: el.x, y: el.y } : { x: move.x, y: move.y };
+  };
+
+  it('跨多层的边不会把同层挤乱（虚拟节点参与排序）', () => {
+    const a = shape('a', 0, 0);
+    const b = shape('b', 0, 200);
+    const c = shape('c', 0, 400);
+    const far = shape('far', 600, 0);
+    // a 直接连到 c（跨两层），同时 a→b→c 是主干
+    const plan = planTidy([a, b, c, far, connector('c1', 'a', 'b'), connector('c2', 'b', 'c'), connector('c3', 'a', 'c')]);
+    const pa = after(plan, a);
+    const pb = after(plan, b);
+    const pc = after(plan, c);
+    expect(pa.y).toBeLessThan(pb.y);
+    expect(pb.y).toBeLessThan(pc.y);
+  });
+
+  it('同一层里节点不重叠', () => {
+    const root = shape('r', 0, 0);
+    const kids = [shape('k1', 0, 400), shape('k2', 300, 400), shape('k3', 600, 400)];
+    const plan = planTidy([root, ...kids, ...kids.map((kid, i) => connector(`c${i}`, 'r', kid.id))]);
+    const xs = kids.map((kid) => after(plan, kid).x).sort((a, b) => a - b);
+    for (let i = 1; i < xs.length; i += 1) expect(xs[i]! - xs[i - 1]!).toBeGreaterThanOrEqual(150);
+    const ys = kids.map((kid) => after(plan, kid).y);
+    expect(new Set(ys).size).toBe(1);
+  });
+});
