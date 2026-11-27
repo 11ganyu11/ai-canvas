@@ -3,9 +3,7 @@ import { createCanvasStore } from '../canvas/store';
 import { actorIdFor, loadActorName, saveActorName } from './identity';
 import { buildMenu, clampMenuPosition, selectionAfterContextMenu, type MenuItem } from './context-menu';
 import { duplicateSpecs, reorderZ, zSpecs } from '../canvas/element-ops';
-import { connectorAnchors, planTidy, separateMoves, type TidyMove } from '../canvas/tidy';
-import { requestLayout } from './ai-layout';
-import { loadModelConfig } from './model-config';
+import { planPolish } from '../canvas/tidy';
 import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/viewport';
 import { findFreeSpot } from '../canvas/placement';
 import { edgeAnchors } from '../canvas/connector-path';
@@ -427,60 +425,31 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
    * 整件事落成**一条** patch，按一次撤销就全回去 —— 这种「大动干戈」的功能
    * 必须能一步反悔，否则用户不敢按。
    */
-  const [tidyBusy, setTidyBusy] = useState(false);
-
-  async function tidyCanvas(): Promise<void> {
-    // 先让 AI 排一版（它懂图的结构：谁该在谁下面、判断节点两个分支各往哪边）。
-    // 拿不到就退回脚本排版 —— 那一刻用户至少还能用，不是按一下没反应。
+  /**
+   * 一键整理：**只做局部优化**（同层对齐 + 拆重叠），不动整体结构。
+   * 不做「重新排版」—— 规则重排会先把你画好的图拆散再按规则重拼，
+   * 生成时好端端的布局被毁掉。宁可只挪三个元素，也不重排十二个。
+   */
+  function tidyCanvas(): void {
     const elements = store.listElements();
     if (elements.length === 0) {
       setFileNote('画布是空的，没什么要整理的。');
       return;
     }
-    setTidyBusy(true);
-    let moves: TidyMove[] | null = null;
-    try {
-      moves = await requestLayout({ config: loadModelConfig(), elements });
-    } finally {
-      setTidyBusy(false);
-    }
-
-    if (moves === null) {
-      const plan = planTidy(elements);
-      if (plan.moves.length === 0 && plan.anchors.length === 0) {
-        setFileNote('已经很整齐了，没找到要挪的东西。');
-        return;
-      }
-      const moved = new Map(plan.moves.map((move) => [move.id, { x: move.x, y: move.y }]));
-      for (const fix of separateMoves(elements, moved)) moved.set(fix.id, { x: fix.x, y: fix.y });
-      store.updateElements(
-        [
-          ...[...moved].map(([id, pos]) => ({ id, patch: { x: pos.x, y: pos.y } })),
-          ...plan.anchors.map((anchor) => ({ id: anchor.id, patch: { from: anchor.from, to: anchor.to, ...(anchor.routing === undefined ? {} : { routing: anchor.routing }) } })),
-        ],
-        'user',
-      );
-      setFileNote(`整理好了（用规则摆的）：${plan.moves.length} 个元素重新摆过，分成 ${plan.clusters.length} 组。按 Ctrl+Z 可以回去。`);
+    const plan = planPolish(elements);
+    if (plan.moves.length === 0 && plan.anchors.length === 0) {
+      setFileNote('本来就挺整齐的，没动它。');
       return;
     }
-
-    // AI 只给了坐标，连线从哪条边出还得按新位置重挑一遍，
-    // 而且和位置一起算同一条 patch —— 否则线会先绕一圈再归位。
-    // AI 也会摆出重叠（尤其文字比框宽的时候）—— 最后统一推一遍。
-    const wanted = new Map(moves.map((move) => [move.id, { x: move.x, y: move.y }]));
-    const shifted = new Map(wanted);
-    for (const fix of separateMoves(elements, wanted)) shifted.set(fix.id, { x: fix.x, y: fix.y });
-    moves = [...shifted].map(([id, pos]) => ({ id, x: pos.x, y: pos.y }));
-    const at = shifted;
-    const anchors = connectorAnchors(elements, at);
+    // 连线的「从哪条边出」按最终位置重挑，和坐标同一条 patch
     store.updateElements(
       [
-        ...moves.map((move) => ({ id: move.id, patch: { x: move.x, y: move.y } })),
-        ...anchors.map((anchor) => ({ id: anchor.id, patch: { from: anchor.from, to: anchor.to, ...(anchor.routing === undefined ? {} : { routing: anchor.routing }) } })),
+        ...plan.moves.map((move) => ({ id: move.id, patch: { x: move.x, y: move.y } })),
+        ...plan.anchors.map((anchor) => ({ id: anchor.id, patch: { from: anchor.from, to: anchor.to, ...(anchor.routing === undefined ? {} : { routing: anchor.routing }) } })),
       ],
       'user',
     );
-    setFileNote(`整理好了（AI 排的版）：${moves.length} 个元素重新摆过。按 Ctrl+Z 可以回去。`);
+    setFileNote(`理好了：只动了 ${plan.moves.length} 个元素（同层对齐 + 拆重叠），整体结构没变。按 Ctrl+Z 可以回去。`);
   }
 
   function runExport(kind: 'png' | 'svg' | 'json'): void {
@@ -1004,12 +973,12 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
           </button>
           <button
             type="button"
-            onClick={() => void tidyCanvas()}
-            disabled={store.listElements().length === 0 || tidyBusy}
-            title="让 AI 重新排一版（拿不到就退回规则排版）；整张画布，不分选中"
+            onClick={tidyCanvas}
+            disabled={store.listElements().length === 0}
+            title="只做局部优化：同层对齐、拆开重叠，整体结构不动"
           >
             <TidyIcon />
-            {tidyBusy ? 'AI 排版中…' : '一键整理'}
+            一键整理
           </button>
           <button
             type="button"

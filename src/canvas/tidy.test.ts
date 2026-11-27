@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import type { CanvasElement, ConnectorElement, NoteElement, ShapeElement, TextElement } from '../types/canvas';
-import { planTidy, SIMILAR_RATIO, TIDY_CLUSTER_GAP, TIDY_GAP_Y } from './tidy';
+import {
+  planPolish,
+  planTidy,
+  SIMILAR_RATIO,
+  TIDY_CLUSTER_GAP,
+  TIDY_GAP_Y,
+} from './tidy';
 
 const meta = { createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
 
@@ -337,5 +343,28 @@ describe('planTidy · 标题跟着它那张图走', () => {
     const a = shape('a', 0, 300);
     const plan = planTidy([note1, a, connector('c1', 'a', 'a')]);
     expect(plan.clusters.some((cluster) => cluster.ids.includes('n1'))).toBe(true);
+  });
+});
+
+describe('planPolish · 只做局部优化，不动整体结构', () => {
+  it('同一行里 y 差一点的会被对齐', () => {
+    const plan = planPolish([shape('a', 0, 100), shape('b', 240, 112)]);
+    expect(plan.moves.map((m) => m.id)).toContain('b');
+    expect(plan.moves.find((m) => m.id === 'b')!.y).toBe(100);
+  });
+
+  it('挪得太多就不挪 —— 不把整张图搬走', () => {
+    const plan = planPolish([shape('a', 0, 0), shape('b', 4000, 0)]);
+    expect(plan.moves).toHaveLength(0);
+  });
+
+  it('本来就不重叠、也对齐的画布：一个都不动', () => {
+    const plan = planPolish([shape('a', 0, 0), shape('b', 200, 0)]);
+    expect(plan.moves).toHaveLength(0);
+  });
+
+  it('压在一起的会被推开', () => {
+    const plan = planPolish([shape('a', 0, 0), shape('b', 10, 10)]);
+    expect(plan.moves.length).toBeGreaterThan(0);
   });
 });
