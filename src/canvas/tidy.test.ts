@@ -375,8 +375,8 @@ describe('planPolish · 把框摆成整齐的网格', () => {
 
 describe('connectorAnchors · 往回指的边', () => {
   it('回边从起点左侧出去、从目标的上方正中间进去', () => {
-    const from = shape('lower', 0, 400, 160, 60);
-    const to = shape('upper', 0, 100, 160, 60);
+    const from = shape('lower', 0, 400);
+    const to = shape('upper', 0, 100);
     const edge = connector('back', 'lower', 'upper');
     const anchors = connectorAnchors([from, to, edge], new Map());
     const back = anchors.find((a) => a.id === 'back');
