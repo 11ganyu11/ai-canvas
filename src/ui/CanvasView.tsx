@@ -716,7 +716,22 @@ export function CanvasView({
             // 把「挂在哪条边」也带上：折线得按边的法线进出，否则会沿着
             // 目标框的边框往上爬（看着像连到了角上，还跟边框重合）。
             const sides = ends.get(connector.id);
-            const d = connectorPath(from, to, connector.routing as ConnectorRouting, {
+            // 拖动中，线也要跟着一起走。
+            // 元素是「渲染时加偏移」画的（拖动中还没写进 store），
+            // 而连线的端点是从 store 的坐标算出来的 —— 两边不同步，
+            // 用户看到的就是「选中一堆拖走了，线还留在原地」。
+            const dragging = (id: ElementId): boolean =>
+              drag !== null && drag.group.some((item) => item.id === id);
+            const shift = { x: drag === null ? 0 : drag.dx + drag.snapDx, y: drag === null ? 0 : drag.dy + drag.snapDy };
+            const fromId = connector.from.kind === 'element' ? connector.from.elementId : null;
+            const toId = connector.to.kind === 'element' ? connector.to.elementId : null;
+            const fromLifted =
+              fromId !== null && dragging(fromId)
+                ? { x: from.x + shift.x, y: from.y + shift.y }
+                : from;
+            const toLifted =
+              toId !== null && dragging(toId) ? { x: to.x + shift.x, y: to.y + shift.y } : to;
+            const d = connectorPath(fromLifted, toLifted, connector.routing as ConnectorRouting, {
               ...(sides === undefined ? {} : { fromSide: sides.fromSide, toSide: sides.toSide }),
             });
             // 标签贴在**真正画出来的那条线**上（沿路径走一半再让开），
@@ -724,7 +739,7 @@ export function CanvasView({
             // 用户看到的是一句「否」飘在画布中央，不知道它属于哪条线。
             const label =
               connectorLabelOnPath(d, 12) ??
-              connectorLabelPoint(from, to, 12, connector.routing as ConnectorRouting);
+              connectorLabelPoint(fromLifted, toLifted, 12, connector.routing as ConnectorRouting);
             const active = selected.has(connector.id);
             return (
               <g key={connector.id}>
