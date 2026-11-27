@@ -460,7 +460,15 @@ export function planTidy(
     const fromEl = byId.get(fromId);
     const toEl = byId.get(toId);
     if (fromEl === undefined || toEl === undefined) continue;
-    const sides = edgeAnchors(boxAt(fromEl), boxAt(toEl));
+    const fromBox = boxAt(fromEl);
+    const toBox = boxAt(toEl);
+    // 往回指的边（目标在源上面）：两头都走**左边**，让它绕到整列外侧上去。
+    // 否则它会从源的下边出去、再从目标的上边进来，中间那一层就被它横穿一刀 ——
+    // 用户截图里「重试」那条线横切过「安装 App」就是这个原因。
+    const sides =
+      toBox.y + toBox.height <= fromBox.y + 1
+        ? { from: 'left' as const, to: 'left' as const }
+        : edgeAnchors(fromBox, toBox);
     const changed = el.from.kind === 'element' && el.to.kind === 'element'
       && el.from.anchor === sides.from && el.to.anchor === sides.to && el.routing === 'elbow';
     if (changed) continue;

@@ -293,3 +293,27 @@ describe('planTidy · 去交叉（重心法）', () => {
     expect(new Set(ys).size).toBe(1);
   });
 });
+
+describe('planTidy · 往回指的边绕外侧', () => {
+  it('回边的两头都选左边，让它绕到整列外面上去', () => {
+    const a = shape('a', 0, 0);
+    const b = shape('b', 0, 300);
+    const c = shape('c', 0, 600);
+    // c → a 是回边（目标在上）
+    const plan = planTidy([a, b, c, connector('c1', 'a', 'b'), connector('c2', 'b', 'c'), connector('c3', 'c', 'a')]);
+    const back = plan.anchors.find((anchor) => anchor.id === 'c3');
+    expect(back?.from).toMatchObject({ anchor: 'left' });
+    expect(back?.to).toMatchObject({ anchor: 'left' });
+    // 主干那条照常「下边出、上边进」，不该被推到左边
+    const forward = plan.anchors.find((anchor) => anchor.id === 'c1');
+    expect(forward?.from).toMatchObject({ anchor: 'bottom' });
+    expect(forward?.to).toMatchObject({ anchor: 'top' });
+  });
+
+  it('回边也顺手改成直角折线', () => {
+    const a = shape('a', 0, 0);
+    const b = shape('b', 0, 600);
+    const plan = planTidy([a, b, connector('c1', 'a', 'b'), connector('c2', 'b', 'a')]);
+    expect(plan.anchors.find((anchor) => anchor.id === 'c2')?.routing).toBe('elbow');
+  });
+});
