@@ -187,7 +187,10 @@ export function toSvg(doc: CanvasDoc, options: SvgExportOptions = {}): SvgExport
     .map((connector) => {
       const ends2 = ends.get(connector.id);
       if (ends2 === undefined) return '';
-      const d = connectorPath(ends2.start, ends2.end, connector.routing);
+      const d = connectorPath(ends2.start, ends2.end, connector.routing, {
+        fromSide: ends2.fromSide,
+        toSide: ends2.toSide,
+      });
       const arrow = connector.style?.arrowEnd === false ? '' : ' marker-end="url(#export-arrow)"';
       return `<path d="${d}" fill="none" stroke="#8b97a8" stroke-width="1.7"${arrow}/>`;
     })

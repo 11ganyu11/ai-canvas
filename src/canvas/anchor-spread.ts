@@ -59,6 +59,10 @@ export function spreadPoint(
 export interface ConnectorEnds {
   start: { x: number; y: number };
   end: { x: number; y: number };
+  /** 起点挂在哪条边上 —— 折线要知道「从右边出就得横着出」 */
+  fromSide: AnchorSide;
+  /** 终点挂在哪条边上 */
+  toSide: AnchorSide;
 }
 
 function sideOf(anchor: AnchorSide | undefined): 'explicit' | 'auto' {
@@ -150,7 +154,9 @@ export function assignEndpoints(
     const start = points.get(`${connector.id}\u0000start`);
     const end = points.get(`${connector.id}\u0000end`);
     if (start === undefined || end === undefined) continue;
-    result.set(connector.id, { start, end });
+    const info = resolved.get(connector.id);
+    if (info === undefined) continue;
+    result.set(connector.id, { start, end, fromSide: info.fromSide, toSide: info.toSide });
   }
   return result;
 }

@@ -713,7 +713,12 @@ export function CanvasView({
             const spread = ends.get(connector.id) ?? fallbackEnds(connector);
             const from = spread.start;
             const to = spread.end;
-            const d = connectorPath(from, to, connector.routing as ConnectorRouting);
+            // 把「挂在哪条边」也带上：折线得按边的法线进出，否则会沿着
+            // 目标框的边框往上爬（看着像连到了角上，还跟边框重合）。
+            const sides = ends.get(connector.id);
+            const d = connectorPath(from, to, connector.routing as ConnectorRouting, {
+              ...(sides === undefined ? {} : { fromSide: sides.fromSide, toSide: sides.toSide }),
+            });
             const label = connectorLabelPoint(from, to, 12, connector.routing as ConnectorRouting);
             const active = selected.has(connector.id);
             return (

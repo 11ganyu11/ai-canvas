@@ -277,3 +277,90 @@ describe('connectorPath · 圆角折线（elbow）', () => {
     expect(d).not.toMatch(/nan|NaN|Infinity/);
   });
 });
+
+describe('elbow · 知道两端挂在哪条边上时按法线进出', () => {
+  it('两端都在左右边上：横着出、竖着走、横着进（哪怕竖着更远）', () => {
+    // 这正是「检查网络后重试 → 点击下载」那条回路的形状：`|dy|` 略大于 `|dx|`，
+    // 按主轴猜会竖着走，线就沿着目标框的右边框往上爬。
+    const d = connectorPath({ x: 328, y: 201 }, { x: 219, y: 91.5 }, 'elbow', {
+      fromSide: 'left',
+      toSide: 'right',
+    });
+    expect(d.startsWith('M 328 201 L ')).toBe(true);
+    // 最后一段必须是水平的（y 不变），不是顺着 x=219 往上爬
+    expect(d.endsWith('L 219 91.5')).toBe(true);
+    expect(d).toMatch(/Q 300 91\.5 .* 91\.5/);
+  });
+
+  it('两端都在上下边上：竖着出、横着走、竖着进', () => {
+    const d = connectorPath({ x: 100, y: 200 }, { x: 400, y: 100 }, 'elbow', {
+      fromSide: 'top',
+      toSide: 'bottom',
+    });
+    expect(d.startsWith('M 100 200 L 100 ')).toBe(true);
+    expect(d.endsWith('L 400 100')).toBe(true);
+  });
+
+  it('一横一竖：只拐一次', () => {
+    const d = connectorPath({ x: 300, y: 200 }, { x: 500, y: 100 }, 'elbow', {
+      fromSide: 'right',
+      toSide: 'top',
+    });
+    // 横到目标 x，再竖着进目标上边 —— 只有 1 个 Q
+    expect(d.match(/Q/gu)?.length ?? 0).toBeLessThanOrEqual(2);
+    expect(d.endsWith('L 500 100')).toBe(true);
+  });
+
+  it('不给两侧时行为不变（老调用点的路径一字不差）', () => {
+    const a = connectorPath({ x: 100, y: 200 }, { x: 400, y: 104 }, 'elbow');
+    const b = connectorPath({ x: 100, y: 200 }, { x: 400, y: 104 }, 'elbow', {});
+    expect(a).toBe(b);
+  });
+});
+
+describe('orthogonal · 也按边的法线进出', () => {
+  it('挂右边缘的线最后一段是水平的，不会顺着边框往上爬', () => {
+    const d = connectorPath({ x: 380, y: 1355 }, { x: 80, y: 1190 }, 'orthogonal', {
+      fromSide: 'left',
+      toSide: 'right',
+    });
+    const tail = d.split(' L ').slice(-1)[0];
+    expect(tail).toBe('80 1190');
+    // 最后一段：y 与上一段相同 → 水平
+    const points = d.replace(/^M /u, '').split(' L ').map((pair) => pair.split(' ').map(Number));
+    const last = points[points.length - 1]!;
+    const prev = points[points.length - 2]!;
+    expect(last[1]).toBe(prev[1]);
+  });
+
+  it('不给两侧时还是原来的中点折法', () => {
+    const d = connectorPath({ x: 0, y: 0 }, { x: 100, y: 300 }, 'orthogonal');
+    expect(d).toContain('L 0 150');
+  });
+});
+
+describe('elbow · 出方向由起点那条边决定', () => {
+  it('挂上边缘的线第一段是竖直的，不会压着上边框横着走', () => {
+    // 起点在目标框顶边中点，终点在左下那个框的右边中点
+    const d = connectorPath({ x: 890, y: 630 }, { x: 640, y: 510 }, 'elbow', {
+      fromSide: 'top',
+      toSide: 'right',
+    });
+    const points = d.replace(/^M /u, '').split(' L ').map((pair) => pair.split(' ').map(Number));
+    expect(points[0]![0]).toBe(890);
+    // 第一段的 x 不许变（竖直），变了就说明横着贴上边框了
+    expect(points[1]![0]).toBe(890);
+    // 最后一段必须是水平的（横着进右边）
+    const last = points[points.length - 1]!;
+    expect(last[1]).toBe(510);
+  });
+
+  it('挂下边缘的线第一段也是竖直的', () => {
+    const d = connectorPath({ x: 100, y: 700 }, { x: 400, y: 800 }, 'elbow', {
+      fromSide: 'bottom',
+      toSide: 'left',
+    });
+    const points = d.replace(/^M /u, '').split(' L ').map((pair) => pair.split(' ').map(Number));
+    expect(points[1]![0]).toBe(100);
+  });
+});

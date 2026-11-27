@@ -51,7 +51,20 @@ const ELBOW_RADIUS = 10;
 /** 两个方向差得这么小就当成对齐了，退化成一条直线 —— 平地上硬拐两个弯更难看。 */
 const ELBOW_SAME_ROW = 8;
 
-function elbowPath(x1: number, y1: number, x2: number, y2: number): string {
+function elbowPath(x1: number, y1: number, x2: number, y2: number, options: ElbowOptions = {}): string {
+  const { fromSide, toSide } = options;
+
+  /**
+   * 知道两端挂在哪条边时，**必须按边的法线方向进出**。
+   *
+   * 不知道（老调用点 / 导出时才补）就按主轴猜 —— 猜错的表现很具体：
+   * 「检查网络后重试」挂在右边的中点上，按主轴猜成竖走，线就沿着
+   * 那个框的右边框往上爬，看起来像连到了角上，还跟边框重合。
+   */
+  if (fromSide !== undefined && toSide !== undefined) {
+    return sidePath(x1, y1, x2, y2, fromSide, toSide, true);
+  }
+
   const dx = x2 - x1;
   const dy = y2 - y1;
 
@@ -65,25 +78,96 @@ function elbowPath(x1: number, y1: number, x2: number, y2: number): string {
   }
 
   const horizontal = Math.abs(dx) >= Math.abs(dy);
-  const sx = dx >= 0 ? 1 : -1;
-  const sy = dy >= 0 ? 1 : -1;
+  return horizontal ? pathH(x1, y1, x2, y2, true) : pathV(x1, y1, x2, y2, true);
+}
 
-  if (horizontal) {
-    // 先横到 mid、竖着走到 y2、再横进孩子
-    const mid = n(x1 + sx * Math.min(ELBOW_STUB, Math.abs(dx) / 2));
-    const r = n(Math.min(ELBOW_RADIUS, Math.abs(mid - x1) / 2, Math.abs(dy) / 2));
-    return [
-      `M ${x1} ${y1}`,
-      `L ${n(mid - sx * r)} ${y1}`,
-      `Q ${mid} ${y1} ${mid} ${n(y1 + sy * r)}`,
-      `L ${mid} ${n(y2 - sy * r)}`,
-      `Q ${mid} ${y2} ${n(mid + sx * r)} ${y2}`,
-      `L ${x2} ${y2}`,
-    ].join(' ');
+/**
+ * 按两端的边来走线：`rounded` 控制圆角（elbow）还是尖角（orthogonal）。
+ *
+ * 三种情况：
+ * - 两端都横（左/右）：横竖横
+ * - 两端都竖（上/下）：竖横竖
+ * - 一横一竖：拐一次，前提是沿出边方向走得出去；走不出去就退化成另一种
+ */
+function sidePath(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  fromSide: AnchorSide,
+  toSide: AnchorSide,
+  rounded: boolean,
+): string {
+  const fromHoriz = fromSide === 'left' || fromSide === 'right';
+  const toHoriz = toSide === 'left' || toSide === 'right';
+
+  if (fromHoriz === toHoriz) {
+    return fromHoriz ? pathH(x1, y1, x2, y2, rounded) : pathV(x1, y1, x2, y2, rounded);
   }
 
+  if (fromHoriz) {
+    // 出方向由**起点所在边**决定：挂左边就往左出，挂右边就往右出。
+    const sx = fromSide === 'left' ? -1 : 1;
+    if ((x2 - x1) * sx >= 0) {
+      // 横到目标的 x，再竖着进它的上/下边
+      if (rounded) {
+        const vy = toSide === 'top' ? -1 : 1;
+        return `M ${x1} ${y1} L ${n(x2 - sx * ELBOW_RADIUS)} ${y1} Q ${x2} ${y1} ${x2} ${n(y1 + vy * ELBOW_RADIUS)} L ${x2} ${y2}`;
+      }
+      return `M ${x1} ${y1} L ${x2} ${y1} L ${x2} ${y2}`;
+    }
+    // 目标在反方向：横着出不去，改成先竖着走
+    return pathV(x1, y1, x2, y2, rounded);
+  }
+
+  // 起点挂在上下边：出方向同样由**起点所在边**决定。
+  const sy = fromSide === 'top' ? -1 : 1;
+  if ((y2 - y1) * sy >= 0) {
+    // 竖到目标的 y，再横着进它的左/右边
+    if (rounded) {
+      const hx = toSide === 'left' ? -1 : 1;
+      return `M ${x1} ${y1} L ${x1} ${n(y2 - sy * ELBOW_RADIUS)} Q ${x1} ${y2} ${n(x1 + hx * ELBOW_RADIUS)} ${y2} L ${x2} ${y2}`;
+    }
+    return `M ${x1} ${y1} L ${x1} ${y2} L ${x2} ${y2}`;
+  }
+  return pathH(x1, y1, x2, y2, rounded);
+}
+
+/** 横 → 竖 → 横（两端都挂在左右边上时用这个） */
+function pathH(x1: number, y1: number, x2: number, y2: number, rounded: boolean): string {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  if (Math.abs(dy) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
+  if (Math.abs(dx) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
+  if (Math.abs(dx) < ELBOW_STUB * 2 || Math.abs(dy) < ELBOW_STUB * 2) return `M ${x1} ${y1} L ${x2} ${y2}`;
+  const sx = dx >= 0 ? 1 : -1;
+  const sy = dy >= 0 ? 1 : -1;
+  // 先横到 mid、竖着走到 y2、再横进孩子
+  const mid = n(x1 + sx * Math.min(ELBOW_STUB, Math.abs(dx) / 2));
+    const r = n(Math.min(ELBOW_RADIUS, Math.abs(mid - x1) / 2, Math.abs(dy) / 2));
+  if (!rounded) return `M ${x1} ${y1} L ${mid} ${y1} L ${mid} ${y2} L ${x2} ${y2}`;
+  return [
+    `M ${x1} ${y1}`,
+    `L ${n(mid - sx * r)} ${y1}`,
+    `Q ${mid} ${y1} ${mid} ${n(y1 + sy * r)}`,
+    `L ${mid} ${n(y2 - sy * r)}`,
+    `Q ${mid} ${y2} ${n(mid + sx * r)} ${y2}`,
+    `L ${x2} ${y2}`,
+  ].join(' ');
+}
+
+/** 竖 → 横 → 竖（两端都挂在上下边上时用这个） */
+function pathV(x1: number, y1: number, x2: number, y2: number, rounded: boolean): string {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  if (Math.abs(dy) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
+  if (Math.abs(dx) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
+  if (Math.abs(dx) < ELBOW_STUB * 2 || Math.abs(dy) < ELBOW_STUB * 2) return `M ${x1} ${y1} L ${x2} ${y2}`;
+  const sx = dx >= 0 ? 1 : -1;
+  const sy = dy >= 0 ? 1 : -1;
   const mid = n(y1 + sy * Math.min(ELBOW_STUB, Math.abs(dy) / 2));
   const r = n(Math.min(ELBOW_RADIUS, Math.abs(mid - y1) / 2, Math.abs(dx) / 2));
+  if (!rounded) return `M ${x1} ${y1} L ${x1} ${mid} L ${x2} ${mid} L ${x2} ${y2}`;
   return [
     `M ${x1} ${y1}`,
     `L ${x1} ${n(mid - sy * r)}`,
@@ -94,6 +178,13 @@ function elbowPath(x1: number, y1: number, x2: number, y2: number): string {
   ].join(' ');
 }
 
+export interface ElbowOptions {
+  /** 起点挂在元素的哪条边上。有它才能保证「从右边出就横着出」。 */
+  fromSide?: AnchorSide;
+  /** 终点挂在元素的哪条边上。 */
+  toSide?: AnchorSide;
+}
+
 /**
  * 算出连线的 SVG path。
  *
@@ -101,9 +192,15 @@ function elbowPath(x1: number, y1: number, x2: number, y2: number): string {
  * - orthogonal  : 拐一次直角。往 Y 方向走得多就在 Y 中点拐，否则在 X 中点拐；
  *                 两端已经对齐时退化成一条直线（画三段重叠的线看着会有毛刺）
  * - curve       : 三次贝塞尔，控制点沿主轴推出距离的 40%
- * - elbow       : 圆角折线（先横、再竖、再横），思维导图 / 组织结构图用这个
+ * - elbow       : 圆角折线（先横、再竖、再横）。给了 `options.fromSide/toSide`
+ *                 就按边的法线进出；没给就按主轴猜（老调用点保持原样）
  */
-export function connectorPath(from: Point, to: Point, routing: ConnectorRouting = 'straight'): string {
+export function connectorPath(
+  from: Point,
+  to: Point,
+  routing: ConnectorRouting = 'straight',
+  options: ElbowOptions = {},
+): string {
   const x1 = n(from.x);
   const y1 = n(from.y);
   const x2 = n(to.x);
@@ -111,7 +208,7 @@ export function connectorPath(from: Point, to: Point, routing: ConnectorRouting 
   const start = `M ${x1} ${y1}`;
   const end = `${x2} ${y2}`;
 
-  if (routing === 'elbow') return elbowPath(x1, y1, x2, y2);
+  if (routing === 'elbow') return elbowPath(x1, y1, x2, y2, options);
 
   if (routing === 'curve') {
     const dx = x2 - x1;
@@ -124,6 +221,9 @@ export function connectorPath(from: Point, to: Point, routing: ConnectorRouting 
   }
 
   if (routing === 'orthogonal') {
+    if (options.fromSide !== undefined && options.toSide !== undefined) {
+      return sidePath(x1, y1, x2, y2, options.fromSide, options.toSide, false);
+    }
     // 已经对齐就直接画一条，别输出三段重叠的路径。
     if (x1 === x2 || y1 === y2) return `${start} L ${end}`;
 
