@@ -296,6 +296,26 @@ function layeredLayout(
   return placed;
 }
 
+/**
+ * 两个框之间该从哪条边出、进哪条边。
+ *
+ * 不用 `edgeAnchors`：它按「哪条边最近」挑，一个框上挂三根线时常常三条
+ * 都选同一条边，端点挤在一个点上——整理完看着像三条线穿过一个针眼。
+ * 这里按**方向的主轴**决定（竖向为主就走上下、横向为主就走左右），
+ * 竖着往下连的从底边出、往上连的从顶边出，自然就散开了。
+ */
+function facingSides(
+  fromBox: { x: number; y: number; width: number; height: number },
+  toBox: { x: number; y: number; width: number; height: number },
+): { from: 'top' | 'bottom' | 'left' | 'right'; to: 'top' | 'bottom' | 'left' | 'right' } {
+  const dx = toBox.x + toBox.width / 2 - (fromBox.x + fromBox.width / 2);
+  const dy = toBox.y + toBox.height / 2 - (fromBox.y + fromBox.height / 2);
+  if (Math.abs(dy) >= Math.abs(dx)) {
+    return dy >= 0 ? { from: 'bottom', to: 'top' } : { from: 'top', to: 'bottom' };
+  }
+  return dx >= 0 ? { from: 'right', to: 'left' } : { from: 'left', to: 'right' };
+}
+
 export function connectorAnchors(
   elements: readonly CanvasElement[],
   at: ReadonlyMap<ElementId, { x: number; y: number }>,
@@ -322,7 +342,7 @@ export function connectorAnchors(
         // **上方正中间**进目标框 —— 从右边中点进去会斜着扎在框角上，
         // 用户看着像「线没连上」。
         ? { from: 'left' as const, to: 'top' as const }
-        : edgeAnchors(fromBox, toBox);
+        : facingSides(fromBox, toBox);
     anchors.push({
       id: el.id,
       from: { kind: 'element', elementId: fromId, anchor: sides.from },
