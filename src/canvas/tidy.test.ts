@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { CanvasElement, ConnectorElement, NoteElement, ShapeElement, TextElement } from '../types/canvas';
 import {
+  POLISH_ROW_GAP,
   planPolish,
   planTidy,
   SIMILAR_RATIO,
@@ -346,25 +347,27 @@ describe('planTidy · 标题跟着它那张图走', () => {
   });
 });
 
-describe('planPolish · 只做局部优化，不动整体结构', () => {
-  it('同一行里 y 差一点的会被对齐', () => {
+describe('planPolish · 把框摆成整齐的网格', () => {
+  it('同一行里 y 差一点的会被拉平到同一行', () => {
     const plan = planPolish([shape('a', 0, 100), shape('b', 240, 112)]);
-    expect(plan.moves.map((m) => m.id)).toContain('b');
-    expect(plan.moves.find((m) => m.id === 'b')!.y).toBe(100);
+    const a = plan.moves.find((m) => m.id === 'a');
+    const b = plan.moves.find((m) => m.id === 'b');
+    expect((a?.y ?? 100)).toBe(b?.y ?? 100);
   });
 
-  it('挪得太多就不挪 —— 不把整张图搬走', () => {
-    const plan = planPolish([shape('a', 0, 0), shape('b', 4000, 0)]);
-    expect(plan.moves).toHaveLength(0);
-  });
-
-  it('本来就不重叠、也对齐的画布：一个都不动', () => {
-    const plan = planPolish([shape('a', 0, 0), shape('b', 200, 0)]);
-    expect(plan.moves).toHaveLength(0);
+  it('行距统一：两行的间距就是 POLISH_ROW_GAP', () => {
+    const plan = planPolish([shape('a', 0, 0), shape('b', 0, 200)]);
+    const at = new Map(plan.moves.map((m) => [m.id, m]));
+    const aY = at.get('a')?.y ?? 0;
+    expect(at.get('b')!.y - aY).toBe(60 + POLISH_ROW_GAP);
   });
 
   it('压在一起的会被推开', () => {
     const plan = planPolish([shape('a', 0, 0), shape('b', 10, 10)]);
     expect(plan.moves.length).toBeGreaterThan(0);
+  });
+
+  it('空画布不炸', () => {
+    expect(planPolish([]).moves).toHaveLength(0);
   });
 });

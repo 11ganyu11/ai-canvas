@@ -655,6 +655,8 @@ export const POLISH_ROW_TOLERANCE = 24;
 export const POLISH_MAX_SHIFT = 64;
 /** 同层相邻元素之间想要的空隙。 */
 export const POLISH_GAP = 40;
+/** 行与行之间的空隙。 */
+export const POLISH_ROW_GAP = 56;
 
 /**
  * 只做局部优化：同层对齐 + 拆重叠，**不动整体结构**。
@@ -664,57 +666,53 @@ export const POLISH_GAP = 40;
  * 所有的位移都有上限（`POLISH_MAX_SHIFT`），超了就保持原样。
  */
 export function planPolish(elements: readonly CanvasElement[], options: TidyOptions = {}): TidyPlan {
-  const gapX = options.gapX ?? POLISH_GAP;
+  const colGap = options.gapX ?? POLISH_GAP;
+  const rowGap = options.gapY ?? POLISH_ROW_GAP;
   const geoms = elements.filter(isGeometric);
-  const at = new Map<ElementId, { x: number; y: number }>(geoms.map((el) => [el.id, { x: el.x, y: el.y }]));
+  if (geoms.length === 0) return { moves: [], clusters: [], anchors: [] };
 
-  // ① 按竖直中心分行
+  // ① 分行：竖直中心相差 ≤24 的算一行
   const rows: GeometricElement[][] = [];
   for (const el of [...geoms].sort((a, b) => a.y + a.height / 2 - (b.y + b.height / 2))) {
     const center = el.y + el.height / 2;
-    const row = rows.find((line) => {
-      const first = line[0]!;
-      return Math.abs(first.y + first.height / 2 - center) <= POLISH_ROW_TOLERANCE;
-    });
+    const row = rows.find((line) => Math.abs(line[0]!.y + line[0]!.height / 2 - center) <= POLISH_ROW_TOLERANCE);
     if (row === undefined) rows.push([el]);
     else row.push(el);
   }
 
-  // ② 每一行：统一 y（小幅），按 x 排开、间距补齐（也小幅）
-  for (const row of rows) {
-    if (row.length < 2) continue;
-    // 对齐到这一行**最高的那个**（min y），不是平均值 —— 取平均会让一行
-    // 上下都不靠，看起来更松。
-    const targetY = Math.min(...row.map((el) => el.y));
-    const inRow = [...row].sort((a, b) => (at.get(a.id)!.x - at.get(b.id)!.x) || (a.id < b.id ? -1 : 1));
-    let cursor: number | null = null;
-    let previous: GeometricElement | null = null;
-    for (const el of inRow) {
-      const here = at.get(el.id)!;
-      if (Math.abs(targetY - here.y) <= POLISH_MAX_SHIFT / 2) here.y = targetY;
-      if (previous !== null && cursor !== null) {
-        const wanted = Math.round(cursor + previous.width + gapX);
-        if (Math.abs(wanted - here.x) <= POLISH_MAX_SHIFT) here.x = wanted;
-      }
-      previous = el;
-      cursor = at.get(el.id)!.x;
+  // ② 行距统一、每行水平居中：整张图的重心不动，但上下左右都对齐
+  const widths = new Map<ElementId, number>();
+  for (const el of geoms) widths.set(el.id, Math.max(el.width, widestOf(el)));
+  const rowWidths = rows.map((row) =>
+    row.reduce((sum, el) => sum + widths.get(el.id)!, 0) + colGap * (row.length - 1),
+  );
+  const lefts = new Map<ElementId, number>();
+  const centerX = geoms.reduce((sum, el) => sum + el.x + el.width / 2, 0) / geoms.length;
+
+  let cursorY = Math.min(...geoms.map((el) => el.y));
+  rows.forEach((row, index) => {
+    const height = Math.max(...row.map((el) => el.height));
+    let cursorX = Math.round(centerX - rowWidths[index]! / 2);
+    for (const el of [...row].sort((a, b) => a.x - b.x)) {
+      lefts.set(el.id, cursorX);
+      cursorX += widths.get(el.id)! + colGap;
     }
-  }
+    for (const el of row) {
+      // 同一行里竖直居中
+      lefts.set(`${el.id}:y` as ElementId, cursorY + Math.round((height - el.height) / 2));
+    }
+    cursorY += height + rowGap;
+  });
 
-  // ③ 还压在一起的就往下推开（只往下，不左右乱挪）
-  for (const fix of separateMoves(elements, at, 12)) at.set(fix.id, { x: fix.x, y: fix.y });
-
-  // ④ 只返回真的动了的
   const moves: TidyMove[] = [];
   for (const el of geoms) {
-    const now = at.get(el.id)!;
-    if (Math.round(now.x) !== Math.round(el.x) || Math.round(now.y) !== Math.round(el.y)) {
-      moves.push({ id: el.id, x: Math.round(now.x), y: Math.round(now.y) });
-    }
+    const x = lefts.get(el.id)!;
+    const y = lefts.get(`${el.id}:y` as ElementId)!;
+    if (x !== Math.round(el.x) || y !== Math.round(el.y)) moves.push({ id: el.id, x, y });
   }
-  // 一个都没动就别提「连线边」了：否则调用方会以为有活干，
-  // 落一条只有 anchors 的空 patch，用户看到「只动了 0 个元素」。
   if (moves.length === 0) return { moves: [], clusters: [], anchors: [] };
-  const anchors = connectorAnchors(elements, at);
-  return { moves, clusters: [], anchors };
+  const at = new Map<ElementId, { x: number; y: number }>(
+    geoms.map((el) => [el.id, { x: lefts.get(el.id)!, y: lefts.get(`${el.id}:y` as ElementId)! }]),
+  );
+  return { moves, clusters: [], anchors: connectorAnchors(elements, at) };
 }
