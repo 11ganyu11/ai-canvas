@@ -634,7 +634,34 @@ export function CanvasView({
         target?.type === 'text'
           ? { id, patch: { ...patch, autoSize: false } }
           : { id, patch };
-      store.updateElements([spec], 'user');
+      // 顺手把「本来就是贴着这个框的固定点端点」改写成挂在元素上 ——
+      // 不改的话，拖完之后它仍然是死的，下次改大小又只剩它不动。
+      const nearEdge = (point: { x: number; y: number }): AnchorSide | null => {
+        const b = startBounds;
+        const sides: Array<[AnchorSide, number]> = [
+          ['left', Math.abs(point.x - b.x)],
+          ['right', Math.abs(point.x - (b.x + b.width))],
+          ['top', Math.abs(point.y - b.y)],
+          ['bottom', Math.abs(point.y - (b.y + b.height))],
+        ];
+        const nearest = sides.reduce((best, item) => (item[1] < best[1] ? item : best));
+        return nearest[1] > 8 ? null : nearest[0];
+      };
+      const rewires: UpdateElementSpec[] = [];
+      for (const el of store.listElements()) {
+        if (!isConnector(el)) continue;
+        const fromSide = el.from.kind === 'point' ? nearEdge(el.from) : null;
+        const toSide = el.to.kind === 'point' ? nearEdge(el.to) : null;
+        if (fromSide === null && toSide === null) continue;
+        rewires.push({
+          id: el.id,
+          patch: {
+            ...(fromSide === null ? {} : { from: { kind: 'element', elementId: id, anchor: fromSide } }),
+            ...(toSide === null ? {} : { to: { kind: 'element', elementId: id, anchor: toSide } }),
+          },
+        });
+      }
+      store.updateElements([spec, ...rewires], 'user');
       return;
     }
     if (marquee !== null && marquee.pointerId === event.pointerId) {
@@ -776,11 +803,29 @@ export function CanvasView({
             };
             const fromId = connector.from.kind === 'element' ? connector.from.elementId : null;
             const toId = connector.to.kind === 'element' ? connector.to.elementId : null;
+            // 有的连线端点是**固定坐标**（AI 生成时常这样），它天生不跟框走。
+            // 只要这个点原来就贴着被改大小那个框的边框，就说明它其实属于那个框：
+            // 按预览盒子重新贴边算一次，松手时再把这种端点改写成「挂在元素上」。
+            const followPoint = (
+              point: { x: number; y: number },
+              endpoint: typeof connector.from,
+            ): { x: number; y: number } => {
+              if (resize === null || endpoint.kind === 'element') return point;
+              const b = resize.startBounds;
+              const sides: Array<[AnchorSide, number, { x: number; y: number }]> = [
+                ['left', Math.abs(point.x - b.x), { x: resize.box.x, y: resize.box.y + resize.box.height / 2 }],
+                ['right', Math.abs(point.x - (b.x + b.width)), { x: resize.box.x + resize.box.width, y: resize.box.y + resize.box.height / 2 }],
+                ['top', Math.abs(point.y - b.y), { x: resize.box.x + resize.box.width / 2, y: resize.box.y }],
+                ['bottom', Math.abs(point.y - (b.y + b.height)), { x: resize.box.x + resize.box.width / 2, y: resize.box.y + resize.box.height }],
+              ];
+              const nearest = sides.reduce((best, item) => (item[1] < best[1] ? item : best));
+              return nearest[1] > 8 ? point : nearest[2];
+            };
             const fromDelta =
               fromId !== null && dragging(fromId) ? shift : resizeShift(fromId, sides?.fromSide);
             const toDelta = toId !== null && dragging(toId) ? shift : resizeShift(toId, sides?.toSide);
-            const fromLifted = { x: from.x + fromDelta.x, y: from.y + fromDelta.y };
-            const toLifted = { x: to.x + toDelta.x, y: to.y + toDelta.y };
+            const fromLifted = followPoint({ x: from.x + fromDelta.x, y: from.y + fromDelta.y }, connector.from);
+            const toLifted = followPoint({ x: to.x + toDelta.x, y: to.y + toDelta.y }, connector.to);
             const d = connectorPath(fromLifted, toLifted, connector.routing as ConnectorRouting, {
               ...(sides === undefined ? {} : { fromSide: sides.fromSide, toSide: sides.toSide }),
             });
