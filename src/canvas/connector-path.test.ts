@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { connectorLabelPoint, connectorPath, edgeAnchors } from './connector-path';
+import { connectorLabelOnPath, connectorLabelPoint, connectorPath, edgeAnchors } from './connector-path';
 
 const FROM = { x: 0, y: 0 };
 
@@ -362,5 +362,37 @@ describe('elbow · 出方向由起点那条边决定', () => {
     });
     const points = d.replace(/^M /u, '').split(' L ').map((pair) => pair.split(' ').map(Number));
     expect(points[1]![0]).toBe(100);
+  });
+});
+
+describe('connectorLabelOnPath · 标签跟着线走，不落在空地上', () => {
+  it('横线：和原来的「中点往上推」完全一样', () => {
+    expect(connectorLabelOnPath('M 0 100 L 300 100', 12)).toEqual({ x: 150, y: 88 });
+  });
+
+  it('竖线：和原来的「中点往右推」完全一样', () => {
+    expect(connectorLabelOnPath('M 200 200 L 200 260', 12)).toEqual({ x: 212, y: 230 });
+  });
+
+  it('折线绕开时，标签落在折线的中段上，而不是两点之间的空地', () => {
+    // 从 (890,630) 上到 510，再横回 (640,510)：一半弧长在第二段的中间
+    const point = connectorLabelOnPath('M 890 630 L 890 510 L 640 510', 12);
+    expect(point).toEqual({ x: 825, y: 522 });
+  });
+
+  it('标签离线的距离就是 offset —— 既压不住线，也不会飘远', () => {
+    const d = 'M 890 630 L 890 510 L 640 510';
+    const point = connectorLabelOnPath(d, 12)!;
+    // 第二段是 y = 510 的横线，标签的 y 应该正好是 522
+    expect(Math.abs(point.y - 510)).toBe(12);
+  });
+
+  it('曲线也采样得到中点（不会返回 null）', () => {
+    const point = connectorLabelOnPath('M 0 0 C 100 0 200 100 300 100', 12);
+    expect(point).not.toBeNull();
+  });
+
+  it('空路径返回 null，让调用方退回老算法', () => {
+    expect(connectorLabelOnPath('', 12)).toBeNull();
   });
 });

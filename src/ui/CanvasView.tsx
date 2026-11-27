@@ -9,7 +9,7 @@ import {
   type ReactElement,
 } from 'react';
 import { assignEndpoints } from '../canvas/anchor-spread';
-import { connectorLabelPoint, connectorPath, type ConnectorRouting } from '../canvas/connector-path';
+import { connectorLabelOnPath, connectorLabelPoint, connectorPath, type ConnectorRouting } from '../canvas/connector-path';
 import { elementsInRect, normalizeRect } from '../canvas/marquee';
 import { RESIZE_HANDLES, resizeBounds, type ResizeHandle } from '../canvas/resize';
 import { elementPaintStyle } from '../canvas/element-paint';
@@ -719,7 +719,12 @@ export function CanvasView({
             const d = connectorPath(from, to, connector.routing as ConnectorRouting, {
               ...(sides === undefined ? {} : { fromSide: sides.fromSide, toSide: sides.toSide }),
             });
-            const label = connectorLabelPoint(from, to, 12, connector.routing as ConnectorRouting);
+            // 标签贴在**真正画出来的那条线**上（沿路径走一半再让开），
+            // 不能只取两端的中点 —— 折线绕开时中点会落在空地上，
+            // 用户看到的是一句「否」飘在画布中央，不知道它属于哪条线。
+            const label =
+              connectorLabelOnPath(d, 12) ??
+              connectorLabelPoint(from, to, 12, connector.routing as ConnectorRouting);
             const active = selected.has(connector.id);
             return (
               <g key={connector.id}>

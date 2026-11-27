@@ -268,3 +268,109 @@ export function connectorLabelPoint(
 
   return vertical ? { x: n(x + offset), y } : { x, y: n(y - offset) };
 }
+
+
+/* ============================================================================
+ * 标签要贴在**真正画出来的那条线**上
+ * ============================================================================
+ * 原来标签放在「两个端点的中点朝侧方推一点」。两点之间没有线的时候这不成立：
+ * 折线绕了一大圈、或者把菱形拖成了正方形让走线换了个方向，中点就落在了
+ * 空地上 —— 用户看到的是一句「否」飘在画布中央，根本不知道它属于哪条线。
+ *
+ * 所以标签的位置改成从 path 本身取：沿路径走一半弧长，再沿该处的法线让开。
+ * 直线、已对齐的折线算出来和原来完全一样（法线就是那个侧方），
+ * 只有「线不经过两点中间」的情况会变 —— 那正是原来出错的情况。
+ */
+
+interface PathSegment {
+  from: Point;
+  to: Point;
+  length: number;
+}
+
+/** 把 `d` 拆成折线（Q / C 采样成小段）。只认我们自己生成的命令。 */
+function pathSegments(d: string, steps = 8): PathSegment[] {
+  const tokens = d.match(/[a-zA-Z]|-?\d*\.?\d+(?:e[-+]?\d+)?/giu) ?? [];
+  const segments: PathSegment[] = [];
+  let current: Point = { x: 0, y: 0 };
+  let start: Point = { x: 0, y: 0 };
+  let index = 0;
+
+  const push = (to: Point): void => {
+    const length = Math.hypot(to.x - current.x, to.y - current.y);
+    if (length > 0) segments.push({ from: current, to, length });
+    current = to;
+  };
+  const num = (): number => Number(tokens[index++]);
+
+  while (index < tokens.length) {
+    const token = tokens[index++]!;
+    if (/^[a-z]$/u.test(token)) {
+      // 相对命令（我们不用，但别让别人的 path 把解析器弄崩）
+      const upper = token.toUpperCase();
+      if (upper === 'M') { current = { x: current.x + num(), y: current.y + num() }; start = current; }
+      else if (upper === 'L') push({ x: current.x + num(), y: current.y + num() });
+      else if (upper === 'Z') push(start);
+      continue;
+    }
+    if (!/^[a-z]$/iu.test(token)) continue;
+    const cmd = token.toUpperCase();
+    if (cmd === 'M') { current = { x: num(), y: num() }; start = current; continue; }
+    if (cmd === 'L') { push({ x: num(), y: num() }); continue; }
+    if (cmd === 'H') { push({ x: num(), y: current.y }); continue; }
+    if (cmd === 'V') { push({ x: current.x, y: num() }); continue; }
+    if (cmd === 'Z') { push(start); continue; }
+    if (cmd === 'Q') {
+      const cx = num(); const cy = num(); const x = num(); const y = num();
+      const ox = current.x; const oy = current.y;
+      for (let i = 1; i <= steps; i += 1) {
+        const t = i / steps;
+        const mt = 1 - t;
+        push({ x: mt * mt * ox + 2 * mt * t * cx + t * t * x, y: mt * mt * oy + 2 * mt * t * cy + t * t * y });
+      }
+      continue;
+    }
+    if (cmd === 'C') {
+      const c1x = num(); const c1y = num(); const c2x = num(); const c2y = num(); const x = num(); const y = num();
+      const ox = current.x; const oy = current.y;
+      for (let i = 1; i <= steps; i += 1) {
+        const t = i / steps;
+        const mt = 1 - t;
+        push({
+          x: mt * mt * mt * ox + 3 * mt * mt * t * c1x + 3 * mt * t * t * c2x + t * t * t * x,
+          y: mt * mt * mt * oy + 3 * mt * mt * t * c1y + 3 * mt * t * t * c2y + t * t * t * y,
+        });
+      }
+      continue;
+    }
+  }
+  return segments;
+}
+
+/**
+ * 标签该画在哪：沿路径走到一半弧长，再沿该处的法线让开 `offset`。
+ *
+ * 法线的取法沿用原来的手绘习惯：横着的线把字推**上方**，竖着的线推**右方**。
+ * 这样直线和「两端已对齐」的折线算出来的点跟老实现一模一样。
+ */
+export function connectorLabelOnPath(d: string, offset = 12): Point | null {
+  const segments = pathSegments(d);
+  if (segments.length === 0) return null;
+
+  const total = segments.reduce((sum, segment) => sum + segment.length, 0);
+  let walked = 0;
+  let hit = segments[segments.length - 1]!;
+  for (const segment of segments) {
+    if (walked + segment.length >= total / 2) { hit = segment; break; }
+    walked += segment.length;
+  }
+
+  const along = hit.length === 0 ? 0 : (total / 2 - walked) / hit.length;
+  const x = hit.from.x + (hit.to.x - hit.from.x) * along;
+  const y = hit.from.y + (hit.to.y - hit.from.y) * along;
+  const dx = hit.to.x - hit.from.x;
+  const dy = hit.to.y - hit.from.y;
+  const length = Math.hypot(dx, dy) || 1;
+  // 法线 (dy, -dx)：横线朝上、竖线朝右，和原来「侧方推一点」的习惯一致。
+  return { x: n(x + (dy / length) * offset), y: n(y - (dx / length) * offset) };
+}
