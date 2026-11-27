@@ -265,7 +265,7 @@ describe('多标签页同步 · 坏消息不该让画布不能用了', () => {
     expect(isSyncPatchMessage({ ...good, patch: { id: 'x', ops: 'nope' } })).toBe(false);
   });
 
-  it('对方发来一笔引用不存在元素的改动，只丢这一笔，画布照常可用', () => {
+  it('对方发来一笔引用不存在元素的改动：安静丢掉，不报错也不污染日志', () => {
     const store = createCanvasStore({ doc: docWith('broken') });
     const errors: unknown[] = [];
     const port: SyncPort = {
@@ -299,7 +299,11 @@ describe('多标签页同步 · 坏消息不该让画布不能用了', () => {
       },
     });
 
-    expect(errors).toHaveLength(1);
+    // 元素级合并会把「改一个本地没有的元素」当成过期消息直接跳过 ——
+    // 这在乱序到达时也会发生（对方先改后建），不该当成错误弹给人看，
+    // 也不该在日志里留一条「同步了但什么都没变」。
+    expect(errors).toHaveLength(0);
+    expect(store.getLog()).toHaveLength(0);
     // 画布还在，而且还能接着改。
     expect(() =>
       store.createElements([{ type: 'note', x: 0, y: 0, text: '我还能用' }], 'user'),

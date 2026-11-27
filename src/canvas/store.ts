@@ -12,6 +12,7 @@
  *   - undo() 通过 applyPatch 回放，而 applyPatch 不记日志。
  *     它要是记了，undo 会把自己推回撤销栈 → 无限循环。
  * ========================================================================== */
+import { resolveRemoteOps } from './conflict';
 import {
   CanvasStoreError,
   DEFAULT_RELATIVE_GAP,
@@ -754,14 +755,25 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     record(patch);
   }
 
-  function applyRemotePatch(patch: CanvasPatch): void {
+  /**
+   * @param options.force 跳过硬碰硬的时间比较，整条照单全收。
+   *   房间快照要用它 —— 快照代表「房间里的真相」，它的时间戳可能比本机
+   *   正在画的东西旧，但那时候用户刚进房间，本来就该以房间为准。
+   */
+  function applyRemotePatch(patch: CanvasPatch, options: { force?: boolean } = {}): void {
     if (!isPlainObject(patch) || !Array.isArray(patch.ops)) {
       fail('VALIDATION_FAILED', 'applyRemotePatch 需要一个带 ops 数组的 patch', { patch });
     }
-    applyOps(patch.ops);
+    // 元素级的「最后写入者胜」：两个人同时拖同一个框时只应用时间更新的那一版，
+    // 另一版悄悄丢掉 —— 不然画面抖一下，用户会以为自己的拖动没生效。
+    const { ops, skipped } = resolveRemoteOps(doc.elements, patch.ops, options);
+    if (ops.length === 0 && skipped > 0) return;
+    applyOps(ops);
     // 进日志、不进撤销栈：别人做的事我这边看得见，但按撤销退不回去。
     // 这一点和 undo() 正好相反（撤销进日志、不进撤销栈）。
-    appendLog(patch);
+    // 只记真正生效的那些 op —— 日志里写着「同步了 5 个元素」而实际只变了 1 个，
+    // 事后排查会一头雾水。
+    appendLog(ops.length === patch.ops.length ? patch : { ...patch, ops });
   }
 
   function undo(): CanvasPatch | null {

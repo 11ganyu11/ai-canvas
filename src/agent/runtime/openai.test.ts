@@ -856,6 +856,20 @@ function finding(over: Partial<Finding> = {}): Finding {
   };
 }
 
+describe('buildSystemPrompt · 太乱了要说得出 tidy_canvas', () => {
+  it('提示词里点了一键整理的名字', () => {
+    const prompt = buildSystemPrompt(makeContext());
+    expect(prompt).toContain('tidy_canvas');
+    expect(prompt).toMatch(/乱|挤在一起/);
+  });
+
+  it('说清了它和 arrange_elements 的分工', () => {
+    const prompt = buildSystemPrompt(makeContext());
+    expect(prompt).toContain('arrange_elements');
+    expect(prompt).toMatch(/局部|差一点/);
+  });
+});
+
 describe('buildSystemPrompt · 主动发现的问题', () => {
   it('没有体检结论时，提示词里不出现这一节 —— 干净画布不该被硬塞一段废话', () => {
     const prompt = buildSystemPrompt(makeContext());

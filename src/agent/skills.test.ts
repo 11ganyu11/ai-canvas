@@ -54,6 +54,15 @@ describe('技能库本身', () => {
   });
 });
 
+describe('tidy 技能 · 说得出该用哪个工具', () => {
+  it('正文点名 tidy_canvas，并说清只有局部才用 arrange', () => {
+    const skill = SKILL_LIBRARY.find((item) => item.id === 'tidy');
+    expect(skill).toBeDefined();
+    expect(skill?.body).toContain('tidy_canvas');
+    expect(skill?.body).toContain('arrange_elements');
+  });
+});
+
 describe('factsFromContext · 画布现在是什么状态', () => {
   it('空画布', () => {
     expect(factsFromContext(facts())).toEqual(['empty-canvas']);

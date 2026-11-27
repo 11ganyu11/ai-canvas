@@ -82,7 +82,7 @@ export function adoptSnapshot(store: CanvasStoreApi, doc: CanvasDoc): CanvasPatc
   const current = store.listElements();
   if (current.length === doc.elements.length && sameElements(current, doc.elements)) return null;
   const patch = snapshotPatch(current, doc);
-  store.applyRemotePatch(patch);
+  store.applyRemotePatch(patch, { force: true });
   return patch;
 }
 

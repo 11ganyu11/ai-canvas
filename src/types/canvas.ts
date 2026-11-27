@@ -729,7 +729,10 @@ export interface CanvasStoreApi {
    * 都是画布上真实发生过的事，日志里不写就成了「画布莫名其妙自己变了」。
    * 但它**不进撤销栈** —— 本机按一次撤销，不该把别人刚做的东西撤掉。
    */
-  applyRemotePatch(patch: CanvasPatch): void;
+  /**
+   * @param options.force 跳过硬碰硬的时间比较，整条照单全收（房间快照用）。
+   */
+  applyRemotePatch(patch: CanvasPatch, options?: { force?: boolean }): void;
 }
 
 /** store 抛出的结构级错误码。工具层要按它决定给模型什么纠正建议。 */

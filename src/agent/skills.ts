@@ -133,7 +133,7 @@ export const SKILL_LIBRARY: readonly AgentSkill[] = [
   {
     id: 'tidy',
     title: '整理旧画布',
-    summary: '先体检再动手，整理用 arrange 一次做完，别一个个拖。',
+    summary: '画布乱就用 tidy_canvas 一键重摆；只有局部没对齐才用 arrange。',
     when: {
       keywords: ['整理', '排齐', '对齐', '乱', '重叠', '收拾', '规整'],
       signals: ['has-findings', 'crowded-canvas'],
@@ -141,7 +141,8 @@ export const SKILL_LIBRARY: readonly AgentSkill[] = [
     priority: 4,
     body: `要整理一张已经画了点东西的画布：
 · 先 review_canvas 看一眼到底哪儿乱（重叠、孤立、差一点对齐），别上来就挪。
-· 能一次做完就用 arrange_elements 一次做完 —— 用户按一次撤销就能整体退回去。
+· 用户说「乱」「挤在一起」「东一块西一块」「帮我理一下」—— 直接 tidy_canvas：它把连着的、文字相近的、同类型的归成一伙，再把每一伙摆成一块，整件事算一条改动，按一次撤销就全退回去。
+· 只有「差一点没对齐」「几处重叠」这种局部小毛病，才用 arrange_elements 在原位置上微调。能一次做完就用一次做完 —— 用户按一次撤销就能整体退回去。
 · 挪之前想清楚目标位置，挪完不要再挪回第二遍：两笔改动就是两条撤销记录。
 · 孤立节点不要擅自删，提一句让用户决定。
 · 整理完用一句话说清你动了什么，别把每个坐标都念一遍。`,

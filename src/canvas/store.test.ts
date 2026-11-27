@@ -19,6 +19,7 @@ import {
   type GeometricElement,
   type ShapeElement,
   CONNECTOR_ROUTINGS,
+  createEmptyDoc,
 } from '../types/canvas';
 import { createCanvasStore } from './store';
 
@@ -1292,5 +1293,78 @@ describe('redo · 撤销之后还能反悔回来', () => {
     expect(store.getRedoHistory()).toHaveLength(0);
     store.undo();
     expect(store.getRedoHistory()).toHaveLength(1);
+  });
+});
+
+describe('applyRemotePatch · 元素级最后写入者胜', () => {
+  /** 把元素的时间戳改掉，模拟「对方那一版是几点写的」。 */
+  function restamped(el: CanvasElement, updatedAt: string, x: number): GeometricElement {
+    if (!isGeometric(el)) throw new Error('夹具只造几何元素');
+    return { ...el, x, meta: { ...el.meta, updatedAt } };
+  }
+
+  function remote(el: CanvasElement, before: CanvasElement): CanvasPatch {
+    return {
+      id: `remote-${el.id}-${el.meta.updatedAt}`,
+      ops: [{ kind: 'update', before, after: el }],
+      summary: '对方挪了一下',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      source: 'user',
+    };
+  }
+
+  it('远端那一版更旧：不覆盖本机（拖同一个框不再抖到别人的位置）', () => {
+    const store = createCanvasStore({ doc: createEmptyDoc('doc-race', '并发') });
+    const [local] = store.createElements([{ type: 'shape', x: 100, y: 0 }], 'user').ops.flatMap((op) =>
+      op.kind === 'add' ? [op.element] : [],
+    ) as [GeometricElement];
+    const stale = restamped(local!, '2000-01-01T00:00:00.000Z', 0);
+    store.applyRemotePatch(remote(stale, local!));
+    expect(asGeometric(store.getElement(local!.id)).x).toBe(local!.x);
+  });
+
+  it('远端那一版更新：覆盖本机', () => {
+    const store = createCanvasStore({ doc: createEmptyDoc('doc-race2', '并发') });
+    const [local] = store.createElements([{ type: 'shape', x: 100, y: 0 }], 'user').ops.flatMap((op) =>
+      op.kind === 'add' ? [op.element] : [],
+    ) as [GeometricElement];
+    const fresh = restamped(local!, '2999-01-01T00:00:00.000Z', 400);
+    store.applyRemotePatch(remote(fresh, local!));
+    expect(asGeometric(store.getElement(local!.id)).x).toBe(400);
+  });
+
+  it('一条 patch 里只有一个元素冲突：另一个照样应用（合并，不是整条丢弃）', () => {
+    const store = createCanvasStore({ doc: createEmptyDoc('doc-race3', '并发') });
+    const created = store.createElements(
+      [
+        { type: 'shape', x: 0, y: 0 },
+        { type: 'shape', x: 200, y: 0 },
+      ],
+      'user',
+    );
+    const elements = created.ops.flatMap((op) => (op.kind === 'add' ? [op.element] : []));
+    const [a, b] = elements as [GeometricElement, GeometricElement];
+    store.applyRemotePatch({
+      id: 'remote-mixed',
+      ops: [
+        { kind: 'update', before: a, after: restamped(a, '2000-01-01T00:00:00.000Z', 999) },
+        { kind: 'update', before: b, after: restamped(b, '2999-01-01T00:00:00.000Z', 555) },
+      ],
+      summary: '对方挪了两个',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      source: 'user',
+    });
+    expect(asGeometric(store.getElement(a.id)).x).toBe(0);
+    expect(asGeometric(store.getElement(b.id)).x).toBe(555);
+  });
+
+  it('force：快照能盖掉本机更新的那一版', () => {
+    const store = createCanvasStore({ doc: createEmptyDoc('doc-race4', '并发') });
+    const [local] = store.createElements([{ type: 'shape', x: 100, y: 0 }], 'user').ops.flatMap((op) =>
+      op.kind === 'add' ? [op.element] : [],
+    ) as [GeometricElement];
+    const older = restamped(local!, '2000-01-01T00:00:00.000Z', 12);
+    store.applyRemotePatch(remote(older, local!), { force: true });
+    expect(asGeometric(store.getElement(local!.id)).x).toBe(12);
   });
 });
