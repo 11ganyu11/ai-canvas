@@ -778,6 +778,12 @@ export function CanvasView({
                     // stopPropagation 会让容器收不到，点了没反应。
                     if (mode === 'select') selectElement(event, connector.id);
                   }}
+                  onDoubleClick={(event) => {
+                    // 连线上的字也能改：之前只有元素能双击，标签是「看得见改不了」。
+                    if (mode !== 'select') return;
+                    event.stopPropagation();
+                    setEditing(connector.id);
+                  }}
                   onContextMenu={(event) => {
                     event.stopPropagation();
                     contextAt(event, connector.id);
@@ -805,6 +811,31 @@ export function CanvasView({
                     connector.style?.arrowStart === true ? 'url(#cv-arrow-start)' : undefined
                   }
                 />
+                {editing === connector.id && (
+                  <foreignObject
+                    x={label.x - 70}
+                    y={label.y - 18}
+                    width={140}
+                    height={36}
+                    className="cv-label-editor"
+                  >
+                    <input
+                      className="cv-label-input"
+                      autoFocus
+                      defaultValue={connector.label}
+                      placeholder="写点什么"
+                      aria-label="连线上的文字"
+                      onBlur={(event) => {
+                        setEditing(null);
+                        commitText(connector, event.currentTarget.value);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') event.currentTarget.blur();
+                        if (event.key === 'Escape') setEditing(null);
+                      }}
+                    />
+                  </foreignObject>
+                )}
                 {connector.label !== '' && (
                   // 标签是普通 <text> 放在线的侧方，不是 textPath。
                   // 排在线上的话文字会跟着线的方向躺倒，而且线正好从字中间穿过去。
