@@ -343,8 +343,12 @@ export function planTidy(
 
   // 大字号文本当「标题」：它属于下面那张图，不该被当成一张独立的便签墙。
   // 判据用字号（>=22）：这是模型画图时给整张图起标题的既有习惯。
-  const isTitle = (el: GeometricElement): boolean =>
-    el.type === 'text' && (el.style?.fontSize ?? 16) >= 22;
+  const isTitle = (el: GeometricElement): boolean => {
+    if (el.type !== 'text') return false;
+    const size = el.style?.fontSize ?? 16;
+    // 字号大 或者 「一整行宽字」都算标题：模型这两写法都用过
+    return size >= 22 || (el.width >= 200 && el.height >= 36);
+  };
   const titles: GeometricElement[] = [];
   const looseBody: GeometricElement[] = [];
   for (const el of loose) (isTitle(el) ? titles : looseBody).push(el);

@@ -353,21 +353,22 @@ function pathSegments(d: string, steps = 8): PathSegment[] {
  * 法线的取法沿用原来的手绘习惯：横着的线把字推**上方**，竖着的线推**右方**。
  * 这样直线和「两端已对齐」的折线算出来的点跟老实现一模一样。
  */
-export function connectorLabelOnPath(d: string, offset = 12): Point | null {
+export function connectorLabelOnPath(d: string, offset = 12, along = 0.5): Point | null {
   const segments = pathSegments(d);
   if (segments.length === 0) return null;
 
   const total = segments.reduce((sum, segment) => sum + segment.length, 0);
+  const target = total * Math.min(1, Math.max(0, along));
   let walked = 0;
   let hit = segments[segments.length - 1]!;
   for (const segment of segments) {
-    if (walked + segment.length >= total / 2) { hit = segment; break; }
+    if (walked + segment.length >= target) { hit = segment; break; }
     walked += segment.length;
   }
 
-  const along = hit.length === 0 ? 0 : (total / 2 - walked) / hit.length;
-  const x = hit.from.x + (hit.to.x - hit.from.x) * along;
-  const y = hit.from.y + (hit.to.y - hit.from.y) * along;
+  const ratio = hit.length === 0 ? 0 : (target - walked) / hit.length;
+  const x = hit.from.x + (hit.to.x - hit.from.x) * ratio;
+  const y = hit.from.y + (hit.to.y - hit.from.y) * ratio;
   const dx = hit.to.x - hit.from.x;
   const dy = hit.to.y - hit.from.y;
   const length = Math.hypot(dx, dy) || 1;

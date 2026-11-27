@@ -741,8 +741,8 @@ export function CanvasView({
             // 标签默认让开 12px。但线从框边出来时，12px 可能正好落在框里
             // （用户原话：「线段之间有字体的话，他会跟框粘在一起」）——
             // 依次试更远的位置，挑第一个不压在任何一个元素上的。
-            const labelPoint = (offset: number) =>
-              connectorLabelOnPath(d, offset) ??
+            const labelPoint = (offset: number, along = 0.5) =>
+              connectorLabelOnPath(d, offset, along) ??
               connectorLabelPoint(fromLifted, toLifted, offset, connector.routing as ConnectorRouting);
             const hitsElement = (point: { x: number; y: number }): boolean =>
               store.listElements().some((other) => {
@@ -756,10 +756,16 @@ export function CanvasView({
                   point.y < box.y + box.height + pad
                 );
               });
+            // 先把「沿线的位置」也一起试：短线段上光往外让是让不开的
+            // （菱形到子节点那段只有几十像素，往外 36px 仍然在框里）。
             let label = labelPoint(12);
-            for (const offset of [20, 28, 36]) {
-              if (!hitsElement(label)) break;
-              label = labelPoint(offset);
+            for (const along of [0.5, 0.35, 0.65, 0.25, 0.75]) {
+              let found = false;
+              for (const offset of [12, 20, 28, 36]) {
+                const candidate = labelPoint(offset, along);
+                if (!hitsElement(candidate)) { label = candidate; found = true; break; }
+              }
+              if (found) break;
             }
             const active = selected.has(connector.id);
             return (
