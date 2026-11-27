@@ -712,6 +712,9 @@ export function planPolish(elements: readonly CanvasElement[], options: TidyOpti
       moves.push({ id: el.id, x: Math.round(now.x), y: Math.round(now.y) });
     }
   }
+  // 一个都没动就别提「连线边」了：否则调用方会以为有活干，
+  // 落一条只有 anchors 的空 patch，用户看到「只动了 0 个元素」。
+  if (moves.length === 0) return { moves: [], clusters: [], anchors: [] };
   const anchors = connectorAnchors(elements, at);
   return { moves, clusters: [], anchors };
 }
