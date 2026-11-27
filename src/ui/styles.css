@@ -412,6 +412,18 @@ button.ghost:hover:not(:disabled) {
   pointer-events: none;
 }
 
+/* 选择模式下按住连线可以拖动它改进出边 —— 光标先说清楚这件事。
+   不提示的话没人会发现这个手势：线原来只会被「点中」，看着不像拖得动。 */
+.cv-viewport.is-mode-select .cv-connector-hit {
+  cursor: grab;
+}
+
+/* 正在拖线：换成抓紧的手，配合提亮的线说明「改的是这一条」 */
+.cv-viewport.is-lining,
+.cv-viewport.is-lining .cv-connector-hit {
+  cursor: grabbing;
+}
+
 /* 拖框的时候光标不必再提示「可以拖元素」—— 用户已经在拖了 */
 .cv-viewport.is-mode-select.is-marquee,
 .cv-viewport.is-mode-select.is-marquee .cv-el,
@@ -479,6 +491,12 @@ button.ghost:hover:not(:disabled) {
 .cv-connector.is-selected {
   stroke: var(--accent);
   stroke-width: 2;
+}
+
+/* 正在拖这条线改进出边：比选中再亮一档，用户才知道「改的是这一条」 */
+.cv-connector.is-lining {
+  stroke: var(--accent);
+  stroke-width: 2.4;
 }
 
 /* 一条透明的粗线专门用来接点击 —— 1.6px 的线谁也点不中 */

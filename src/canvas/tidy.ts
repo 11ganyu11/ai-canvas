@@ -9,6 +9,7 @@ import {
   type GeometricElement,
 } from '../types/canvas';
 import { edgeAnchors } from './connector-path';
+import { sideToward } from './reroute';
 
 /**
  * 一键整理：把画布上的内容**按关系分组**，组内排成整齐的网格，组与组之间拉开距离。
@@ -308,18 +309,11 @@ function sideFacing(
   box: { x: number; y: number; width: number; height: number },
   other: { x: number; y: number; width: number; height: number },
 ): 'top' | 'bottom' | 'left' | 'right' {
-  const cx = box.x + box.width / 2;
-  const cy = box.y + box.height / 2;
-  const vx = other.x + other.width / 2 - cx;
-  const vy = other.y + other.height / 2 - cy;
-  if (vx === 0 && vy === 0) return 'bottom';
-  const halfW = Math.max(1, box.width / 2);
-  const halfH = Math.max(1, box.height / 2);
-  // 沿着方向走，先撞到哪条边就停在哪条边
-  const tx = vx === 0 ? Number.POSITIVE_INFINITY : halfW / Math.abs(vx);
-  const ty = vy === 0 ? Number.POSITIVE_INFINITY : halfH / Math.abs(vy);
-  if (tx < ty) return vx >= 0 ? 'right' : 'left';
-  return vy >= 0 ? 'bottom' : 'top';
+  // 判据只有一份（`reroute.ts`）：拖动连线用的也是它，两边算法一旦分开，
+  // 「一键整理」排出来的边和用户手拖出来的边就会不一致。
+  return (
+    sideToward(box, { x: other.x + other.width / 2, y: other.y + other.height / 2 }) ?? 'bottom'
+  );
 }
 
 function facingSides(

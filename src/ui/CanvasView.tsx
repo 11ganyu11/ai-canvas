@@ -17,6 +17,7 @@ import { elementPaintStyle } from '../canvas/element-paint';
 import { textStyleOf } from '../canvas/text-style';
 import { SNAP_THRESHOLD, snapBounds, snapResize, type SnapGuide } from '../canvas/snap';
 import { fitTextBox } from '../canvas/text-fit';
+import { facingOf, rerouteSides, type RerouteSides } from '../canvas/reroute';
 import { screenToWorld, wheelZoomFactor, zoomAt, type Point } from '../canvas/viewport';
 import {
   endpointPoint,
@@ -150,6 +151,28 @@ interface MarqueeState {
 }
 
 /**
+ * 拖动一条连线：抓的是这条线，改的是两端的 anchor。
+ *
+ * 不动端点元素、也不动线的几何，只回答「这两头各贴到框的哪条边」——
+ * 甩到两个框上方，就是两头都从上面进出。预览靠渲染层把这个 state
+ * 覆盖到锚点上，松手才落一次 store（一次拖动 = 一条撤销记录）。
+ */
+interface LineDragState {
+  id: ElementId;
+  pointerId: number;
+  startClientX: number;
+  startClientY: number;
+  /** 按下那一刻两端实际贴着的边，没拖动就按它画。 */
+  origin: RerouteSides;
+  sides: RerouteSides;
+  /** 走过阈值没有 —— 没走够就是一次普通点击，不能改写锚点。 */
+  moved: boolean;
+}
+
+/** 拖动连线时的起步阈值（屏幕像素）：手感上「差一点点算没动」。 */
+const LINE_DRAG_THRESHOLD = 4;
+
+/**
  * 把指针捕获到这个节点上 —— 拖出边界之后事件还能回来。
  *
  * `setPointerCapture` 在指针已经不活跃时会抛 `NotFoundError`（手势被打断、
@@ -158,6 +181,7 @@ interface MarqueeState {
  */
 /** 鼠标中键。`event.button` 的编号：0 左键、1 中键、2 右键。 */
 const MIDDLE_BUTTON = 1;
+const LEFT_BUTTON = 0;
 
 function capture(node: Element, pointerId: number): void {
   try {
@@ -224,6 +248,7 @@ export function CanvasView({
   const [pan, setPan] = useState<PanState | null>(null);
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
   const [resize, setResize] = useState<ResizeState | null>(null);
+  const [lineDrag, setLineDrag] = useState<LineDragState | null>(null);
   const [editing, setEditing] = useState<ElementId | null>(null);
   // 连线标签的编辑框走**屏幕坐标**的普通 input（不用 foreignObject：
   // 那里面 autoFocus 不生效、React 的 onBlur/onKeyDown 也挂不上）。
@@ -279,6 +304,7 @@ export function CanvasView({
       setPan(null);
       setResize(null);
       setMarquee(null);
+      setLineDrag(null);
     }
     window.addEventListener('pointerup', release);
     window.addEventListener('pointercancel', release);
@@ -342,7 +368,22 @@ export function CanvasView({
     const found = lookup(id);
     return found !== undefined && isGeometric(found) ? found : undefined;
   };
-  const ends = assignEndpoints(connectors, lookupForRender);
+  // 拖动连线时的实时预览：把 lineDrag 算出来的边先盖到锚点上，再走同一套
+  // 求端点/画路径的算法。**不写 store** —— 每一像素写一次，撤销栈就全是
+  // 「改了个锚点」，用户按十次撤销都退不回拖动之前。
+  const drawnConnectors =
+    lineDrag === null
+      ? connectors
+      : connectors.map((connector) => {
+          if (connector.id !== lineDrag.id) return connector;
+          if (connector.from.kind !== 'element' || connector.to.kind !== 'element') return connector;
+          return {
+            ...connector,
+            from: { ...connector.from, anchor: lineDrag.sides.from },
+            to: { ...connector.to, anchor: lineDrag.sides.to },
+          };
+        });
+  const ends = assignEndpoints(drawnConnectors, lookupForRender);
   const fallbackEnds = (connector: ConnectorElement): { start: Point; end: Point } => ({
     start: endpointPoint(connector.from, lookupForRender),
     end: endpointPoint(connector.to, lookupForRender),
@@ -367,6 +408,35 @@ export function CanvasView({
     } else if (!current.includes(id)) {
       store.setSelection([id]);
     }
+  }
+
+  /**
+   * 按住一条连线往别处甩 —— 改的是两端贴在框的哪条边。
+   *
+   * 为什么不是「拖整条线到某个位置」：连线没有自己的位置，它的几何完全
+   * 由两端的 anchor 决定（契约 §2-①）。能拖的只有「从哪条边出去」。
+   */
+  function beginLineDrag(event: ReactPointerEvent<SVGPathElement>, connector: ConnectorElement): void {
+    if (mode !== 'select') return;
+    selectElement(event, connector.id);
+    // 右键是菜单、中键是平移 —— 都不该顺手改线头。
+    if (event.button !== LEFT_BUTTON) return;
+    // 有一头是固定坐标：那一头没有 anchor 可写，拖了也没处落账。
+    if (connector.from.kind !== 'element' || connector.to.kind !== 'element') return;
+    // 端点元素被删了时 `assignEndpoints` 会跳过这一条，也就没有「原来的边」可退。
+    const resolved = ends.get(connector.id);
+    if (resolved === undefined) return;
+    capture(event.currentTarget, event.pointerId);
+    const origin: RerouteSides = { from: facingOf(resolved.fromSide), to: facingOf(resolved.toSide) };
+    setLineDrag({
+      id: connector.id,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      origin,
+      sides: origin,
+      moved: false,
+    });
   }
 
   function beginDrag(event: ReactPointerEvent<HTMLDivElement>, el: GeometricElement): void {
@@ -577,6 +647,34 @@ export function CanvasView({
   }
 
   function movePan(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (lineDrag !== null && lineDrag.pointerId === event.pointerId) {
+      const travelled = Math.hypot(
+        event.clientX - lineDrag.startClientX,
+        event.clientY - lineDrag.startClientY,
+      );
+      // 没走够就是一次点击（用户只是想把这条线选中），别把锚点改了。
+      if (!lineDrag.moved && travelled < LINE_DRAG_THRESHOLD) return;
+      const connector = store.getElement(lineDrag.id);
+      if (connector === undefined || !isConnector(connector)) return;
+      const fromEl = connector.from.kind === 'element' ? lookupForRender(connector.from.elementId) : undefined;
+      const toEl = connector.to.kind === 'element' ? lookupForRender(connector.to.elementId) : undefined;
+      if (fromEl === undefined || toEl === undefined) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      const at = screenToWorld(
+        { x: event.clientX - rect.left, y: event.clientY - rect.top },
+        viewport,
+      );
+      const sides = rerouteSides(
+        { x: fromEl.x, y: fromEl.y, width: fromEl.width, height: fromEl.height },
+        { x: toEl.x, y: toEl.y, width: toEl.width, height: toEl.height },
+        at,
+        // 落点正好压在盒子中心时没有方向，保持上一帧的边 —— 不能退回 origin，
+        // 否则鼠标划过中心的那一帧线会突然弹回去。
+        lineDrag.sides,
+      );
+      setLineDrag({ ...lineDrag, sides, moved: true });
+      return;
+    }
     if (resize !== null && resize.pointerId === event.pointerId) {
       const zoom = viewport.zoom;
       const dx = (event.clientX - resize.startClientX) / zoom;
@@ -614,6 +712,20 @@ export function CanvasView({
   }
 
   function endPan(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (lineDrag !== null && lineDrag.pointerId === event.pointerId) {
+      const { id, sides, origin, moved } = lineDrag;
+      setLineDrag(null);
+      // 点了一下就松手 = 只是选中，不改任何东西（也就不会进撤销栈）。
+      if (!moved) return;
+      if (sides.from === origin.from && sides.to === origin.to) return;
+      const connector = store.getElement(id);
+      if (connector === undefined || !isConnector(connector)) return;
+      const patch: UpdateElementSpec['patch'] = {};
+      if (connector.from.kind === 'element') patch.from = { ...connector.from, anchor: sides.from };
+      if (connector.to.kind === 'element') patch.to = { ...connector.to, anchor: sides.to };
+      store.updateElements([{ id, patch }], 'user');
+      return;
+    }
     if (resize !== null && resize.pointerId === event.pointerId) {
       const { id, box, startBounds, moved } = resize;
       setResize(null);
@@ -743,7 +855,7 @@ export function CanvasView({
 
   return (
     <div
-      className={`cv-viewport is-mode-${mode}${pan ? ' is-panning' : ''}${marquee !== null ? ' is-marquee' : ''}`}
+      className={`cv-viewport is-mode-${mode}${pan ? ' is-panning' : ''}${marquee !== null ? ' is-marquee' : ''}${lineDrag !== null ? ' is-lining' : ''}`}
       ref={viewportRef}
       onPointerDown={beginPan}
       // 中键的默认动作要拦掉：Windows 的「自动滚屏」十字箭头、Linux 的中键粘贴，
@@ -763,7 +875,7 @@ export function CanvasView({
     >
       <div className="cv-world" style={worldStyle}>
         <svg className="cv-connectors">
-          {connectors.map((connector) => {
+          {drawnConnectors.map((connector) => {
             // 同一个元素同一条边上挂了好几条线时，端点要沿边分散 ——
             // 否则一个父节点连三个孩子，三条线从同一个点出发，挤成一束。
             const spread = ends.get(connector.id) ?? fallbackEnds(connector);
@@ -870,7 +982,8 @@ export function CanvasView({
                   onPointerDown={(event) => {
                     // 放置模式下不抢这一下：用户指的是「在这里放东西」，
                     // stopPropagation 会让容器收不到，点了没反应。
-                    if (mode === 'select') selectElement(event, connector.id);
+                    // 选择模式下按住线拖动 = 改它两端的进出边（见 beginLineDrag）。
+                    if (mode === 'select') beginLineDrag(event, connector);
                   }}
                   onDoubleClick={(event) => {
                     // 连线上的字也能改：之前只有元素能双击，标签是「看得见改不了」。
@@ -888,7 +1001,12 @@ export function CanvasView({
                   }}
                 />
                 <path
-                  className={active ? 'cv-connector is-selected' : 'cv-connector'}
+                  className={[
+                    active ? 'cv-connector is-selected' : 'cv-connector',
+                    lineDrag?.id === connector.id ? 'is-lining' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                   d={d}
                   // 线色、粗细、虚实都来自 ElementStyle —— 之前这几个字段在契约里
                   // 有、渲染层从来不读，等于「存了但看不见」（v2.19 踩过同样的坑）。
