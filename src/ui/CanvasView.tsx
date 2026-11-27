@@ -828,7 +828,7 @@ export function CanvasView({
                     connector.style?.arrowStart === true ? 'url(#cv-arrow-start)' : undefined
                   }
                 />
-                {connector.label !== '' && (
+                {connector.label !== '' && labelEdit?.id !== connector.id && (
                   // 标签是普通 <text> 放在线的侧方，不是 textPath。
                   // 排在线上的话文字会跟着线的方向躺倒，而且线正好从字中间穿过去。
                   <text
@@ -998,19 +998,18 @@ export function CanvasView({
             placeholder="写点什么"
             aria-label="连线上的文字"
             ref={(node) => {
-              if (node === null || node.dataset.wired === '1') return;
-              node.dataset.wired = '1';
+              if (node === null || document.activeElement === node) return;
               node.value = target.label;
               node.focus();
               node.select();
-              node.addEventListener('focusout', () => {
-                setLabelEdit(null);
-                commitText(target, node.value);
-              });
-              node.addEventListener('keydown', (event) => {
-                if (event.key === 'Enter') node.blur();
-                if (event.key === 'Escape') setLabelEdit(null);
-              });
+            }}
+            onBlur={(event) => {
+              setLabelEdit(null);
+              commitText(target, event.currentTarget.value);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur();
+              if (event.key === 'Escape') setLabelEdit(null);
             }}
           />
         );
