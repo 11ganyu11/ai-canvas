@@ -3,9 +3,6 @@ import { createCanvasStore } from '../canvas/store';
 import { actorIdFor, loadActorName, saveActorName } from './identity';
 import { buildMenu, clampMenuPosition, selectionAfterContextMenu, type MenuItem } from './context-menu';
 import { duplicateSpecs, reorderZ, zSpecs } from '../canvas/element-ops';
-import { connectorAnchors } from '../canvas/tidy';
-import { requestLayout } from './ai-layout';
-import { loadModelConfig } from './model-config';
 import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/viewport';
 import { findFreeSpot } from '../canvas/placement';
 import { edgeAnchors } from '../canvas/connector-path';
@@ -50,7 +47,6 @@ import {
   DownloadIcon,
   TriangleIcon,
   RedoIcon,
-  TidyIcon,
   UndoIcon,
 } from './icons';
 import {
@@ -433,43 +429,6 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
    * 不做「重新排版」—— 规则重排会先把你画好的图拆散再按规则重拼，
    * 生成时好端端的布局被毁掉。宁可只挪三个元素，也不重排十二个。
    */
-  /**
-   * AI 整理：把这张图和它的连线交给模型，让它按流程图规范重新给全部坐标。
-   * **不再有「规则重排」那条路** —— 规则摆出来的东西用户已经否了两次：
-   * 它只保证整齐，不保证「否」该往右还是往下。拿不到可用坐标就**什么都不改**，
-   * 宁可不动，也不能把一张还能看的图改乱。
-   */
-  const [tidyBusy, setTidyBusy] = useState(false);
-
-  async function tidyCanvas(): Promise<void> {
-    const elements = store.listElements();
-    if (elements.length === 0) {
-      setFileNote('画布是空的，没什么要整理的。');
-      return;
-    }
-    setTidyBusy(true);
-    let moves: { id: string; x: number; y: number }[] | null = null;
-    try {
-      moves = await requestLayout({ config: loadModelConfig(), elements });
-    } finally {
-      setTidyBusy(false);
-    }
-    if (moves === null || moves.length === 0) {
-      setFileNote('AI 这次没给出可用的坐标，画布没动。过一会儿再点一次。');
-      return;
-    }
-    const at = new Map(moves.map((move) => [move.id, { x: move.x, y: move.y }]));
-    const anchors = connectorAnchors(elements, at);
-    store.updateElements(
-      [
-        ...moves.map((move) => ({ id: move.id, patch: { x: move.x, y: move.y } })),
-        ...anchors.map((anchor) => ({ id: anchor.id, patch: { from: anchor.from, to: anchor.to, ...(anchor.routing === undefined ? {} : { routing: anchor.routing }) } })),
-      ],
-      'user',
-    );
-    setFileNote(`AI 重新排好了 ${moves.length} 个元素。按 Ctrl+Z 可以回去。`);
-  }
-
   function runExport(kind: 'png' | 'svg' | 'json'): void {
     setFileMenu(false);
     const ids = store.getSelection();
@@ -989,15 +948,7 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
             <RedoIcon />
             重做
           </button>
-          <button
-            type="button"
-            onClick={() => void tidyCanvas()}
-            disabled={store.listElements().length === 0 || tidyBusy}
-            title="让 AI 按流程图的规矩重新排一遍（约 20–40 秒）。它给不出坐标就不动，不会改乱"
-          >
-            <TidyIcon />
-            {tidyBusy ? 'AI 整理中…' : 'AI 整理'}
-          </button>
+          
           <button
             type="button"
             onClick={() => {
