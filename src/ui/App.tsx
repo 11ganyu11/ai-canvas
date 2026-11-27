@@ -3,7 +3,7 @@ import { createCanvasStore } from '../canvas/store';
 import { actorIdFor, loadActorName, saveActorName } from './identity';
 import { buildMenu, clampMenuPosition, selectionAfterContextMenu, type MenuItem } from './context-menu';
 import { duplicateSpecs, reorderZ, zSpecs } from '../canvas/element-ops';
-import { connectorAnchors, planTidy, type TidyMove } from '../canvas/tidy';
+import { connectorAnchors, planTidy, separateMoves, type TidyMove } from '../canvas/tidy';
 import { requestLayout } from './ai-layout';
 import { loadModelConfig } from './model-config';
 import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/viewport';
@@ -451,9 +451,11 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
         setFileNote('已经很整齐了，没找到要挪的东西。');
         return;
       }
+      const moved = new Map(plan.moves.map((move) => [move.id, { x: move.x, y: move.y }]));
+      for (const fix of separateMoves(elements, moved)) moved.set(fix.id, { x: fix.x, y: fix.y });
       store.updateElements(
         [
-          ...plan.moves.map((move) => ({ id: move.id, patch: { x: move.x, y: move.y } })),
+          ...[...moved].map(([id, pos]) => ({ id, patch: { x: pos.x, y: pos.y } })),
           ...plan.anchors.map((anchor) => ({ id: anchor.id, patch: { from: anchor.from, to: anchor.to, ...(anchor.routing === undefined ? {} : { routing: anchor.routing }) } })),
         ],
         'user',
@@ -464,7 +466,12 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
 
     // AI 只给了坐标，连线从哪条边出还得按新位置重挑一遍，
     // 而且和位置一起算同一条 patch —— 否则线会先绕一圈再归位。
-    const at = new Map(moves.map((move) => [move.id, { x: move.x, y: move.y }]));
+    // AI 也会摆出重叠（尤其文字比框宽的时候）—— 最后统一推一遍。
+    const wanted = new Map(moves.map((move) => [move.id, { x: move.x, y: move.y }]));
+    const shifted = new Map(wanted);
+    for (const fix of separateMoves(elements, wanted)) shifted.set(fix.id, { x: fix.x, y: fix.y });
+    moves = [...shifted].map(([id, pos]) => ({ id, x: pos.x, y: pos.y }));
+    const at = shifted;
     const anchors = connectorAnchors(elements, at);
     store.updateElements(
       [

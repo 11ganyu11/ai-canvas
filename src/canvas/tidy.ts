@@ -589,3 +589,62 @@ function describeCluster(members: readonly CanvasElement[]): string {
   if (!sameType) return `${count} 个元素`;
   return `${count}${typeNames[head.type] ?? ' 个元素'}`;
 }
+
+/**
+ * 兜底：不管是谁给的坐标（AI 或规则），摆完都可能重叠。
+ * 这里做最后一次「把压在一起的推开」—— 按上→下、左→右扫，谁和谁相交
+ * 就把**下面那个**往下推，推到一个空位为止。宁可多留白，不能压在一起。
+ */
+export function separateMoves(
+  elements: readonly CanvasElement[],
+  at: ReadonlyMap<ElementId, { x: number; y: number }>,
+  gap = 16,
+): TidyMove[] {
+  const boxes = elements.filter(isGeometric).map((el) => {
+    const pos = at.get(el.id) ?? { x: el.x, y: el.y };
+    // 文字长度决定真实宽度：模型给的框常常比字窄，压上去就成了「字穿到框外面」
+    const need = widestOf(el);
+    return {
+      id: el.id,
+      x: Math.round(pos.x),
+      y: Math.round(pos.y),
+      width: Math.max(el.width, need),
+      height: el.height,
+    };
+  });
+
+  boxes.sort((a, b) => a.y - b.y || a.x - b.x);
+  const placed: typeof boxes = [];
+  for (const box of boxes) {
+    let next = { ...box };
+    let guard = 0;
+    while (guard < 200) {
+      const hit = placed.find(
+        (other) =>
+          next.x < other.x + other.width + gap &&
+          other.x < next.x + next.width + gap &&
+          next.y < other.y + other.height + gap &&
+          other.y < next.y + next.height + gap,
+      );
+      if (hit === undefined) break;
+      next = { ...next, y: hit.y + hit.height + gap };
+      guard += 1;
+    }
+    placed.push(next);
+  }
+  const byId = new Map(placed.map((box) => [box.id, box]));
+  return boxes
+    .filter((box) => byId.get(box.id)!.y !== box.y)
+    .map((box) => ({ id: box.id, x: box.x, y: byId.get(box.id)!.y }));
+}
+
+/** 按字数粗估这个元素「至少要这么宽」才装得下。 */
+function widestOf(el: GeometricElement): number {
+  const cjk = /[\u3400-\u9fff]/u;
+  const text = el.text;
+  if (text === '') return 0;
+  const size = el.style?.fontSize ?? 16;
+  let width = 0;
+  for (const ch of text) width += cjk.test(ch) ? size : size * 0.55;
+  return Math.min(width + 24, Math.max(el.width, 900));
+}
