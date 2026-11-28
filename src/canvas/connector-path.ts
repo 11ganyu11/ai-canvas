@@ -182,8 +182,12 @@ function sidePath(
 function pathH(x1: number, y1: number, x2: number, y2: number, rounded: boolean): string {
   const dx = x2 - x1;
   const dy = y2 - y1;
-  if (Math.abs(dy) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y1} L ${x2} ${y2}`;
-  if (Math.abs(dx) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x1} ${y2} L ${x2} ${y2}`;
+  // 差得比 `ELBOW_SAME_ROW` 还少时，拐那两个直角是自找难看：先走到 y2、
+  // 再横挪 5px 进框，末段就变成横的 —— 箭头按边法线画，于是箭头顶在框边上，
+  // 线却是从侧面「蹭」过去的，看着像箭头从线上掉下来了（用户报的就是这个）。
+  // 直接连一条几乎垂直的线：肉眼看不出一度不到的斜度，末段也还是朝框的那一侧。
+  if (Math.abs(dy) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
+  if (Math.abs(dx) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
   const sx = dx >= 0 ? 1 : -1;
   const sy = dy >= 0 ? 1 : -1;
   // 先横到 mid、竖着走到 y2、再横进孩子
@@ -204,8 +208,9 @@ function pathH(x1: number, y1: number, x2: number, y2: number, rounded: boolean)
 function pathV(x1: number, y1: number, x2: number, y2: number, rounded: boolean): string {
   const dx = x2 - x1;
   const dy = y2 - y1;
-  if (Math.abs(dy) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y1} L ${x2} ${y2}`;
-  if (Math.abs(dx) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x1} ${y2} L ${x2} ${y2}`;
+  // 同上：末段必须朝框的那一侧，否则箭头和线看起来是两截。
+  if (Math.abs(dy) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
+  if (Math.abs(dx) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
   const sx = dx >= 0 ? 1 : -1;
   const sy = dy >= 0 ? 1 : -1;
   const mid = n(y1 + sy * Math.min(ELBOW_STUB, Math.abs(dy) / 2));
