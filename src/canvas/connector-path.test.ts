@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { connectorLabelOnPath, connectorLabelPoint, connectorPath, edgeAnchors } from './connector-path';
+import { ARROW_GAP, aimAtCenter, connectorLabelOnPath, connectorLabelPoint, connectorPath, edgeAnchors } from './connector-path';
 
 const FROM = { x: 0, y: 0 };
 
@@ -401,5 +401,101 @@ describe('connectorLabelOnPath · 标签跟着线走，不落在空地上', () =
 
   it('空路径返回 null，让调用方退回老算法', () => {
     expect(connectorLabelOnPath('', 12)).toBeNull();
+  });
+});
+
+describe('箭头要让出边框 —— 箭头的身子长在尖端后面', () => {
+  const tailPoint = (d: string): [number, number] => {
+    const pair = d.split(' L ').slice(-1)[0]!;
+    const [x, y] = pair.split(' ').map(Number);
+    return [x!, y!];
+  };
+
+  it('终点挂上边：末端抬到边框外面 ARROW_GAP 处', () => {
+    const d = connectorPath({ x: 200, y: 100 }, { x: 200, y: 200 }, 'elbow', {
+      fromSide: 'bottom',
+      toSide: 'top',
+      arrowEnd: true,
+    });
+    expect(tailPoint(d)).toEqual([200, 200 - ARROW_GAP]);
+  });
+
+  it('终点挂下边 / 左边：朝外是 +y / -x', () => {
+    const down = connectorPath({ x: 200, y: 300 }, { x: 200, y: 200 }, 'elbow', {
+      fromSide: 'top',
+      toSide: 'bottom',
+      arrowEnd: true,
+    });
+    expect(tailPoint(down)).toEqual([200, 200 + ARROW_GAP]);
+
+    const left = connectorPath({ x: 300, y: 200 }, { x: 200, y: 200 }, 'elbow', {
+      fromSide: 'left',
+      toSide: 'right',
+      arrowEnd: true,
+    });
+    expect(tailPoint(left)).toEqual([200 + ARROW_GAP, 200]);
+  });
+
+  it('最后一段沿着边的法线 —— 箭头正对着框心，不是斜着戳', () => {
+    // 上下对齐的两个框（正是一张流程图里最常见的那条线）。
+    const d = connectorPath({ x: 200, y: 100 }, { x: 200, y: 200 }, 'elbow', {
+      fromSide: 'bottom',
+      toSide: 'top',
+      arrowEnd: true,
+    });
+    // 让出 2px 之后仍然是竖直的：只改 y，x 一点都没动
+    expect(d).toContain('L 200 198');
+    expect(d.endsWith('L 200 198')).toBe(true);
+    // 没有横着拐出去的那一段 —— 竖线进来就是竖的
+    expect(d.split(' L ').slice(-2).map((pair) => pair.split(' ')[0])).toEqual(['200', '200']);
+  });
+
+  it('起点画箭头时同理：朝外让出 ARROW_GAP', () => {
+    const d = connectorPath({ x: 200, y: 200 }, { x: 200, y: 100 }, 'elbow', {
+      fromSide: 'top',
+      toSide: 'bottom',
+      arrowStart: true,
+    });
+    expect(d.startsWith(`M 200 ${200 - ARROW_GAP} `)).toBe(true);
+  });
+
+  it('不画箭头就一点不动 —— 不然「只是关联」的线会离框两像素，看着像没接上', () => {
+    const opts = { fromSide: 'bottom' as const, toSide: 'top' as const };
+    const plain = connectorPath({ x: 200, y: 100 }, { x: 200, y: 200 }, 'elbow', opts);
+    const off = connectorPath({ x: 200, y: 100 }, { x: 200, y: 200 }, 'elbow', { ...opts, arrowEnd: false });
+    expect(off).toBe(plain);
+    expect(tailPoint(off)).toEqual([200, 200]);
+  });
+
+  it('不知道挂在哪条边时不硬猜：原样返回，测试和老的导出路径不受影响', () => {
+    const withFlag = connectorPath({ x: 0, y: 0 }, { x: 100, y: 50 }, 'straight', { arrowEnd: true });
+    expect(withFlag).toBe('M 0 0 L 100 50');
+  });
+});
+
+describe('aimAtCenter · 直线要冲着框心去，在边框上截断', () => {
+  const box = { x: 100, y: 50, width: 100, height: 100 }; // 中心 (150, 100)
+
+  it('正对着的时候落在边中点上，再退到框外 ARROW_GAP', () => {
+    expect(aimAtCenter({ x: 0, y: 100 }, box)).toEqual({ x: 100 - ARROW_GAP, y: 100 });
+  });
+
+  it('斜着射：交点仍在这条「起点 → 中心」的直线上', () => {
+    const point = aimAtCenter({ x: 0, y: 0 }, box)!;
+    // 起点 (0,0)、中心 (150,100)：交点的 y 应该等于 x × 100/150
+    expect(point.y).toBeCloseTo((point.x * 100) / 150, 1);
+    // 而且整个落在框外：x 在左边以外，y 还在这一侧（没有翻到上边去）
+    expect(point.x).toBeLessThan(100);
+    expect(point.x).toBeGreaterThan(100 - ARROW_GAP - 1);
+    expect(point.y).toBeGreaterThan(50);
+  });
+
+  it('gap 传 0 就正好落在边框上 —— 箭头尖顶住边', () => {
+    expect(aimAtCenter({ x: 0, y: 100 }, box, 0)).toEqual({ x: 100, y: 100 });
+  });
+
+  it('起点就在中心、或者起点太近没有退让空间时返回 null，让调用方退回原端点', () => {
+    expect(aimAtCenter({ x: 150, y: 100 }, box)).toBeNull();
+    expect(aimAtCenter({ x: 101, y: 100 }, box)).toBeNull();
   });
 });

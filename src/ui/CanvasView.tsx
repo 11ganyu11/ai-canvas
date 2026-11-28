@@ -9,7 +9,14 @@ import {
   type ReactElement,
 } from 'react';
 import { assignEndpoints } from '../canvas/anchor-spread';
-import { connectorLabelOnPath, connectorLabelPoint, connectorPath, type ConnectorRouting } from '../canvas/connector-path';
+import {
+  aimAtCenter,
+  arrowHeadPath,
+  connectorLabelOnPath,
+  connectorLabelPoint,
+  connectorPath,
+  type ConnectorRouting,
+} from '../canvas/connector-path';
 import { getElementBounds } from '../types/canvas';
 import { elementsInRect, normalizeRect } from '../canvas/marquee';
 import { RESIZE_HANDLES, resizeBounds, type ResizeHandle } from '../canvas/resize';
@@ -938,9 +945,30 @@ export function CanvasView({
             const toDelta = toId !== null && dragging(toId) ? shift : resizeShift(toId, sides?.toSide);
             const fromLifted = followPoint({ x: from.x + fromDelta.x, y: from.y + fromDelta.y }, connector.from);
             const toLifted = followPoint({ x: to.x + toDelta.x, y: to.y + toDelta.y }, connector.to);
-            const d = connectorPath(fromLifted, toLifted, connector.routing as ConnectorRouting, {
+            // 直线要「冲着框心去」：两端本来都在边中点上，斜着的两个框连起来，
+            // 线并不经过目标的中心，箭头就会斜着扎进去。这里在边框上按射线截断，
+            // 箭头方向自然就指向框心。折线不这么处理（它最后一段已经在法线上）。
+            const straight = connector.routing === 'straight';
+            const fromBox = fromId === null ? null : lookupForRender(fromId);
+            const toBox = toId === null ? null : lookupForRender(toId);
+            const aimedFrom =
+              straight && fromBox === null ? fromLifted : (straight ? aimAtCenter(toLifted, fromBox!) ?? fromLifted : fromLifted);
+            const aimedTo =
+              straight && toBox === null ? toLifted : (straight ? aimAtCenter(aimedFrom, toBox!) ?? toLifted : toLifted);
+            const d = connectorPath(aimedFrom, aimedTo, connector.routing as ConnectorRouting, {
               ...(sides === undefined ? {} : { fromSide: sides.fromSide, toSide: sides.toSide }),
+              // 有箭头的端要让出边框（箭头身子在尖端后面，顶在边上会被框盖住）。
+              // 直线自己已经退到框外了（aimAtCenter），别再沿法线挪一次。
+              arrowStart: !straight && connector.style?.arrowStart === true,
+              arrowEnd: !straight && connector.style?.arrowEnd !== false,
             });
+            // 箭头自己画三角形，不用 <marker>：marker 的视口会把旋转过去的
+            // 三角形裁掉一半（真机上看到的是「半个箭头」）。
+            const arrowEnd = connector.style?.arrowEnd !== false;
+            const arrowStart = connector.style?.arrowStart === true;
+            const endHead = arrowEnd ? arrowHeadPath(d, 'end') : null;
+            const startHead = arrowStart ? arrowHeadPath(d, 'start') : null;
+            const arrowFill = connector.style?.stroke;
             // 标签贴在**真正画出来的那条线**上（沿路径走一半再让开），
             // 不能只取两端的中点 —— 折线绕开时中点会落在空地上，
             // 用户看到的是一句「否」飘在画布中央，不知道它属于哪条线。
@@ -1020,13 +1048,25 @@ export function CanvasView({
                           ? '1.5 4'
                           : undefined,
                   }}
+                />
+                {
                   // 有方向的线才画箭头。`arrowEnd: false` 表示「只是关联」——
                   // 组织结构图、分类归属、思维导图分支都该是这样。
-                  markerEnd={connector.style?.arrowEnd === false ? undefined : 'url(#cv-arrow)'}
-                  markerStart={
-                    connector.style?.arrowStart === true ? 'url(#cv-arrow-start)' : undefined
-                  }
-                />
+                }
+                {startHead !== null && (
+                  <path
+                    className={active ? 'cv-connector-arrow is-selected' : 'cv-connector-arrow'}
+                    d={startHead}
+                    style={{ fill: arrowFill }}
+                  />
+                )}
+                {endHead !== null && (
+                  <path
+                    className={active ? 'cv-connector-arrow is-selected' : 'cv-connector-arrow'}
+                    d={endHead}
+                    style={{ fill: arrowFill }}
+                  />
+                )}
                 {connector.label !== '' && labelEdit?.id !== connector.id && (
                   // 标签是普通 <text> 放在线的侧方，不是 textPath。
                   // 排在线上的话文字会跟着线的方向躺倒，而且线正好从字中间穿过去。
@@ -1045,19 +1085,6 @@ export function CanvasView({
               </g>
             );
           })}
-          <defs>
-            <marker
-              id="cv-arrow"
-              markerWidth="9"
-              markerHeight="9"
-              refX="7"
-              refY="4.5"
-              orient="auto"
-              markerUnits="userSpaceOnUse"
-            >
-              <path d="M 0 0 L 7 4.5 L 0 9 z" fill="#94a3b8" />
-            </marker>
-          </defs>
         </svg>
 
         {shapes.map((el) => {

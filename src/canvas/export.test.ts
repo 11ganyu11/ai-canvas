@@ -92,7 +92,9 @@ describe('toSvg · 导出的是一张完整的图', () => {
     } as CanvasElement;
     const out = toSvg(doc([a, b, c]));
     expect(out.svg).toContain('<path');
-    expect(out.svg).toContain('marker-end');
+    // 箭头是自己算的三角形，不是 <marker>（marker 的视口会把三角形裁掉一半）
+    expect(out.svg).toMatch(/<path d="M [\d.]+ [\d.]+ L [\d.]+ [\d.]+ L [\d.]+ [\d.]+ Z" fill="#8b97a8"\/>/u);
+    expect(out.svg).not.toContain('marker-end');
   });
 
   it('连线设了无箭头就不画箭头', () => {
@@ -109,7 +111,10 @@ describe('toSvg · 导出的是一张完整的图', () => {
       style: { arrowEnd: false },
       meta: { createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' },
     } as CanvasElement;
-    expect(toSvg(doc([a, b, c])).svg).not.toContain('marker-end="url(#export-arrow)"');
+    const svg = toSvg(doc([a, b, c])).svg;
+    expect(svg).not.toContain('marker-end');
+    // 没有箭头时不该多出三角形：只剩那条线的 path
+    expect(svg.match(/<path /gu)?.length).toBe(svg.match(/fill="none" stroke="#8b97a8"/gu)?.length);
   });
 });
 

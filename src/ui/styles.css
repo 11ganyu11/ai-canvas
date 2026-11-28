@@ -626,6 +626,18 @@ button.ghost:hover:not(:disabled) {
   cursor: pointer;
 }
 
+/* 箭头三角形和线同色。selected 时跟着变 accent —— 箭头要是还留着灰的，
+   选中一条线看起来就像只选中了半截。 */
+.cv-connector-arrow {
+  fill: #8b97a8;
+  pointer-events: none;
+  transition: fill 130ms ease;
+}
+
+.cv-connector-arrow.is-selected {
+  fill: var(--accent);
+}
+
 /* paint-order + 白描边：线从字后面过的时候把字抠出来，两者不串 */
 .cv-connector-label {
   fill: var(--text-2);

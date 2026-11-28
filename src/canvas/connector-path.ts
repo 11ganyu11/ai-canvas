@@ -51,6 +51,46 @@ const ELBOW_RADIUS = 10;
 /** 两个方向差得这么小就当成对齐了，退化成一条直线 —— 平地上硬拐两个弯更难看。 */
 const ELBOW_SAME_ROW = 8;
 
+/**
+ * 箭头尖端离边框留出的空隙（世界像素）。
+ *
+ * 为什么不是「尖端顶在边框上」：箭头是一个**向前指的三角形**，三角形的身子
+ * 在尖端后面。尖端落在边框上，身子正好压进框里 —— 框是不透明的 DOM，画在上层，
+ * 结果只剩一个尖出来，看起来像箭头被啃掉了一半。让出 2px，整个箭头都在外面。
+ *
+ * 2px 是有由来的：箭头长 7px、边框 1.5px，留 2px 时尖和框之间有一道看得见的缝，
+ * 又不会让人觉得「线没接上」。
+ */
+export const ARROW_GAP = 2;
+
+/** 箭头三角形的长度（沿线的方向）—— 和原来的 marker 一样长，视觉上不用重新适应。 */
+export const ARROW_LENGTH = 8;
+/** 箭头三角形底边的一半宽。长宽比接近 2:1，像手画的箭头，不像路标。 */
+export const ARROW_HALF = 4;
+
+/** 这条边朝外的方向。`auto` 没有法线 —— 不知道该往哪儿让。 */
+function outwardNormal(side: AnchorSide | undefined): { x: number; y: number } | null {
+  if (side === 'top') return { x: 0, y: -1 };
+  if (side === 'bottom') return { x: 0, y: 1 };
+  if (side === 'left') return { x: -1, y: 0 };
+  if (side === 'right') return { x: 1, y: 0 };
+  return null;
+}
+
+/**
+ * 画箭头那一端的实际落点：从锚点沿边框法线**朝外**让出 `gap`。
+ *
+ * 只动这一个点，不动走线 —— 折线最后一段本来就在法线上（`sidePath` 保证的），
+ * 缩短 2px 之后方向还是朝着框心，所以「箭头指向框心」和「箭头在框外」
+ * 这两件事同时成立。端点没挂边框（`auto` / 固定坐标）时原样返回。
+ */
+function arrowTip(point: Point, side: AnchorSide | undefined, on: boolean): Point {
+  if (!on) return point;
+  const normal = outwardNormal(side);
+  if (normal === null) return point;
+  return { x: n(point.x + normal.x * ARROW_GAP), y: n(point.y + normal.y * ARROW_GAP) };
+}
+
 function elbowPath(x1: number, y1: number, x2: number, y2: number, options: ElbowOptions = {}): string {
   const { fromSide, toSide } = options;
 
@@ -181,6 +221,14 @@ export interface ElbowOptions {
   fromSide?: AnchorSide;
   /** 终点挂在元素的哪条边上。 */
   toSide?: AnchorSide;
+  /**
+   * 这一端要画箭头（默认不画）。画的话把路径末端沿法线朝外让出 `ARROW_GAP`，
+   * 让箭头整个落在框外面（见 `arrowTip` 的注释）。默认关掉是为了让
+   * 「不知道侧边」的老调用点和测试保持原样 —— 没有侧边也没有法线可让。
+   */
+  arrowStart?: boolean;
+  /** 同上，终点那一端。 */
+  arrowEnd?: boolean;
 }
 
 /**
@@ -199,10 +247,12 @@ export function connectorPath(
   routing: ConnectorRouting = 'straight',
   options: ElbowOptions = {},
 ): string {
-  const x1 = n(from.x);
-  const y1 = n(from.y);
-  const x2 = n(to.x);
-  const y2 = n(to.y);
+  const start0 = arrowTip(from, options.fromSide, options.arrowStart === true);
+  const end0 = arrowTip(to, options.toSide, options.arrowEnd === true);
+  const x1 = n(start0.x);
+  const y1 = n(start0.y);
+  const x2 = n(end0.x);
+  const y2 = n(end0.y);
   const start = `M ${x1} ${y1}`;
   const end = `${x2} ${y2}`;
 
@@ -372,4 +422,73 @@ export function connectorLabelOnPath(d: string, offset = 12, along = 0.5): Point
   const length = Math.hypot(dx, dy) || 1;
   // 法线 (dy, -dx)：横线朝上、竖线朝右，和原来「侧方推一点」的习惯一致。
   return { x: n(x + (dy / length) * offset), y: n(y - (dx / length) * offset) };
+}
+
+/**
+ * 箭头这个三角形该画在哪儿 —— 自己画，不用 SVG `<marker>`。
+ *
+ * 为什么不用 marker：`<marker>` 有一个自己的视口，**默认会把超出视口的部分裁掉**。
+ * `orient="auto"` 又是绕着 `refX/refY` 旋转的，三角形被转过去之后有一半落在
+ * 视口外面 —— 屏幕上看到的是「半个箭头」，像被谁啃掉了一角（真机上就是这个样子）。
+ * 换成自己算三个点，方向就是路径最后一段的方向，长度也不会被视口影响。
+ *
+ * 方向的含义：终点箭头指向**前进方向**（也就是框内、框心那侧），起点箭头指回
+ * 来处。尖端已经由 `connectorPath` 沿法线让出 `ARROW_GAP`，所以整个三角形
+ * 都落在框外面，箭头又正对着框心 —— 这两件事是同一个法线给的，不会互相打架。
+ */
+export function arrowHeadPath(d: string, at: 'start' | 'end' = 'end'): string | null {
+  const segments = pathSegments(d);
+  if (segments.length === 0) return null;
+  const segment = at === 'start' ? segments[0]! : segments[segments.length - 1]!;
+  if (segment.length === 0) return null;
+
+  const tip = at === 'start' ? segment.from : segment.to;
+  const dirX = (tip.x - (at === 'start' ? segment.to.x : segment.from.x)) / segment.length;
+  const dirY = (tip.y - (at === 'start' ? segment.to.y : segment.from.y)) / segment.length;
+  // 线太短时按比例缩，别让箭头比线还长
+  const back = Math.min(ARROW_LENGTH, segment.length);
+  const half = (ARROW_HALF * back) / ARROW_LENGTH;
+  const baseX = tip.x - dirX * back;
+  const baseY = tip.y - dirY * back;
+  // 底边的两个角：沿法线各让半个底边
+  const px = -dirY * half;
+  const py = dirX * half;
+  return [
+    `M ${n(tip.x)} ${n(tip.y)}`,
+    `L ${n(baseX + px)} ${n(baseY + py)}`,
+    `L ${n(baseX - px)} ${n(baseY - py)}`,
+    'Z',
+  ].join(' ');
+}
+
+/**
+ * 直线连到「框心」为止：从 `from` 朝盒子中心射一条线，取它和边框的交点，
+ * 再沿射线退回 `gap`（正好落在框外面）。
+ *
+ * 为什么直线要这么算：直连的两个端点本来是两边的**边中点**，两点连线并不经过
+ * 目标的中心 —— 斜着的框上，箭头就会斜着扎进去，看起来像瞄准了边框上的某一点。
+ * 用户要的是「箭头指向框心」，那就得让这条线本身就冲着框心去，在边框上截断。
+ * 折线不用它：折线最后一段已经在法线上，天然正对框心。
+ */
+export function aimAtCenter(from: Point, bounds: Bounds, gap = ARROW_GAP): Point | null {
+  const cx = bounds.x + bounds.width / 2;
+  const cy = bounds.y + bounds.height / 2;
+  const dx = cx - from.x;
+  const dy = cy - from.y;
+  const length = Math.hypot(dx, dy);
+  if (length === 0) return null;
+
+  const ux = dx / length;
+  const uy = dy / length;
+  const halfW = Math.max(1, bounds.width / 2);
+  const halfH = Math.max(1, bounds.height / 2);
+  // 射线到中心还要走多远：先撞到哪条边，就按哪条算
+  const tx = Math.abs(ux) > 1e-9 ? halfW / Math.abs(ux) : Infinity;
+  const ty = Math.abs(uy) > 1e-9 ? halfH / Math.abs(uy) : Infinity;
+  const distance = Math.min(tx, ty);
+  if (!Number.isFinite(distance)) return null;
+
+  const back = distance + gap;
+  if (back >= length) return null;
+  return { x: n(cx - ux * back), y: n(cy - uy * back) };
 }

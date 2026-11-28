@@ -10,7 +10,7 @@ import {
   type TextElement,
 } from '../types/canvas';
 import { assignEndpoints } from './anchor-spread';
-import { connectorPath } from './connector-path';
+import { aimAtCenter, arrowHeadPath, connectorPath } from './connector-path';
 import { charWidth } from './text-metrics';
 
 /**
@@ -187,12 +187,28 @@ export function toSvg(doc: CanvasDoc, options: SvgExportOptions = {}): SvgExport
     .map((connector) => {
       const ends2 = ends.get(connector.id);
       if (ends2 === undefined) return '';
-      const d = connectorPath(ends2.start, ends2.end, connector.routing, {
+      // 直线冲着框心去、在边框上截断 —— 和画布上同一套算法，导出才不会长得不一样。
+      const straight = connector.routing === 'straight';
+      const boundsOf = (id: ElementId): Bounds | null => {
+        const element = lookup(id);
+        return element === undefined ? null : getElementBounds(element);
+      };
+      const fromBox = connector.from.kind === 'element' ? boundsOf(connector.from.elementId) : null;
+      const toBox = connector.to.kind === 'element' ? boundsOf(connector.to.elementId) : null;
+      const aimedFrom = straight && fromBox !== null ? aimAtCenter(ends2.end, fromBox) ?? ends2.start : ends2.start;
+      const aimedTo = straight && toBox !== null ? aimAtCenter(aimedFrom, toBox) ?? ends2.end : ends2.end;
+      const d = connectorPath(aimedFrom, aimedTo, connector.routing, {
         fromSide: ends2.fromSide,
         toSide: ends2.toSide,
+        // 导出的图也要给箭头让出边框，否则 PNG / SVG 里箭头同样被框盖掉一半。
+        arrowStart: !straight && connector.style?.arrowStart === true,
+        arrowEnd: !straight && connector.style?.arrowEnd !== false,
       });
-      const arrow = connector.style?.arrowEnd === false ? '' : ' marker-end="url(#export-arrow)"';
-      return `<path d="${d}" fill="none" stroke="#8b97a8" stroke-width="1.7"${arrow}/>`;
+      // 箭头自己画三角形（和画布上同一个函数），别用 <marker>：marker 的视口
+      // 会裁掉旋转后的一半三角形，导出的图里箭头就是残的。
+      const head = connector.style?.arrowEnd === false ? null : arrowHeadPath(d, 'end');
+      const headPath = head === null ? '' : `<path d="${head}" fill="#8b97a8"/>`;
+      return `<path d="${d}" fill="none" stroke="#8b97a8" stroke-width="1.7"/>${headPath}`;
     })
     .join('');
 
@@ -204,7 +220,6 @@ export function toSvg(doc: CanvasDoc, options: SvgExportOptions = {}): SvgExport
 
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
-    '<defs><marker id="export-arrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 7 4.5 L 0 9 z" fill="#8b97a8"/></marker></defs>',
     `<rect width="${width}" height="${height}" fill="${background}"/>`,
     `<g transform="translate(${-origin.x} ${-origin.y})">${connectorMarkup}${body}</g>`,
     '</svg>',
