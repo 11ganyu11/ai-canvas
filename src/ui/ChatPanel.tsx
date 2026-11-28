@@ -13,6 +13,12 @@ import { ModelSettings } from './ModelSettings';
 import { RefreshIcon, SendIcon } from './icons';
 import { describeExecutionMode, loadExecutionMode, saveExecutionMode } from './execution-mode';
 import { loadStepLimit, saveStepLimit } from './step-limit';
+import {
+  createRetrieverFor,
+  loadEmbeddingSettings,
+  saveEmbeddingSettings,
+  type EmbeddingSettings,
+} from './retrieval-config';
 import { parseInline } from './rich-text';
 import {
   createSwitchableRuntime,
@@ -142,9 +148,17 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
   // 上面那个 `if (… === null)` 保证了它非空，但 TS 看不出来。
   const builder = builderRef.current;
 
+  // 语义检索：检索器自己会去读「当前」配置，所以一开一关立刻生效，
+  // 不需要重建会话（注册表只在挂载时造一次）。
+  const [embedding, setEmbedding] = useState<EmbeddingSettings>(() => loadEmbeddingSettings());
+  const embeddingRef = useRef(embedding);
+  const retrieverRef = useRef(
+    createRetrieverFor(() => ({ model: configRef.current, embedding: embeddingRef.current })),
+  );
+
   const [session] = useState<AgentSession>(() =>
     createAgentSession({
-      registry: createDefaultToolRegistry(),
+      registry: createDefaultToolRegistry({ retriever: retrieverRef.current }),
       store,
       runtime,
       builder,
@@ -188,6 +202,13 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
     saveModelConfig(next);
     runtime.refresh();
     setConfig(next);
+  }
+
+  // 和「执行方式」一样即时生效：勾上就下一句开始用，不用重启会话。
+  function applyEmbedding(next: EmbeddingSettings): void {
+    embeddingRef.current = next;
+    saveEmbeddingSettings(next);
+    setEmbedding(next);
   }
 
   const [blocks, setBlocks] = useState<Block[]>([]);
@@ -514,6 +535,8 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
         onExecMode={applyExecMode}
         stepLimit={stepLimit}
         onStepLimit={applyStepLimit}
+        embedding={embedding}
+        onEmbedding={applyEmbedding}
       />
 
       <div className="chat-log" ref={chatLogRef}>

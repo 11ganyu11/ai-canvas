@@ -3,6 +3,11 @@ import type { ExecutionMode } from '../agent/protocol';
 import { describeExecutionMode } from './execution-mode';
 import { MODEL_OPTIONS, describeModel, type ModelConfig } from './model-config';
 import { STEP_LIMIT_CHOICES, describeStepLimit } from './step-limit';
+import {
+  describeEmbedding,
+  probeEmbedding,
+  type EmbeddingSettings,
+} from './retrieval-config';
 
 interface Props {
   config: ModelConfig;
@@ -13,6 +18,9 @@ interface Props {
   onExecMode: (next: ExecutionMode) => void;
   stepLimit: number;
   onStepLimit: (next: number) => void;
+  /** 语义检索（向量重排）的开关与模型名。和上面两项一样即时生效。 */
+  embedding: EmbeddingSettings;
+  onEmbedding: (next: EmbeddingSettings) => void;
 }
 
 /**
@@ -26,9 +34,21 @@ interface Props {
  * 但收起来**不等于藏起来** —— 收起状态那一行必须把它们写出来，
  * 因为「现在是自动执行还是先确认」是安全相关的，用户得随时能瞥见。
  */
-export function ModelSettings({ config, onSave, execMode, onExecMode, stepLimit, onStepLimit }: Props) {
+export function ModelSettings({
+  config,
+  onSave,
+  execMode,
+  onExecMode,
+  stepLimit,
+  onStepLimit,
+  embedding,
+  onEmbedding,
+}: Props) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<ModelConfig>(config);
+  /** 「试一下」的结果。失败是静默回退关键词的，所以这里得说人话。 */
+  const [probe, setProbe] = useState<string | null>(null);
+  const [probing, setProbing] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
   /** 表单浮在哪个高度（视口坐标）。null 表示还没量过。 */
   const [top, setTop] = useState<number | null>(null);
@@ -37,6 +57,7 @@ export function ModelSettings({ config, onSave, execMode, onExecMode, stepLimit,
     // 每次展开都从「当前真正生效的配置」重新开始，
     // 免得上次改了一半没保存的内容阴魂不散。
     setDraft(config);
+    setProbe(null);
     // 贴着「设置」按钮的下沿出来 —— 它是个浮层，位置得自己算，
     // 交给 CSS 猜的话侧栏一滚动就又对不上了。
     const rect = barRef.current?.getBoundingClientRect();
@@ -103,6 +124,7 @@ export function ModelSettings({ config, onSave, execMode, onExecMode, stepLimit,
               <label className="field">
                 <span>模型</span>
                 <input
+                  aria-label="模型名"
                   list="model-options"
                   value={draft.model}
                   onChange={(event) => setDraft({ ...draft, model: event.target.value })}
@@ -119,6 +141,7 @@ export function ModelSettings({ config, onSave, execMode, onExecMode, stepLimit,
               <label className="field">
                 <span>API Key</span>
                 <input
+                  aria-label="API Key"
                   type="password"
                   value={draft.apiKey}
                   placeholder="sk-..."
@@ -129,6 +152,7 @@ export function ModelSettings({ config, onSave, execMode, onExecMode, stepLimit,
               <label className="field">
                 <span>Base URL</span>
                 <input
+                  aria-label="Base URL"
                   value={draft.baseUrl}
                   onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })}
                 />
@@ -137,6 +161,51 @@ export function ModelSettings({ config, onSave, execMode, onExecMode, stepLimit,
               <p className="muted small">
                 直连网关会被跨域挡住，默认走本地转发 <code>/llm</code>。Key 只存在这台浏览器里，不进仓库。
               </p>
+
+              {/* 语义检索：和聊天共用一个网关和 Key，只是换一个向量模型。
+                  失败会静默退回关键词，所以要有个「试一下」把话说清楚。 */}
+              <div className="field">
+                <span>语义检索</span>
+                <label className="embed-row">
+                  <input
+                    type="checkbox"
+                    checked={embedding.enabled}
+                    onChange={(event) => {
+                      setProbe(null);
+                      onEmbedding({ ...embedding, enabled: event.target.checked });
+                    }}
+                  />
+                  <span>用向量重排检索结果</span>
+                </label>
+                <input
+                  aria-label="向量模型"
+                  value={embedding.model}
+                  placeholder="qwen3.7-text-embedding-flash"
+                  onChange={(event) => {
+                    setProbe(null);
+                    onEmbedding({ ...embedding, model: event.target.value });
+                  }}
+                />
+                <div className="embed-probe">
+                  <button
+                    type="button"
+                    className="ghost"
+                    disabled={probing}
+                    onClick={() => {
+                      setProbing(true);
+                      setProbe(null);
+                      void probeEmbedding(draft, embedding).then((result) => {
+                        setProbing(false);
+                        setProbe(result.ok ? `连上了 · ${result.dims} 维` : `没连上：${result.message}`);
+                      });
+                    }}
+                  >
+                    {probing ? '测试中…' : '试一下'}
+                  </button>
+                  {probe !== null && <span className="muted small">{probe}</span>}
+                </div>
+                <span className="muted small">{describeEmbedding(draft, embedding)}</span>
+              </div>
             </>
           )}
 

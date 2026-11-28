@@ -3,10 +3,10 @@
 支持 AI Agent 协作的画布产品 —— 人能画，Agent 能读懂、能改、能跟你聊，改了什么你看得见，改错了按一下撤销。
 
 > **当前状态：功能完整。**
-> **1560 个测试通过（60 个文件）**，`tsc --noEmit` 干净，`npm run build` 通过。
+> **1582 个测试通过（62 个文件）**，`tsc --noEmit` 干净，`npm run build` 通过。
 >
 > ✅ 4 种元素 + 拖拽缩放改字 · ✅ 10 个工具 · ✅ 真实大模型（可切换 Mock） · ✅ IndexedDB 持久化
-> ✅ 二次确认 + 一键撤销 + 操作日志 · ✅ 元素检索 · ✅ 主动体检 · ✅ 历史总结
+> ✅ 二次确认 + 一键撤销 + 操作日志 · ✅ 元素检索（可接向量模型） · ✅ 主动体检 · ✅ 历史总结
 
 ---
 
@@ -16,12 +16,13 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify      # 应该看到 Tests 1560 passed (60)
+npm run verify      # 应该看到 Tests 1582 passed (62)
 npm run dev         # 打开 http://localhost:5173/
 ```
 
 **不配任何东西就能跑** —— 默认走本地 Mock Agent（写死的剧本，不联网、不需要 key）。
 想接真实大模型：界面上点「模型：本地 Mock → 设置」→ 选「真实模型」→ 填 API Key 和模型名。
+想开语义检索：同一面板勾「语义检索」、填向量模型名（OpenAI 兼容的 `/embeddings`），点「试一下」确认连上 —— 连不上会静默退回关键词，所以这个按钮别跳过。
 
 > ⚠️ 开发服务器绑的是 **IPv6 `::1`**，健康检查请用 `http://localhost:5173/`，用 `127.0.0.1` 会连不上。
 
@@ -44,7 +45,7 @@ npm run dev         # 打开 http://localhost:5173/
 | 1 | [`docs/PROJECT.md`](docs/PROJECT.md) | **项目说明文档**：Agent 架构、工具协议、上下文策略、安全边界 |
 | 2 | [`docs/DEMO.md`](docs/DEMO.md) | 演示视频分镜脚本，六个镜头要证明什么 |
 | 3 | [`docs/COLLAB.md`](docs/COLLAB.md) | 团队协作：谁改哪些文件、提交纪律、接口改动规则 |
-| 4 | [`docs/CONTRACT.md`](docs/CONTRACT.md) | 五条冻结语义约定 + 三条线的边界 + 每一次接口改动（§8，297 条） |
+| 4 | [`docs/CONTRACT.md`](docs/CONTRACT.md) | 五条冻结语义约定 + 三条线的边界 + 每一次接口改动（§8，307 条） |
 | 5 | [`src/types/canvas.ts`](src/types/canvas.ts) · [`src/agent/protocol.ts`](src/agent/protocol.ts) | 两份冻结契约：元素 / Patch / Store 接口，工具 / 事件 / 上下文 |
 | 6 | [`fixtures/expected-digests.json`](fixtures/expected-digests.json) | 共享 ground truth + 7 条建议测试用例 |
 

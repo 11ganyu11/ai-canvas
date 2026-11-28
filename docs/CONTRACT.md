@@ -1614,3 +1614,25 @@ if (keywords.length > 0 && keywordHits === 0) return 0;
 296. 手感靠三件事说清：选择模式下线身是 `grab` 光标；拖动中整块画布 `is-lining`（`grabbing`）并且那条线提亮加粗（`.cv-connector.is-lining`）；底部提示句加「拖连线改走向」。不提示的话没人会发现这个手势 —— 线原来只会被「点中」，看着不像拖得动。
 
 297. 新增 10 条测试（`src/canvas/reroute.test.ts`：正四向 / 宽框斜甩走右边 / 瘦高框斜甩走上边 / 点在框内 / 点在中心返回 null / 零尺寸框不算出 NaN / 两头同时改 / 一头退原边 / `facingOf`），全量 **1560 passed / 60 files**，`tsc` 干净。浏览器里实测：真拖一次 → 线从「下进上出」变成「右进右出」，按一次撤销完全复原，点一下不拖不产生记录。
+
+### v2.49（语义检索真正接上：向量层从死代码变成开关）
+
+298. **「留了接口」不等于「做了功能」。** `createHybridRetriever()` 从 v2.27 就在，`EmbeddingProvider` 接口也在，但装配处是 `createDefaultToolRegistry()`（不收参数）+ `createSearchElementsTool(retriever = createKeywordRetriever())` —— 向量那一路**没有任何调用点**，P1 表格里的「可注入向量重排」实际上是一句注释。判断「做没做」只看一件事：默认路径上有没有一个真实的实现被 new 出来。
+
+299. **改法只动装配，不动检索算法。** `createDefaultToolRegistry({ retriever })` 在注册表里只把 `search_elements` 换掉（`tool.name === 'search_elements'`），其余九个工具原样 —— 检索器是这一个工具的事，不该顺手改别的。
+
+300. **向量配置不进 `ModelConfig`。** 那份结构被 `model-config.test.ts` 的 `FIELDS` 断言钉死（`Object.keys(result).sort()`），加字段要连带改归一化、存储迁移、三处测试；向量是独立开关，单独存 `ai-canvas.embedding.v1`。**冻结结构不是不能改，是改动成本要单独立账** —— 顺手塞进去，下一次改模型配置的人就得替你收拾。
+
+301. **失败要静默回退，但必须有一个地方能看见它回退了。** hybrid 层 `catch` 掉 embedder 的错、退回关键词（v2.27 定的：检索服务挂了不该让「查元素」跟着挂），代价是「配错了你永远不知道」。所以设置面板加「试一下」：直接打一次 `/embeddings`，成功显示 `连上了 · 1024 维`，失败显示原因。**静默降级必须配一个显式的自检按钮**，否则等于把 bug 藏起来。
+
+302. **向量结果按 `index` 排序，并校验 index 连续。** 网关可能乱序返回、也可能少一条；错位不会报错，只会给出「看起来像、其实不对」的排序 —— 比直接失败难查十倍。
+
+303. **缓存键只用文字（不含模型名），2000 条 LRU，批内先去重。** 同一批太大时新条目会把开头几条挤掉，用本次请求的局部 map 兜住返回值 —— 淘汰策略不该影响这一批的正确性。
+
+304. **同一个网关能同时给 chat 和 embeddings 时，只需要一个 `/llm` 代理**：`LLM_PROXY_TARGET` + `LLM_PROXY_PREFIX=/compatible-mode/v1`，`/llm/chat/completions` 与 `/llm/embeddings` 都通。多开一个代理条目只会在部署时多一处要配。
+
+305. **没有 key 时默认关闭，Mock 下永远走关键词**（`embeddingReady()` 里 `useMock` 直接判否）—— 本地剧本不该为一句「画个流程图」付 embedding 的钱。
+
+306. 新增 22 条测试（`embeddings.test.ts` 11 条：请求体/头、分批、index 排序与连续性、抛错、空输入不请求、缓存命中不重复请求；`retrieval-config.test.ts` 11 条：默认值、归一化、`embeddingReady` 四种状态、`describeEmbedding` 四句话、`createRetrieverFor` 的 hybrid/回退、`probeEmbedding` 成功与失败）。全量 **1582 passed / 62 files**，`tsc` 干净。
+
+307. **真机实测（这一条是本节存在的理由）**：阿里云 MaaS 网关，chat `deepseek-v4.1-flash`、embedding `qwen3.7-text-embedding-flash`（1024 维）共用一个 key。①设置里填 key、勾语义检索 → 「试一下」显示 `连上了 · 1024 维`；②「帮我画一个登录流程图」→ 元素 7 → 24，工具卡片「已完成 · 5 步 · 改动 19 处」，正文把主干与失败分支都讲对（首个响应约 75s，推理模型慢，不是卡死）；③刷新后 24 个元素与 8 段日志都在、撤销变灰（v2.48 的已知限制照旧）；④「把『反复输错被拦住』那个框的底色改成浅黄」→ 三次 `/llm/embeddings`、命中画布上写作「锁定账号 15 分钟」的框、只改 1 处，`#FEF9C3`。

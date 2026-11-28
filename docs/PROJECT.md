@@ -29,7 +29,7 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify     # 应该看到 Tests 1560 passed (60)
+npm run verify     # 应该看到 Tests 1582 passed (62)
 npm run dev        # 打开 http://localhost:5173/
 ```
 
@@ -380,7 +380,7 @@ interface ToolDefinition<A, R> {
 | 工具 | 干什么 | risk | 二次确认 |
 | --- | --- | --- | --- |
 | `set_plan` | 动手前把计划写成卡片：先干什么、后干什么 | low | 否 |
-| `search_elements` | 按关键词找元素（叠同义词表；注入 embedder 才算语义） | low | 否 |
+| `search_elements` | 找元素：关键词 + 同义词表，配了向量模型再叠一层语义重排 | low | 否 |
 | `review_canvas` | 体检：孤立、重复、重叠、差一点对齐 | low | 否 |
 | `summarize_history` | 读操作日志，拿到「谁什么时候改了什么」 | low | 否 |
 | `create_elements` | 批量新建（可带 `relativeTo` 相对摆放） | medium | 否 |
@@ -483,7 +483,9 @@ interface ContextBudget {
 
 **为什么把「怎么裁的」也回灌给模型**：截断是静默的灾难。模型看不见某个元素，就会得出「画布上只有 5 个元素」这种结论，然后跟你说「已经全部排好了」。所以截断时提示词里会写明：
 
-> ⚠️ 内容不完整：这里只列了 N 个元素，还有 M 个没列出来。
+> ⚠️ 上面的内容**不完整**：为了控制长度，还有 M 个元素没有列出来。
+
+`M` 是真实数字（`CanvasSummary.droppedCount`），来源是 `src/agent/runtime/openai.ts:212`。
 
 ### 5.3 关键词检索
 
@@ -493,7 +495,18 @@ interface ContextBudget {
 
 打分：文字命中 +3（连线的「文字」是 `label` 不是 `text`）、id 命中 +2、类型名命中 +1；全部词都命中再加 2。**同分按 id 排序** —— 不定序会让「同样的提问每次给模型的东西不一样」，缓存全失效、问题没法复现。
 
-`ElementRetriever` 是接口，`kind: 'keyword' | 'semantic' | 'hybrid'`。工具和上下文构建都只依赖接口，**将来换语义检索，调用方一行都不用改**。
+`ElementRetriever` 是接口，`kind: 'keyword' | 'semantic' | 'hybrid'`。工具和上下文构建都只依赖接口 —— 接向量时只换了个实现，`search_elements` 一行没改（这正是当初留接口的原因）。
+
+#### 向量检索怎么开
+
+设置面板里勾上「语义检索」、填一个向量模型名，`search_elements` 就换成 `hybrid`：关键词分 + `SEMANTIC_WEIGHT × 余弦相似度`，相似度低于 `SEMANTIC_MIN` 当没对上。
+
+- `src/agent/context/embeddings.ts`：`createHttpEmbedder()` 走 OpenAI 兼容的 `POST /embeddings`（`{ model, input }`，Bearer），分批 10 条、30s 超时、按 `index` 排序校验；外面套 `createCachedEmbedder()`（2000 条 LRU），同一段文字不重复花钱。
+- `src/ui/retrieval-config.ts`：配置单独存 `ai-canvas.embedding.v1`（`{ enabled, model }`），**不塞进 `ModelConfig`** —— 模型配置那份是被测试钉死字段的冻结结构。
+- **失败一律静默回退关键词**：向量服务挂了不该让「找元素」跟着挂。所以设置里有个「试一下」按钮，连上会显示 `连上了 · 1024 维` —— 没有它，用户没法知道到底生效了没。
+- 向量和对话可以共用同一个网关（比如都走 `/llm`），一张 key 覆盖两者；换服务只改 Base URL。
+
+真机实测：阿里云 `qwen3.7-text-embedding-flash`（1024 维）+ `deepseek-v4.1-flash`，一句「把『反复输错被拦住』那个框的底色改成浅黄」命中了画布上写作「锁定账号 15 分钟」的框，只改 1 处。
 
 ### 5.4 元素清单
 
@@ -585,11 +598,13 @@ delete_elements: risk: 'high', requiresConfirmation: true
 
 ### 6.5 API Key 不进仓库
 
-- Key 存在浏览器 `localStorage`（`ai-canvas.model.v1`），**不在任何文件里**。
+- Key 存在浏览器 `localStorage`（`ai-canvas.model.v1`），**不在任何文件里**；向量开关单独存 `ai-canvas.embedding.v1`（只有 `{ enabled, model }`，不存 key —— 用同一个 key）。
 - `.gitignore` 里有 `.env` / `.env.local`。
 - 请求走 **Vite 代理**：客户端打相对路径 `/llm/chat/completions`，`vite.config.ts` 把 `/llm` 转发到网关，**Key 由客户端放在 `Authorization` 头里由代理原样转发**。
 - 为什么必须走代理：**网关对浏览器是 CORS 封锁的**（实测 `TypeError: Failed to fetch`）。
 - 为什么不做后端：这是纯前端课程作业，代理的目标地址和前缀都可以用环境变量改（`LLM_PROXY_TARGET` / `LLM_PROXY_PREFIX`）。
+- **一个代理够用两条路**：同一个网关同时提供 chat 和 embeddings 时，`/llm/chat/completions` 与 `/llm/embeddings` 走同一个前缀重写，不用为向量再开一条。
+- 演示跑法（阿里云实测）：`LLM_PROXY_TARGET=https://ws-xxxx.maas.aliyuncs.com LLM_PROXY_PREFIX=/compatible-mode/v1 npm run dev`，Key 填在设置面板里（只进 localStorage）。
 
 ---
 
@@ -676,7 +691,7 @@ interface ConnectorElement {
 
 ### 8.3 契约文档
 
-`docs/CONTRACT.md` 是团队必读，1616 行：依赖方向、五条语义约定（含翻车场景）、三条线的边界表、集成节奏、共享测试数据、**每一次接口改动都有一节**（v1.0 → v2.48，297 条）。
+`docs/CONTRACT.md` 是团队必读，1638 行：依赖方向、五条语义约定（含翻车场景）、三条线的边界表、集成节奏、共享测试数据、**每一次接口改动都有一节**（v1.0 → v2.49，307 条）。
 
 **接口文件改一行，先在群里说，改完记进这一节，`npm run verify` 全绿才 push。**
 
@@ -697,7 +712,7 @@ interface ConnectorElement {
 | --- | --- |
 | **界面没有组件测试** | React 组件靠浏览器实测（已跑完整回归：工具栏、拖拽、缩放、双击改字、审批、撤销、持久化）。这是唯一没被自动化测试覆盖的部分。 |
 | **同房间的历史靠快照对齐；冲突按元素粒度比时间** | 进房间时先 `GET /rooms/:room/snapshot` 拿整张图，再接中继的增量；快照由客户端防抖推回（`PUT`），存 Redis（`REDIS_URL`）或内存兜底。收到别人的改动时不整条照收：**逐个元素比 `meta.updatedAt`，本地更新的那条就不应用**（`src/canvas/conflict.ts` 的 `resolveRemoteOps`）—— 两个人同时拖同一个框不会再被对方的旧位置拽回去。仍然不是 CRDT：同一个元素上两个人的修改没有合并语义，时间新的赢；元素级已经很够用，做 CRDT 要写一套合并规则并保证「任意顺序到达，结果一样」，这是明说的取舍。 |
-| **语义检索是「同义词 + 可选向量」** | 画布内搜索和 `search_elements` 共用一套打分（二元组切词 + 加权）；再叠一层 20 组同义词表；如果注入了 `EmbeddingProvider` 就再加向量重排（`SEMANTIC_WEIGHT = 0.8`、`SEMANTIC_MIN = 0.15` 以下当没对上）。**但没有内置向量服务** —— 不配 embedder 时它就是纯关键词 + 同义词，别指望它懂「差不多的意思」。 |
+| **语义检索要自己配向量模型** | 打分永远是「关键词 + 同义词」，配了 `EmbeddingProvider` 才多一层向量重排（`SEMANTIC_WEIGHT = 0.8`、`SEMANTIC_MIN = 0.15` 以下当没对上）。仓库里带了一套 HTTP 实现（`src/agent/context/embeddings.ts`），但**没有内置向量服务**：没勾「语义检索」或没填模型时它就是纯关键词 + 同义词，别指望它懂「差不多的意思」。配了之后每次提问会对画布上每个元素算一次向量（有 2000 条缓存），元素多、问得勤会多花一点 embedding 的钱。 |
 | **渲染层是 DOM + SVG** | 几百个元素没问题，几千个会掉帧。没有做虚拟化。 |
 | **步数上限是「工具调用次数」，不是「思考时长」** | 一次 `create_elements` 能建十几个元素，所以 30 步足够画很长的流程图；但它拦不住「模型一句话说十分钟」。想让它跑更久，在「单轮上限」里调到 60 或 120。 |
 | **单张画布** | 没有多画布 / 多层 / 分组。 |
@@ -709,7 +724,7 @@ interface ConnectorElement {
 
 | 项 | 现状 |
 | --- | --- |
-| ⭐️2 关键词 / 语义检索元素 | **已做**：画布内搜索框（`Ctrl+F`）+ `search_elements` 工具，同一套打分；叠同义词表，可注入向量重排 |
+| ⭐️2 关键词 / 语义检索元素 | **已做**：画布内搜索框（`Ctrl+F`）+ `search_elements` 工具，同一套打分；叠同义词表，设置里勾上向量模型就换成 `hybrid`（真机实测命中「锁定账号 15 分钟」） |
 | ⭐️3 多人协同区分用户与 Agent | **已做**：多标签页实时同步（`BroadcastChannel`）+ 跨机器 HTTP 中继（`?room=xxx`）+ 按人署名 + 按人分组日志；不做 CRDT 合并 |
 | ⭐️3 Agent 观察多人变化、解释「谁改了什么」 | **已做**：每笔 patch 带 `actor`，日志按人成组，`summarize_history` 汇报里分得清谁是谁；系统提示词会告诉模型「正在和你说话的人叫 X」 |
 | ⭐️4 基于画布历史的版本总结 | **已做**：`summarize_history` 工具 + `history.ts` 纯函数。工具摆事实，模型写散文 |
@@ -747,23 +762,25 @@ src/
     runtime/mock.ts        本地剧本 Runtime（336 行）
     runtime/openai.ts      真模型：SSE、工具调用分片、错误映射（856 行）
     context/builder.ts     五档裁剪的上下文构建（428 行）
-    context/retriever.ts   关键词检索，中文二元组切词（171 行）
-    tools/*.ts             10 个工具 + 注册表 + 装配（2892 行）
+    context/retriever.ts   检索打分：关键词 + 同义词 + 可选向量（171 行）
+    context/embeddings.ts  HTTP 向量接口 + LRU 缓存（226 行）
+    tools/*.ts             10 个工具 + 注册表 + 装配（6358 行，含测试）
   ui/
     App.tsx                外壳、工具栏、快捷键、选中面板、署名、右键菜单、自动保存（1252 行）
     CanvasView.tsx         画布渲染、工具模式、拖拽/框选/改大小/拖连线/文字编辑（1231 行）
-    ChatPanel.tsx          对话、工具卡片、审批、气泡问号、操作日志（763 行）
-    ModelSettings.tsx      模型设置 + 执行方式 + 单轮上限（199 行）
+    ChatPanel.tsx          对话、工具卡片、审批、气泡问号、操作日志（786 行）
+    ModelSettings.tsx      模型设置 + 语义检索 + 执行方式 + 单轮上限（268 行）
     tool-mode.ts           十二种鼠标模式、快捷键、落点计算（194 行）
     icons.tsx              14px 线性图标（207 行）
     model-config.ts        模型配置的存取与 Runtime 装配（158 行）
+    retrieval-config.ts    语义检索开关、向量模型、装配与「试一下」（170 行）
     log-groups.ts          日志分组折叠，纯函数（155 行）
     context-menu.ts        右键菜单的项、可用性、位置夹取（166 行）
     identity.ts            署名（你是谁）的存取与规范化（120 行）
     step-limit.ts          单轮步数上限的存取（59 行）
     execution-mode.ts      自动执行 / 先确认的存取（51 行）
     rich-text.ts           气泡里的 **粗体** 和 `代码`（47 行）
-    styles.css             设计令牌 + 全部样式（2430 行）
+    styles.css             设计令牌 + 全部样式（2456 行）
 docs/
   CONTRACT.md              团队契约与每一次接口改动（1616 行）
   PROJECT.md               本文档

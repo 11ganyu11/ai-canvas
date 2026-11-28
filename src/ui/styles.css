@@ -1429,6 +1429,32 @@ button.ghost:hover:not(:disabled) {
   box-shadow: var(--ring);
 }
 
+/* 语义检索那一组：勾选框不要吃到 `.field input` 的输入框样式 */
+.embed-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.embed-row input[type='checkbox'] {
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+}
+
+.embed-probe {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.embed-probe button {
+  flex: none;
+}
+
 .model-actions {
   display: flex;
   gap: 8px;
