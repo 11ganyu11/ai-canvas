@@ -10,6 +10,7 @@ import { arrangeElementsTool } from './arrange-elements';
 import { connectElementsTool } from './connect-elements';
 import { createElementsTool } from './create-elements';
 import { deleteElementsTool } from './delete-elements';
+import { renderSurfaceTool } from './render-surface';
 import { reviewCanvasTool } from './review-canvas';
 import { createSearchElementsTool, searchElementsTool } from './search-elements';
 import { setPlanTool } from './set-plan';
@@ -24,6 +25,7 @@ import { updateElementsTool } from './update-elements';
  */
 export const ALL_TOOLS: readonly ToolDefinition<never, never>[] = [
   setPlanTool,
+  renderSurfaceTool,
   searchElementsTool,
   reviewCanvasTool,
   summarizeHistoryTool,

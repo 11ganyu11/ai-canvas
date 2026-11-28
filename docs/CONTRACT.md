@@ -1742,3 +1742,27 @@ if (keywords.length > 0 && keywordHits === 0) return 0;
 349. 新增 10 条测试（`attach.test.ts`：四条边的判定、容差、延长线不算、零尺寸不 NaN、`pointOnEdge` 夹取、拖动/缩放跟随、不属于自己的点不动）。全量 **1657 passed / 66 files**，`tsc` 干净。
 
 350. 真机记录（5178，合成 pointer 事件逐帧读 DOM）：拖动「凭证有效？」+250/+40 的过程中，路径已经是 `M 200 200 L 200 382 L 660 382`、箭头 `M 660 382 L 652 378 L 652 386 Z`（尖端在左边框外 2px、朝左），松手后路径与箭头**逐字一致**（改动前松手会从「进上边」跳成「进左边」）。
+
+---
+
+## v2.56（351–359）受控卡片：模型能画 UI，但只能从白名单里画
+
+需求原话：「这是一个创建ui的协议……你先看看有什么是我们可以参考的来优化我们当前的内容」，看完 A2UI 之后定下三件事：受控卡片、按钮回传、计划卡打勾。
+
+351. **模型不生成 HTML / JSX，只发一张「组件清单」**。`render_surface` 的入参是 `{ surface: { title?, root, components[] } }`，`component` 只能是 `card / row / column / text / button / chip / divider / kv / element-ref` 九个之一（`src/agent/surface/catalog.ts` 的 `SURFACE_KINDS`）。前端只按白名单画 —— 未知组件降级成一行文字，不报错也不执行任何东西。让模型自由写 HTML 等于把注入面开到最大，而且样式一定和现有界面不搭。
+
+352. **校验不过就把错误原文回给模型，让它重写**。`parseSurface` 一次最多报 6 条（`MAX_ISSUES`），每条带 `path`（`components[3].children[0]`）和一句人话。这就是 A2UI 的 prompt-generate-validate 循环：模型第一遍写错是常态，重要的是它看得到错在哪、下一轮能改对。校验在工具的 `validate` 里跑一次、`execute` 里再跑一次 —— 后者是给「别的代码直接调 execute」准备的安全带，不是重复劳动。
+
+353. **孤儿组件必须报错，不能默默不画**。组件表是扁平的邻接表，引用写错一个 id 的后果是「那个块消失了」—— 界面上看不出任何异常，用户只会觉得「它漏了一块」。同理，`root` 不存在、容器缺 `children`、非容器带了 `children`，都要报。
+
+354. **按钮的动作不经过模型**。`action` 只有两种：`ask`（把 `text` 填进输入框并发送，等于替用户敲了一句话）和 `canvas`（本地直接执行，目前 `undo` / `select`）。本地执行的意义是「点一下就把活干了」：撤销、选中几个元素这种事，走模型一轮要几秒钟、还要花 token，而且模型可能理解偏。`canvas` 动作只碰 store 上的撤销和选中 —— 不新建、不删除，所以不需要二次确认。
+
+355. **工具的 `data` 包一层 `{ surface }`，对话层要拆包再校验**。真机上这里踩过：`pump` 把 `event.result.data` 整个喂给 `parseSurface`，而它是 `{ surface: {…} }`，校验看到 `components` 不是数组 → 整张卡被丢掉，界面上只剩一句「画了一张卡片…」。所以是 `(data as {surface?: unknown})?.surface ?? data`，两种形状都认。**工具的返回值和它要展示的东西不一定同构**，中间这层得显式写出来。
+
+356. **计划卡用同一套 surface，不另写一套 UI**。`planSurface(steps)` 每步一行：`·` 待办 / `▸` 正在做 / `✓` 完成（绿）/ `—` 跳过 / `✕` 失败（橙）。以前计划是 `<ol className="plan">` 硬编码的列表，现在换成组件树 —— 换布局不用动对话组件，而且和卡片共用样式。
+
+357. **`render_surface` 的描述里必须写「不会改动画布上的元素」**。它和 `search_elements` / `review_canvas` 一样是只读工具，模型要能一眼看出「画卡」和「改画布」是两回事。这条不是文案偏好：`src/agent/tools/index.test.ts` 会断言每个工具的描述里出现「元素」，写漏了测试直接红。
+
+358. 新增 25 条测试：`validate.test.ts` 12 条（合法卡、按钮/引用/kv、超限、重复 id、未知组件、幽灵引用、孤儿、嵌套太深、root 缺失、text 空/超长、button 无 action、action 非法、错误最多 6 条）、`plan-surface.test.ts` 4 条、`render-surface.test.ts` 5 条（含「绕过 validate 也挡得住」）、`surface-action.test.ts` 4 条。全量 **1683 passed / 71 files**，`tsc` 干净。
+
+359. 真机记录（5179，Mock）：发「画布体检一下，给我一张卡片」→ 一张卡出现，三行结论 + 三个按钮；点「选中这几处」→ 画布选中 1 个元素、聊天里多一行「选中了 1 个元素。」；点「撤销一步」→「没有可撤销的了。」（当时确实没有）；点「让它一起改掉」→ 用户消息「按刚才这几条把画布修一下…」被发出去，等于替用户敲了一句。切到「先确认」再画流程图，计划卡每步出现 `✓`。

@@ -48,12 +48,19 @@ describe('工具装配 · 清单', () => {
     );
   });
 
-  it('多出来的工具：四个只读的 + 一个「只挪位置」的', () => {
+  it('多出来的工具：五个只读的 + 一个「只挪位置」的', () => {
     const extra = TOOL_NAMES.filter(
       (n) =>
         !['arrange_elements', 'connect_elements', 'create_elements', 'delete_elements', 'update_elements'].includes(n),
     );
-    expect(extra).toEqual(['set_plan', 'search_elements', 'review_canvas', 'summarize_history', 'tidy_canvas']);
+    expect(extra).toEqual([
+      'set_plan',
+      'render_surface',
+      'search_elements',
+      'review_canvas',
+      'summarize_history',
+      'tidy_canvas',
+    ]);
     // tidy_canvas 会挪元素（返回可撤销的 patch），所以它不属于「只读」那一组 ——
     // 但它也不增不删，风险仍是 low、也不该弹二次确认。
     const readOnly = extra.filter((n) => n !== 'tidy_canvas');

@@ -20,6 +20,12 @@ import {
   type EmbeddingSettings,
 } from './retrieval-config';
 import { parseInline } from './rich-text';
+import { planSurface } from '../agent/surface/plan-surface';
+import { parseSurface } from '../agent/surface/validate';
+import type { Surface, SurfaceAction } from '../agent/surface/catalog';
+import { RENDER_SURFACE_TOOL_NAME } from '../agent/tools/render-surface';
+import { SurfaceView } from './SurfaceView';
+import { runCanvasAction } from './surface-action';
 import {
   createSwitchableRuntime,
   describeModel,
@@ -49,6 +55,8 @@ type Block =
   | { kind: 'user'; id: number; turn: number; text: string }
   | { kind: 'agent'; id: number; turn: number; text: string }
   | { kind: 'error'; id: number; turn: number; text: string }
+  | { kind: 'note'; id: number; turn: number; text: string }
+  | { kind: 'surface'; id: number; turn: number; surface: Surface }
   | { kind: 'tools'; id: number; turn: number; calls: ToolCallView[] };
 
 const STATUS_LABEL: Record<ToolCallView['status'], string> = {
@@ -282,6 +290,17 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
             break;
           case 'tool_result':
             setBlocks((prev) => patchCall(prev, event.callId, event.result));
+            // 卡片是「结果自带界面」的唯一一个工具：别的工具改画布，
+            // 它画一张能点的卡 —— 所以渲染在消息流里，而不只是工具卡片里的一行字。
+            if (event.name === RENDER_SURFACE_TOOL_NAME && event.result.ok) {
+              // 工具的 data 是 `{ surface }`（还要留给卡片外的调用方读），这里拆一层再校验。
+              const payload =
+                (event.result.data as { surface?: unknown } | null)?.surface ?? event.result.data;
+              const parsed = parseSurface(payload);
+              if (parsed.ok) {
+                setBlocks((prev) => [...prev, { kind: 'surface', id: (uid += 1), turn, surface: parsed.surface }]);
+              }
+            }
             break;
           case 'pending_approval':
             setPending(event.action);
@@ -325,6 +344,31 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
 
   function send(): void {
     sendText(input);
+  }
+
+  /**
+   * 卡片上的按钮点下去。
+   *
+   * `ask` 和后续建议条走同一个入口 —— 都是「替用户把那句话打出来」，
+   * 不该有两套发送路径（两套就会有一套忘了清计划、忘了停自动滚动）。
+   * `canvas` 不经过模型：撤销和选中都是本地一步，绕一趟模型只会更慢。
+   */
+  function handleSurfaceAction(action: SurfaceAction): void {
+    if (action.kind === 'ask') {
+      if (action.text === undefined) return;
+      if (busy) {
+        setBlocks((prev) => [
+          ...prev,
+          { kind: 'note', id: (uid += 1), turn: turnRef.current, text: '这一轮还没跑完，跑完再点。' },
+        ]);
+        return;
+      }
+      sendText(action.text);
+      return;
+    }
+    const outcome = runCanvasAction(store, action);
+    if (outcome.message === '') return;
+    setBlocks((prev) => [...prev, { kind: 'note', id: (uid += 1), turn: turnRef.current, text: outcome.message }]);
   }
 
   function respond(decision: ApprovalDecision): void {
@@ -371,6 +415,8 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
   // 读的是 getLog() 而不是 getHistory()：前者只增不减，撤销也会留一条，
   // 后者是撤销栈，点一次撤销那条记录就没了。
   const log = store.getLog();
+  // 计划也是卡片：它只随 `plan` 状态变，所以在这里派生，不进 messages。
+  const planCard = plan.length > 0 ? planSurface(plan) : null;
 
   /** 把画布现状翻成「建议需要的事实」。弹窗、按钮、AI 请求都用这一份。 */
   function suggestionFactsNow(seed: number) {
@@ -650,6 +696,17 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
               </div>
             );
           }
+          if (block.kind === 'surface') {
+            return <SurfaceView key={block.id} surface={block.surface} onAction={handleSurfaceAction} />;
+          }
+          if (block.kind === 'note') {
+            // 按钮干完事的一句回执：不是模型说的，所以不用气泡的样式。
+            return (
+              <div className="surface-note" key={block.id}>
+                {block.text}
+              </div>
+            );
+          }
           if (block.kind === 'agent') {
             const open = explainOpen.includes(block.id);
             // 没调过工具的回复没什么可解释的 —— 一个点了什么也不多说的问号
@@ -698,15 +755,7 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
           );
         })}
 
-        {plan.length > 0 && (
-          <ol className="plan">
-            {plan.map((step) => (
-              <li className={`plan-step is-${step.status}`} key={step.id}>
-                {step.text}
-              </li>
-            ))}
-          </ol>
-        )}
+        {planCard !== null && <SurfaceView surface={planCard} className="surface-plan" />}
 
         {pending !== null && (
           <div className="approval-card">

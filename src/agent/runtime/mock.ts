@@ -205,6 +205,61 @@ export function defaultMockRules(): MockRule[] {
       },
     },
     {
+      name: 'surface',
+      match: /卡片|体检|问题清单|列一下建议|建议卡/,
+      reply: '不塞一段话了，直接给你一张卡：查到几处待改，每条都能点。',
+      calls: (ctx) => {
+        const findings = ctx.context.analysis?.findings ?? [];
+        const rows: string[] = [];
+        const components: Array<Record<string, unknown>> = [];
+
+        findings.slice(0, 3).forEach((finding, index) => {
+          const n = index + 1;
+          rows.push(`f-${n}`);
+          components.push({ id: `f-${n}`, component: 'row', children: [`f-${n}-text`, `f-${n}-btn`] });
+          components.push({ id: `f-${n}-text`, component: 'text', text: finding.title });
+          components.push({
+            id: `f-${n}-btn`,
+            component: 'button',
+            label: '选中这几处',
+            // 元素 id 是工具口径的（`e1` / `c2`），这里的卡片只负责喊一声
+            action: { kind: 'canvas', command: 'select', ids: finding.elementIds.slice(0, 12) },
+          });
+        });
+        if (rows.length === 0) {
+          rows.push('clean');
+          components.push({ id: 'clean', component: 'text', text: '没查出问题 —— 这张图画得挺干净。', tone: 'ok' });
+        }
+
+        rows.push('sep');
+        components.push({ id: 'sep', component: 'divider' });
+        rows.push('act');
+        components.push({ id: 'act', component: 'row', children: ['act-fix', 'act-undo'] });
+        components.push({
+          id: 'act-fix',
+          component: 'button',
+          tone: 'ok',
+          label: '让它一起改掉',
+          action: { kind: 'ask', text: '按刚才这几条把画布修一下，先修最严重的那一处。' },
+        });
+        components.push({
+          id: 'act-undo',
+          component: 'button',
+          label: '撤销一步',
+          action: { kind: 'canvas', command: 'undo' },
+        });
+        components.push({ id: 'root', component: 'card', text: '画布体检', children: rows });
+
+        return [
+          {
+            id: ctx.nextCallId(),
+            name: 'render_surface',
+            arguments: { surface: { title: '画布体检', root: 'root', components } },
+          },
+        ];
+      },
+    },
+    {
       name: 'inspect',
       match: /有什么|画布上|看看|总结|分析|讲什么|多乱/,
       reply: (ctx) => describeCanvas(ctx.context),

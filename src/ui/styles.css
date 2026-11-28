@@ -2778,6 +2778,202 @@ button.ghost:hover:not(:disabled) {
   color: var(--accent);
 }
 
+/* ==================================================== 受控卡片（surface） ====
+   模型画的卡和计划卡共用这一套。为什么不用现成的 markdown：
+   卡片要能挂按钮、要能引用画布元素，Markdown 只能表达「字」。
+   样式刻意矮、轻、和工具卡同一档 —— 它是一张便条，不是一块广告牌。 */
+.surface {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 2px 0 6px;
+}
+
+.surface-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.surface-card.is-warn {
+  border-color: #e8c48a;
+  background: #fffaf0;
+}
+
+.surface-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  letter-spacing: 0.01em;
+}
+
+.surface-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.surface-row > .surface-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.surface-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.surface-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+
+/* 计划的勾 / 叉：定宽，让文字左边缘对齐 */
+.surface-plan .surface-row > .surface-text:first-child {
+  flex: none;
+  width: 12px;
+  font-weight: 600;
+}
+
+.surface-text.is-warn {
+  color: #a35b12;
+}
+
+.surface-text.is-ok {
+  color: #1f7a4d;
+}
+
+.surface-detail {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.surface-divider {
+  height: 1px;
+  background: var(--line);
+}
+
+.surface-kv {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.surface-kv-row {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.surface-kv dt {
+  color: var(--text-2);
+}
+
+.surface-kv dd {
+  margin: 0;
+  color: var(--text);
+}
+
+.surface-button,
+.surface-chip,
+.surface-ref {
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.surface-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.3;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.surface-button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.surface-button.is-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.surface-button.is-primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: #fff;
+}
+
+.surface-chip {
+  font-size: 11px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+
+.surface-chip.is-action:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.surface-ref {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-2);
+}
+
+.surface-ref.is-action:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* 卡片上按钮干完事的一句回执：不是模型说的话，所以不套气泡 */
+.surface-note {
+  font-size: 11.5px;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border-radius: var(--r-pill);
+  padding: 3px 10px;
+  align-self: flex-start;
+}
+
+/* 计划卡：虚线、无阴影 —— 它是「打算」，还不是成果 */
+.surface-plan .surface-card {
+  background: transparent;
+  box-shadow: none;
+  border-style: dashed;
+}
+
+.surface-plan .surface-title {
+  font-weight: 500;
+}
 /* 连线标签的编辑框（foreignObject 里的普通 input） */
 .cv-label-editor { overflow: visible; }
 /* 连线标签的编辑框：屏幕坐标的普通 input，不用 foreignObject */
