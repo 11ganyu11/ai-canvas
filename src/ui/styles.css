@@ -309,6 +309,246 @@ button.ghost:hover:not(:disabled) {
   min-height: 0;
 }
 
+/* --------------------------------------------------------------- 项目 ---- */
+
+/* 左侧常驻项目栏。它和右边的对话栏是对称的：左边「有哪些画布」，
+   右边「在跟 Agent 说什么」。宽 208px —— 再宽画布就被挤得不像画布了。 */
+.proj-panel {
+  display: flex;
+  flex-direction: column;
+  width: 208px;
+  flex: none;
+  border-right: 1px solid var(--line);
+  background: var(--surface-2);
+  overflow: hidden;
+  transition: width 160ms ease;
+}
+
+.proj-panel.is-collapsed {
+  width: 34px;
+}
+
+.proj-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 6px 8px 14px;
+  flex: none;
+}
+
+.proj-panel.is-collapsed .proj-head {
+  padding: 12px 4px 8px;
+  justify-content: center;
+}
+
+.proj-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+}
+
+.proj-panel.is-collapsed .proj-title {
+  display: none;
+}
+
+.proj-toggle {
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0;
+}
+
+.proj-toggle:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.proj-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.proj-item {
+  position: relative;
+  border-radius: var(--r-md);
+  border: 1px solid transparent;
+}
+
+.proj-item:hover {
+  background: var(--surface-3);
+}
+
+/* 当前项目：淡紫底 + 一圈细边。只靠打勾的话，一眼扫下来分不清哪个是「现在」。 */
+.proj-item.is-active {
+  background: var(--accent-weak);
+  border-color: var(--accent-line);
+}
+
+.proj-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 8px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  border-radius: inherit;
+  font: inherit;
+  color: inherit;
+}
+
+.proj-thumb {
+  flex: none;
+  width: 40px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.proj-thumb svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* 空项目：一块浅色底，别画成「坏掉的缩略图」 */
+.proj-thumb-empty {
+  width: 100%;
+  height: 100%;
+  background: repeating-linear-gradient(45deg, #f1f5fb, #f1f5fb 4px, #e8eef8 4px, #e8eef8 8px);
+}
+
+.proj-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.proj-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proj-meta {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.proj-check {
+  flex: none;
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.proj-rename {
+  width: 100%;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 2px 4px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  outline: none;
+}
+
+.proj-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+  opacity: 0;
+}
+
+.proj-item:hover .proj-del {
+  opacity: 1;
+}
+
+.proj-del:hover {
+  background: var(--danger-weak);
+  color: var(--danger);
+}
+
+.proj-confirm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 8px;
+  font-size: 11px;
+  color: var(--text-2);
+  flex-wrap: wrap;
+}
+
+.proj-confirm button {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  border-radius: var(--r-sm);
+  font-size: 11px;
+  padding: 2px 6px;
+  cursor: pointer;
+  color: var(--text-2);
+}
+
+.proj-confirm button.is-danger {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--danger-weak);
+}
+
+.proj-new {
+  flex: none;
+  margin: 8px;
+  padding: 8px 10px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.proj-new:hover {
+  border-color: var(--accent-line);
+  color: var(--accent);
+  background: var(--accent-weak);
+}
+
 /* --------------------------------------------------------------- 画布 ---- */
 
 .canvas-shell {

@@ -10,6 +10,20 @@ import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/vi
 import { findFreeSpot } from '../canvas/placement';
 import { edgeAnchors } from '../canvas/connector-path';
 import { attachAutosave, clearDoc, type DocBackend } from '../canvas/persistence';
+import {
+  docKeyFor,
+  logKeyFor,
+  makeProjectId,
+  readProject,
+  removeFromList,
+  renameInList,
+  touchInList,
+  uniqueProjectName,
+  writeIndex,
+  writeProject,
+  saveCurrentProjectId,
+  type ProjectMeta,
+} from '../canvas/projects';
 import { createTabSync } from '../canvas/sync';
 import { roomFromSearch, syncUrlFromSearch } from '../canvas/http-sync';
 import { joinRoom } from '../canvas/room-join';
@@ -19,6 +33,7 @@ import { searchElementIds } from '../canvas/text-search';
 import {
   ELEMENT_SIZE_DEFAULTS,
   SHAPE_KINDS,
+  createEmptyDoc,
   getElementBounds,
   isConnector,
   isGeometric,
@@ -33,6 +48,7 @@ import {
   type ElementStyle,
 } from '../types/canvas';
 import { CanvasView } from './CanvasView';
+import { ProjectPanel } from './ProjectPanel';
 import {
   ConnectIcon,
   CursorIcon,
@@ -127,9 +143,20 @@ export interface AppProps {
   initialLog: readonly CanvasPatch[];
   /** 这份画布是从哪儿来的，显示在标题栏上 —— 演示视频里要能一眼看出「刷新还在」。 */
   restoredFrom: 'stored' | 'fallback';
+  /** 项目清单。老版本没有它 —— 启动时由 `loadProjectState` 把单画布迁移成第一个项目。 */
+  initialProjects: ProjectMeta[];
+  /** 上次打开的是哪个项目。 */
+  initialProjectId: string;
 }
 
-export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps) {
+export function App({
+  backend,
+  initialDoc,
+  initialLog,
+  restoredFrom,
+  initialProjects,
+  initialProjectId,
+}: AppProps) {
   // store 只建一次。放 useState 的惰性初始化里，别在渲染里直接 createCanvasStore()，
   // 那样每次渲染都会把画布清空重建。
   const [store] = useState<CanvasStoreApi>(() =>
@@ -150,6 +177,23 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   const health = useMemo(() => buildHealthNotice(analyzeCanvas(doc.elements)), [doc.elements]);
   /** 用户点过「先不管」的那批问题的指纹。同一批不再弹，问题换了就重新弹。 */
   const [dismissedHealth, setDismissedHealth] = useState<string | null>(() => loadDismissedSignature());
+  /** 项目清单。每次新建/改名/删除/切换都换一个新数组，ProjectPanel 靠它重画缩略图。 */
+  const [projects, setProjects] = useState<ProjectMeta[]>(() => [...initialProjects]);
+  const [currentProjectId, setCurrentProjectId] = useState(initialProjectId);
+  /** 项目栏展开状态。默认展开 —— 不点开就看不见「新建」，这个功能等于不存在。 */
+  const [projectsOpen, setProjectsOpen] = useState(true);
+  /**
+   * 正在切项目。切的过程中禁掉再点 —— 两次切换交错执行会让 store 里
+   * 剩下「A 的文档 + B 的日志」，而界面显示的是 C。
+   */
+  const [switchingProject, setSwitchingProject] = useState(false);
+  /**
+   * 自动保存的 stop 函数。切项目前必须**先停掉**再落盘：
+   * 那个 effect 的闭包里拿着旧项目的 key，停晚一步，flush 会把新项目的图
+   * 写进旧项目的 key 里 —— 两张画布悄悄串成一张。
+   */
+  const autosaveRef = useRef<(() => void) | null>(null);
+
   /** 塞给对话框的一句话（「让它修」用）。token 变了才覆盖输入框。 */
   const [chatDraft, setChatDraft] = useState<{ text: string; token: number } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -664,7 +708,37 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   }, []);
 
   // 自动保存：改动停下来 300ms 之后落盘。卸载时 stop()，它会把挂着的最后一次补上。
-  useEffect(() => attachAutosave(store, backend), [store, backend]);
+  //
+  // key 跟着当前项目走：deps 里带上 currentProjectId，切项目时旧的 stop 先跑
+  // （把挂着的那一笔补进**旧**项目的 key），再挂一个新的盯新 key。
+  useEffect(() => {
+    const stop = attachAutosave(store, backend, {
+      docKey: docKeyFor(currentProjectId),
+      logKey: logKeyFor(currentProjectId),
+    });
+    autosaveRef.current = stop;
+    return () => {
+      stop();
+      if (autosaveRef.current === stop) autosaveRef.current = null;
+    };
+  }, [store, backend, currentProjectId]);
+
+  // 元素数会变：列表里那行「12 个元素」不能停在打开时的那一刻。
+  // 防抖 600ms —— 拖一次滑块会连着改很多次，没必要每次都写一遍清单。
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setProjects((prev) => {
+        const now = new Date().toISOString();
+        const next = touchInList(prev, currentProjectId, {
+          elementCount: doc.elements.length,
+          at: now,
+        });
+        void writeIndex(backend, next, currentProjectId);
+        return next;
+      });
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [doc, backend, currentProjectId]);
 
   // Agent 改完画布，如果它画到可视区外面去了，就把视野拉过去。
   //
@@ -827,6 +901,148 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
     });
     setPanelOpen(true);
   };
+
+  /* ------------------------------------------------------------ 项目 ---- */
+
+  /**
+   * 切项目。
+   *
+   * 顺序是有讲究的：**先停自动保存、先把当前这张落盘，再换 store 里的文档**。
+   * 反过来的话，那个 300ms 的定时器会在换完之后醒来，把新项目的图写进
+   * 旧项目的 key —— 两张画布就串了，而且串得毫无痕迹。
+   */
+  async function switchProject(id: string): Promise<void> {
+    if (id === currentProjectId || switchingProject) return;
+    const target = projects.find((item) => item.id === id);
+    if (target === undefined) return;
+    setSwitchingProject(true);
+    try {
+      autosaveRef.current?.();
+      autosaveRef.current = null;
+      const leavingCount = store.listElements().length;
+      const at = new Date().toISOString();
+      await writeProject(backend, currentProjectId, store.getDoc(), store.getLog());
+      const loaded = await readProject(backend, target);
+      store.replaceDoc(loaded.doc, loaded.log);
+      // 连接线两拍的那个起点属于上一张画布，不能带过来。
+      setConnectFrom(null);
+      setCurrentProjectId(id);
+      saveCurrentProjectId(id);
+      const next = touchInList(
+        touchInList(projects, currentProjectId, { elementCount: leavingCount, at }),
+        id,
+        { elementCount: loaded.doc.elements.length, at },
+      );
+      setProjects(next);
+      await writeIndex(backend, next, id);
+      setFileNote(`打开项目「${target.name}」（${loaded.doc.elements.length} 个元素）。撤销栈已清空。`);
+    } finally {
+      setSwitchingProject(false);
+    }
+  }
+
+  /** 新建一个空项目并切过去。名字自动避开重名。 */
+  async function createProject(): Promise<void> {
+    if (switchingProject) return;
+    setSwitchingProject(true);
+    try {
+      const id = makeProjectId();
+      const name = uniqueProjectName(projects.map((item) => item.name));
+      const at = new Date().toISOString();
+      const meta: ProjectMeta = { id, name, createdAt: at, updatedAt: at, elementCount: 0 };
+      const empty = createEmptyDoc(`doc-${id}`, name);
+      // 先落盘：刷新之后这个「空项目」也得在，否则用户建完什么都没画就走了，
+      // 回来发现项目列表里没有它。
+      await writeProject(backend, id, empty, []);
+      autosaveRef.current?.();
+      autosaveRef.current = null;
+      const leavingCount = store.listElements().length;
+      await writeProject(backend, currentProjectId, store.getDoc(), store.getLog());
+      store.replaceDoc(empty, []);
+      setConnectFrom(null);
+      const next = [
+        meta,
+        ...touchInList(projects, currentProjectId, { elementCount: leavingCount, at }),
+      ];
+      setProjects(next);
+      setCurrentProjectId(id);
+      saveCurrentProjectId(id);
+      await writeIndex(backend, next, id);
+      setFileNote(`新建了「${name}」。这块画布是空的，画点东西或者直接跟 Agent 说。`);
+    } finally {
+      setSwitchingProject(false);
+    }
+  }
+
+  function renameProject(id: string, name: string): void {
+    const next = renameInList(projects, id, name);
+    setProjects(next);
+    void writeIndex(backend, next, currentProjectId);
+  }
+
+  /**
+   * 删项目。
+   *
+   * 删的正好是当前项目时，得先换到别的项目再删 —— 否则 store 里那份文档
+   * 会指向一个已经不存在的 key，下一次自动保存把它又写回来，用户就看见
+   * 「删了又活了一张」。
+   */
+  async function deleteProject(id: string): Promise<void> {
+    if (switchingProject) return;
+    const target = projects.find((item) => item.id === id);
+    if (target === undefined) return;
+    const remaining = removeFromList(projects, id);
+    setSwitchingProject(true);
+    try {
+      autosaveRef.current?.();
+      autosaveRef.current = null;
+      await backend.remove(docKeyFor(id));
+      await backend.remove(logKeyFor(id));
+
+      if (id !== currentProjectId) {
+        setProjects(remaining);
+        await writeIndex(backend, remaining, currentProjectId);
+        setFileNote(`删掉了「${target.name}」。`);
+        return;
+      }
+
+      if (remaining.length === 0) {
+        // 一个项目都不剩的时候自动建一个：没有项目的界面是死路。
+        const freshId = makeProjectId();
+        const freshName = uniqueProjectName([]);
+        const at = new Date().toISOString();
+        const meta: ProjectMeta = {
+          id: freshId,
+          name: freshName,
+          createdAt: at,
+          updatedAt: at,
+          elementCount: 0,
+        };
+        const empty = createEmptyDoc(`doc-${freshId}`, freshName);
+        await writeProject(backend, freshId, empty, []);
+        store.replaceDoc(empty, []);
+        setConnectFrom(null);
+        setProjects([meta]);
+        setCurrentProjectId(freshId);
+        saveCurrentProjectId(freshId);
+        await writeIndex(backend, [meta], freshId);
+        setFileNote(`删掉了最后一个项目，已经开了一张新的空画布。`);
+        return;
+      }
+
+      const nextCurrent = remaining[0]!;
+      const loaded = await readProject(backend, nextCurrent);
+      store.replaceDoc(loaded.doc, loaded.log);
+      setConnectFrom(null);
+      setProjects(remaining);
+      setCurrentProjectId(nextCurrent.id);
+      saveCurrentProjectId(nextCurrent.id);
+      await writeIndex(backend, remaining, nextCurrent.id);
+      setFileNote(`删掉了「${target.name}」，现在打开的是「${nextCurrent.name}」。`);
+    } finally {
+      setSwitchingProject(false);
+    }
+  }
 
   return (
     <div className="app">
@@ -1072,6 +1288,17 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
       {fileNote !== null && <div className="file-note" role="status">{fileNote}</div>}
 
       <main className="app-body">
+        <ProjectPanel
+          backend={backend}
+          projects={projects}
+          currentId={currentProjectId}
+          open={projectsOpen}
+          onToggle={() => setProjectsOpen((open) => !open)}
+          onSelect={(id) => void switchProject(id)}
+          onCreate={() => void createProject()}
+          onRename={renameProject}
+          onDelete={(id) => void deleteProject(id)}
+        />
         <div className="canvas-shell" ref={shellRef}>
           {/* 体检提示：不经过模型自己弹。没有问题时这一块整个不存在 ——
               画布上永远挂着一条「一切正常」，比不提示更烦。 */}

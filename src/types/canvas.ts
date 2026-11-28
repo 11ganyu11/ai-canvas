@@ -695,6 +695,17 @@ export interface CanvasStoreApi {
   /* 写 · UI 状态与环境（不产生 patch） */
   setSelection(ids: ElementId[]): void;
   /**
+   * 整张换掉：文档、操作日志、撤销栈一起换 —— 切项目走这条。
+   *
+   * **撤销栈必须清空**：两个项目共用一条撤销栈，切过去按一次撤销，
+   * 撤掉的是上一个项目里的改动，而屏幕上那张图会莫名其妙少一块。
+   * 日志不清空的话，新项目的「操作日志」里会出现别人家的历史。
+   *
+   * 它**不产生 patch**：换整张图这件事本身不该被记成一笔改动，
+   * 否则用户切一个项目，日志里就多一条「改了 N 个元素」。
+   */
+  replaceDoc(doc: CanvasDoc, log?: readonly CanvasPatch[]): void;
+  /**
    * 视口属于 CanvasDoc，会被持久化 —— 平移/缩放画布后刷新必须能恢复。
    * 原契约漏了它：doc.viewport 有字段却没有任何方法能写。
    */

@@ -1,7 +1,8 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { createDefaultBackend, loadDoc, loadLog } from '../canvas/persistence';
+import { createDefaultBackend } from '../canvas/persistence';
+import { loadProjectState } from '../canvas/projects';
 import { loadDemoDoc } from './demo-doc';
 
 const container = document.getElementById('root');
@@ -20,18 +21,22 @@ if (container === null) throw new Error('找不到 #root —— index.html 被�
  */
 async function bootstrap(): Promise<void> {
   const backend = createDefaultBackend();
-  const restored = await loadDoc(backend, loadDemoDoc());
-  // 操作日志也要恢复：它和文档是两个 key。不恢复的话，刷新一次
-  // 「总结改动历史」就什么都说不出——而那张画布明明是被一点点改出来的。
-  const restoredLog = await loadLog(backend);
+  // 项目清单 + 当前项目 + 它的文档/日志，一次读齐。
+  //
+  // 老版本只有一条 `doc:current`：`loadProjectState` 会当场把它迁移成
+  // 列表里的第一个项目（内容复制到 `doc:<id>`，老 key 留着当备份），
+  // 所以升级之后用户手上那张图不会丢。
+  const state = await loadProjectState(backend, loadDemoDoc());
 
   createRoot(container!).render(
     <StrictMode>
       <App
         backend={backend}
-        initialDoc={restored.doc}
-        initialLog={restoredLog}
-        restoredFrom={restored.source}
+        initialDoc={state.doc}
+        initialLog={state.log}
+        restoredFrom={state.source}
+        initialProjects={state.projects}
+        initialProjectId={state.currentId}
       />
     </StrictMode>,
   );

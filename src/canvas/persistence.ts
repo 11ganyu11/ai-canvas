@@ -258,22 +258,30 @@ export interface LoadResult {
  * 存一份。**不抛异常** —— 调用方是自动保存，它没有地方处理错误，
  * 抛出去只会变成一个没人接的 unhandled rejection。
  */
-export async function saveDoc(backend: DocBackend, doc: CanvasDoc): Promise<void> {
+export async function saveDoc(
+  backend: DocBackend,
+  doc: CanvasDoc,
+  key: string = CANVAS_DOC_KEY,
+): Promise<void> {
   // 先过一遍校验：宁可不存，也不要把一份坏数据写进去，下次启动读出来就是白屏。
   const clean = parseDoc(doc);
   if (clean === null) return;
   try {
-    await backend.write(CANVAS_DOC_KEY, clean);
+    await backend.write(key, clean);
   } catch {
     /* 存不下就算了：画布还在内存里，用户接着用就是了 */
   }
 }
 
 /** 读一份。读不到、读坏了、版本不认识 —— 一律回退到 `fallback` 并说明原因。 */
-export async function loadDoc(backend: DocBackend, fallback: CanvasDoc): Promise<LoadResult> {
+export async function loadDoc(
+  backend: DocBackend,
+  fallback: CanvasDoc,
+  key: string = CANVAS_DOC_KEY,
+): Promise<LoadResult> {
   let raw: unknown;
   try {
-    raw = await backend.read(CANVAS_DOC_KEY);
+    raw = await backend.read(key);
   } catch (error) {
     return { doc: clone(fallback), source: 'fallback', reason: messageOf(error) };
   }
@@ -291,9 +299,9 @@ export async function loadDoc(backend: DocBackend, fallback: CanvasDoc): Promise
 }
 
 /** 忘掉存下来的那份（下次打开就是兜底文档）。同样不抛异常。 */
-export async function clearDoc(backend: DocBackend): Promise<void> {
+export async function clearDoc(backend: DocBackend, key: string = CANVAS_DOC_KEY): Promise<void> {
   try {
-    await backend.remove(CANVAS_DOC_KEY);
+    await backend.remove(key);
   } catch {
     /* 删不掉没什么后果：下次 saveDoc 会覆盖它 */
   }
@@ -334,21 +342,25 @@ export function parseLog(raw: unknown): CanvasPatch[] | null {
 }
 
 /** 存一份操作日志。和 `saveDoc` 一样不抛异常。 */
-export async function saveLog(backend: DocBackend, patches: readonly CanvasPatch[]): Promise<void> {
+export async function saveLog(
+  backend: DocBackend,
+  patches: readonly CanvasPatch[],
+  key: string = CANVAS_LOG_KEY,
+): Promise<void> {
   const clean = parseLog(patches);
   if (clean === null) return;
   try {
-    await backend.write(CANVAS_LOG_KEY, clean);
+    await backend.write(key, clean);
   } catch {
     /* 同上：存不下就算了，日志还在内存里 */
   }
 }
 
 /** 读操作日志。读不到、读坏了 —— 一律给空数组，不报错也不影响画布。 */
-export async function loadLog(backend: DocBackend): Promise<CanvasPatch[]> {
+export async function loadLog(backend: DocBackend, key: string = CANVAS_LOG_KEY): Promise<CanvasPatch[]> {
   let raw: unknown;
   try {
-    raw = await backend.read(CANVAS_LOG_KEY);
+    raw = await backend.read(key);
   } catch {
     return [];
   }
@@ -359,6 +371,13 @@ export async function loadLog(backend: DocBackend): Promise<CanvasPatch[]> {
 
 export interface AutosaveOptions {
   delay?: number;
+  /**
+   * 存到哪个 key。默认还是 `doc:current`（老的单画布行为），
+   * 多项目之后由 App 传 `doc:<项目 id>` —— 切项目时这个 effect 会重建，
+   * 旧的 stop() 会把挂着的改动补进**旧项目**的 key（闭包里带着的）。
+   */
+  docKey?: string;
+  logKey?: string;
 }
 
 /**
@@ -379,6 +398,8 @@ export function attachAutosave(
   options: AutosaveOptions = {},
 ): () => void {
   const delay = Math.max(0, options.delay ?? DEFAULT_AUTOSAVE_DELAY);
+  const docKey = options.docKey ?? CANVAS_DOC_KEY;
+  const logKey = options.logKey ?? CANVAS_LOG_KEY;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastDoc = store.getDoc();
   // 日志只比最后一条的 id：id 是自增的，最后一条没变就说明整段没变。
@@ -387,14 +408,14 @@ export function attachAutosave(
 
   function flush(): void {
     timer = undefined;
-    void saveDoc(backend, store.getDoc());
+    void saveDoc(backend, store.getDoc(), docKey);
     // 日志在**落盘时**才比对，不在收到通知时比对：store 是先改文档、
     // 通知出去、再记日志，所以在监听器里读到的日志比文档慢一拍。
     const entries = store.getLog();
     const logId = entries[entries.length - 1]?.id;
     if (logId === lastLogId) return;
     lastLogId = logId;
-    void saveLog(backend, entries);
+    void saveLog(backend, entries, logKey);
   }
 
   const unsubscribe = store.subscribe(() => {

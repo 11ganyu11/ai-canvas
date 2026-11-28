@@ -194,6 +194,24 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     }
   }
 
+  /**
+   * 切项目：整张换掉，撤销栈清零。
+   *
+   * 为什么必须有这一条而不是「先全删再全加」：那样会写出几百个 op，
+   * 每一条都要过校验、记日志；而且用户按一次撤销，会看到画布变回上一个项目
+   * 的一部分 —— 撤到一半的混合状态，比不能撤销更糟。
+   */
+  function replaceDoc(next: CanvasDoc, nextLog: readonly CanvasPatch[] = []): void {
+    const normalized = normalizeDoc(next);
+    history.length = 0;
+    redoStack.length = 0;
+    log.length = 0;
+    log.push(...nextLog.slice(-maxLog));
+    patchSeq = Math.max(0, ...log.map(seqOfPatchId).filter(Number.isFinite));
+    selection = [];
+    setDoc(normalized);
+  }
+
   function setDoc(next: CanvasDoc): void {
     doc = next;
     index = new Map(next.elements.map((el) => [el.id, el]));
@@ -931,6 +949,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     updateElements,
     deleteElements,
     setSelection,
+    replaceDoc,
     setViewport,
     setActor,
     getActor: () => actor,
