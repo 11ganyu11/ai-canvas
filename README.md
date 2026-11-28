@@ -3,7 +3,7 @@
 支持 AI Agent 协作的画布产品 —— 人能画，Agent 能读懂、能改、能跟你聊，改了什么你看得见，改错了按一下撤销。
 
 > **当前状态：功能完整。**
-> **1647 个测试通过（66 个文件）**，`tsc --noEmit` 干净，`npm run build` 通过。
+> **1657 个测试通过（66 个文件）**，`tsc --noEmit` 干净，`npm run build` 通过。
 >
 > ✅ 4 种元素 + 拖拽缩放改字 · ✅ 10 个工具 · ✅ 真实大模型（可切换 Mock） · ✅ IndexedDB 持久化
 > ✅ 多个项目（左侧项目栏，各自存画布和日志）
@@ -17,7 +17,7 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify      # 应该看到 Tests 1647 passed (66)
+npm run verify      # 应该看到 Tests 1657 passed (66)
 npm run dev         # 打开 http://localhost:5173/
 ```
 
@@ -46,7 +46,7 @@ npm run dev         # 打开 http://localhost:5173/
 | 1 | [`docs/PROJECT.md`](docs/PROJECT.md) | **项目说明文档**：Agent 架构、工具协议、上下文策略、安全边界 |
 | 2 | [`docs/DEMO.md`](docs/DEMO.md) | 演示视频分镜脚本，六个镜头要证明什么 |
 | 3 | [`docs/COLLAB.md`](docs/COLLAB.md) | 团队协作：谁改哪些文件、提交纪律、接口改动规则 |
-| 4 | [`docs/CONTRACT.md`](docs/CONTRACT.md) | 五条冻结语义约定 + 三条线的边界 + 每一次接口改动（§8，344 条） |
+| 4 | [`docs/CONTRACT.md`](docs/CONTRACT.md) | 五条冻结语义约定 + 三条线的边界 + 每一次接口改动（§8，350 条） |
 | 5 | [`src/types/canvas.ts`](src/types/canvas.ts) · [`src/agent/protocol.ts`](src/agent/protocol.ts) | 两份冻结契约：元素 / Patch / Store 接口，工具 / 事件 / 上下文 |
 | 6 | [`fixtures/expected-digests.json`](fixtures/expected-digests.json) | 共享 ground truth + 7 条建议测试用例 |
 

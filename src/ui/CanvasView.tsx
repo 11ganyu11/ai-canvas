@@ -9,6 +9,7 @@ import {
   type ReactElement,
 } from 'react';
 import { assignEndpoints } from '../canvas/anchor-spread';
+import { edgeAttachment, followPoint as followAttachedPoint } from '../canvas/attach';
 import {
   aimAtCenter,
   arrowHeadAt,
@@ -394,6 +395,26 @@ export function CanvasView({
           };
         });
   const ends = assignEndpoints(drawnConnectors, lookupForRender);
+  // 拖动中的「盒子在哪」和 store 里不一样，端点位置由下面手算的位移补上，
+  // 但**端点挂哪条边**必须按拖动后的位置算 —— 否则拖到一半还按老位置选边，
+  // 一松手边就换了，用户看到的是「停下之后箭头突然转向」。
+  const lookupSides = (id: ElementId): GeometricElement | undefined => {
+    if (drag !== null) {
+      const item = drag.group.find((entry) => entry.id === id);
+      if (item !== undefined) {
+        const base = doc.elements.find((el) => el.id === id);
+        if (base !== undefined && isGeometric(base)) {
+          return {
+            ...base,
+            x: item.x + drag.dx + drag.snapDx,
+            y: item.y + drag.dy + drag.snapDy,
+          };
+        }
+      }
+    }
+    return lookupForRender(id);
+  };
+  const sideEnds = drag === null ? ends : assignEndpoints(drawnConnectors, lookupSides);
   const fallbackEnds = (connector: ConnectorElement): { start: Point; end: Point } => ({
     start: endpointPoint(connector.from, lookupForRender),
     end: endpointPoint(connector.to, lookupForRender),
@@ -531,10 +552,42 @@ export function CanvasView({
     const movedY = Math.round(drag.dy + drag.snapDy);
     // 一格都没动就别产生 patch —— 否则撤销栈里全是「什么都没发生」。
     if (movedX === 0 && movedY === 0) return;
-    store.updateElements(
-      drag.group.map((item) => ({ id: item.id, patch: { x: Math.round(item.x + movedX), y: Math.round(item.y + movedY) } })),
-      'user',
-    );
+    const specs: UpdateElementSpec[] = drag.group.map((item) => ({
+      id: item.id,
+      patch: { x: Math.round(item.x + movedX), y: Math.round(item.y + movedY) },
+    }));
+    // 写死坐标的端点如果原来就贴在被拖的框上，就属于那个框：顺手改写成
+    // 「挂在元素上」。不改的话，松手那一刻数据里还是老坐标，线会跳回原地 ——
+    // 拖动过程中跟得好好的，一松手反而跑了，比不跟更让人懵。
+    const attachedTo = (point: { x: number; y: number }): { id: ElementId; side: AnchorSide } | null => {
+      let best: { id: ElementId; side: AnchorSide; distance: number } | null = null;
+      for (const item of drag.group) {
+        const hit = edgeAttachment(point, item);
+        if (hit === null) continue;
+        if (best === null || hit.distance < best.distance) {
+          best = { id: item.id, side: hit.side, distance: hit.distance };
+        }
+      }
+      return best === null ? null : { id: best.id, side: best.side };
+    };
+    for (const element of store.listElements()) {
+      if (!isConnector(element)) continue;
+      const fromHit = element.from.kind === 'point' ? attachedTo(element.from) : null;
+      const toHit = element.to.kind === 'point' ? attachedTo(element.to) : null;
+      if (fromHit === null && toHit === null) continue;
+      specs.push({
+        id: element.id,
+        patch: {
+          ...(fromHit === null
+            ? {}
+            : { from: { kind: 'element' as const, elementId: fromHit.id, anchor: fromHit.side } }),
+          ...(toHit === null
+            ? {}
+            : { to: { kind: 'element' as const, elementId: toHit.id, anchor: toHit.side } }),
+        },
+      });
+    }
+    store.updateElements(specs, 'user');
   }
 
   /**
@@ -890,12 +943,14 @@ export function CanvasView({
           {drawnConnectors.map((connector) => {
             // 同一个元素同一条边上挂了好几条线时，端点要沿边分散 ——
             // 否则一个父节点连三个孩子，三条线从同一个点出发，挤成一束。
-            const spread = ends.get(connector.id) ?? fallbackEnds(connector);
+            // 拖动中用「按拖动后位置算出来的端点」（它挂在新的那条边上），
+            // 只把老端点平移过去是不够的 —— 边一换，平移过去的点还留在旧边上。
+            const spread = sideEnds.get(connector.id) ?? ends.get(connector.id) ?? fallbackEnds(connector);
             const from = spread.start;
             const to = spread.end;
             // 把「挂在哪条边」也带上：折线得按边的法线进出，否则会沿着
             // 目标框的边框往上爬（看着像连到了角上，还跟边框重合）。
-            const sides = ends.get(connector.id);
+            const sides = sideEnds.get(connector.id);
             // 拖动中，线也要跟着一起走。
             // 元素是「渲染时加偏移」画的（拖动中还没写进 store），
             // 而连线的端点是从 store 的坐标算出来的 —— 两边不同步，
@@ -945,11 +1000,38 @@ export function CanvasView({
               const nearest = sides.reduce((best, item) => (item[1] < best[1] ? item : best));
               return nearest[1] > 8 ? point : nearest[2];
             };
+            // 固定坐标的端点也得跟着走。挂在元素上的端点有「元素挪了多少」这个数，
+            // 写死坐标的没有 —— 只能反过来问：这个点原来贴着哪个被拖的框的哪条边。
+            // 贴着，就说明它在语义上属于那个框，按那条边重新算一遍坐标。
+            const dragFollow = (
+              point: { x: number; y: number },
+            ): { x: number; y: number } | null => {
+              if (drag === null) return null;
+              for (const item of drag.group) {
+                const moved = {
+                  x: item.x + shift.x,
+                  y: item.y + shift.y,
+                  width: item.width,
+                  height: item.height,
+                };
+                const hit = followAttachedPoint(point, item, moved);
+                if (hit !== null) return hit.point;
+              }
+              return null;
+            };
             const fromDelta =
-              fromId !== null && dragging(fromId) ? shift : resizeShift(fromId, sides?.fromSide);
-            const toDelta = toId !== null && dragging(toId) ? shift : resizeShift(toId, sides?.toSide);
-            const fromLifted = followPoint({ x: from.x + fromDelta.x, y: from.y + fromDelta.y }, connector.from);
-            const toLifted = followPoint({ x: to.x + toDelta.x, y: to.y + toDelta.y }, connector.to);
+              fromId !== null && dragging(fromId) ? { x: 0, y: 0 } : resizeShift(fromId, sides?.fromSide);
+            const toDelta = toId !== null && dragging(toId) ? { x: 0, y: 0 } : resizeShift(toId, sides?.toSide);
+            const fromBase =
+              connector.from.kind === 'point'
+                ? (dragFollow({ x: from.x, y: from.y }) ?? { x: from.x, y: from.y })
+                : { x: from.x + fromDelta.x, y: from.y + fromDelta.y };
+            const toBase =
+              connector.to.kind === 'point'
+                ? (dragFollow({ x: to.x, y: to.y }) ?? { x: to.x, y: to.y })
+                : { x: to.x + toDelta.x, y: to.y + toDelta.y };
+            const fromLifted = followPoint(fromBase, connector.from);
+            const toLifted = followPoint(toBase, connector.to);
             // 直线要「冲着框心去」：两端本来都在边中点上，斜着的两个框连起来，
             // 线并不经过目标的中心，箭头就会斜着扎进去。这里在边框上按射线截断，
             // 箭头方向自然就指向框心。折线不这么处理（它最后一段已经在法线上）。
@@ -971,15 +1053,18 @@ export function CanvasView({
             // 三角形裁掉一半（真机上看到的是「半个箭头」）。
             const arrowEnd = connector.style?.arrowEnd !== false;
             const arrowStart = connector.style?.arrowStart === true;
+            // 箭头挂在**画出来的那条线**的端点上（`toLifted` 是这一帧的坐标），
+            // 不是 store 里那个端点 —— 拖动中两者差着一个位移，用后者会让箭头
+            // 停在原地、和线分家（这正是「拖框时箭头还是老样子」的原因）。
             const endHead =
               arrowEnd && sides !== undefined && !straight
-                ? arrowHeadAt(sides.end, sides.toSide)
+                ? arrowHeadAt(toLifted, sides.toSide)
                 : arrowEnd
                   ? arrowHeadPath(d, 'end')
                   : null;
             const startHead =
               arrowStart && sides !== undefined && !straight
-                ? arrowHeadAt(sides.start, sides.fromSide)
+                ? arrowHeadAt(fromLifted, sides.fromSide)
                 : arrowStart
                   ? arrowHeadPath(d, 'start')
                   : null;

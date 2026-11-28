@@ -29,7 +29,7 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify     # 应该看到 Tests 1647 passed (66)
+npm run verify     # 应该看到 Tests 1657 passed (66)
 npm run dev        # 打开 http://localhost:5173/
 ```
 
@@ -685,15 +685,15 @@ interface ConnectorElement {
 
 ### 8.1 测试
 
-**1647 个用例 / 66 个文件**，`npm run verify` 一把跑完（类型检查 + 测试）。
+**1657 个用例 / 66 个文件**，`npm run verify` 一把跑完（类型检查 + 测试）。
 
 | 目录 | 文件数 | 用例 |
 | --- | --- | --- |
-| `src/canvas`（store / 持久化 / 项目 / 缩略图 / 视口 / 连线路径 / 箭头 / 放置 / 框选 / 改大小 / 文字自适应 / 元素操作 / 吸附 / 整理 / 重选边 / 同步 / 导出） | 27 | 636 |
+| `src/canvas`（store / 持久化 / 项目 / 缩略图 / 视口 / 连线路径 / 箭头 / 端点归属 / 放置 / 框选 / 改大小 / 文字自适应 / 元素操作 / 吸附 / 整理 / 重选边 / 同步 / 导出） | 28 | 646 |
 | `src/agent`（会话 / 两个 Runtime / 工具 / 注册表 / 上下文 / 检索器 / 向量接口 / 体检 / 历史 / 技能 / 后续建议） | 22 | 699 |
 | `src/types`（契约与几何） | 2 | 43 |
 | `src/ui`（配置 / 语义检索 / 富文本 / 执行方式 / 步数上限 / 工具模式 / 日志分组 / 署名 / 右键菜单 / 轨迹 / 体检提示） | 15 | 269 |
-| **合计** | **66** | **1647** |
+| **合计** | **66** | **1657** |
 
 **关键链路都有测试**：真实 Runtime 用注入的假 `fetch` 测（70+ 用例覆盖 SSE 分片、工具调用累加、401/429/500、中止、非流式兜底）；持久化用 `fake-indexeddb` 测真 IDB 路径（事务生命周期、`onupgradeneeded`）。
 
@@ -722,7 +722,7 @@ interface ConnectorElement {
 
 ### 8.3 契约文档
 
-`docs/CONTRACT.md` 是团队必读，1728 行：依赖方向、五条语义约定（含翻车场景）、三条线的边界表、集成节奏、共享测试数据、**每一次接口改动都有一节**（v1.0 → v2.54，344 条）。
+`docs/CONTRACT.md` 是团队必读，1744 行：依赖方向、五条语义约定（含翻车场景）、三条线的边界表、集成节奏、共享测试数据、**每一次接口改动都有一节**（v1.0 → v2.55，350 条）。
 
 **接口文件改一行，先在群里说，改完记进这一节，`npm run verify` 全绿才 push。**
 
@@ -781,6 +781,7 @@ src/
     connector-path.ts      连线 SVG path + 箭头三角形 + 标签位置（530 行）
     tidy.ts                一键整理：分组、排版、置中（759 行）
     anchor-spread.ts       同一个框上多条线按方向散开（188 行）
+    attach.ts              固定坐标端点贴着哪个框的哪条边（117 行）
     reroute.ts             拖连线时按射线求交选边（62 行）
     export.ts              导出 SVG / JSON：箭头与画布同一套算法（252 行）
     room-join.ts           进房间：先拿快照、再接增量、顺便推快照（107 行）
@@ -803,7 +804,7 @@ src/
     tools/*.ts             10 个工具 + 注册表 + 装配（6358 行，含测试）
   ui/
     App.tsx                外壳、工具栏、快捷键、选中面板、署名、右键菜单、自动保存、体检提示、进房间、项目切换（1530 行）
-    CanvasView.tsx         画布渲染、工具模式、拖拽/框选/改大小/拖连线/文字编辑（1273 行）
+    CanvasView.tsx         画布渲染、工具模式、拖拽/框选/改大小/拖连线/文字编辑（1358 行）
     ChatPanel.tsx          对话、工具卡片、审批、气泡问号、操作日志（804 行）
     ModelSettings.tsx      模型设置 + 语义检索 + 执行方式 + 单轮上限（268 行）
     tool-mode.ts           十二种鼠标模式、快捷键、落点计算（194 行）
@@ -822,7 +823,7 @@ src/
 server/
   sync.mjs                 跨机器中继：房间、增量、快照、CORS（214 行）
 docs/
-  CONTRACT.md              团队契约与每一次接口改动（1728 行）
+  CONTRACT.md              团队契约与每一次接口改动（1744 行）
   PROJECT.md               本文档
 fixtures/
   sample-canvas.json       7 元素样例画布
