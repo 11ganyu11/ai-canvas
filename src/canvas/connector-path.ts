@@ -149,10 +149,14 @@ function sidePath(
     // 出方向由**起点所在边**决定：挂左边就往左出，挂右边就往右出。
     const sx = fromSide === 'left' ? -1 : 1;
     if ((x2 - x1) * sx >= 0) {
-      // 横到目标的 x，再竖着进它的上/下边
-      if (rounded) {
-        const vy = toSide === 'top' ? -1 : 1;
-        return `M ${x1} ${y1} L ${n(x2 - sx * ELBOW_RADIUS)} ${y1} Q ${x2} ${y1} ${x2} ${n(y1 + vy * ELBOW_RADIUS)} L ${x2} ${y2}`;
+      // 横到目标的 x，再竖着进它的上/下边。
+      // 拐角往哪边弯，看的是**往终点去的方向**（y2 在哪边），不是「那条边朝外是哪边」——
+      // 进下边是从下往上走，边法线却朝下；照法线弯，圆角会先往下扎一截再折回来，
+      // 在屏幕上就是拐角处多出一个朝下的钩子（用户说的「线段会乱」）。
+      const vy = y2 >= y1 ? 1 : -1;
+      const r = Math.min(ELBOW_RADIUS, Math.abs(x2 - x1), Math.abs(y2 - y1));
+      if (rounded && r >= 1) {
+        return `M ${x1} ${y1} L ${n(x2 - sx * r)} ${y1} Q ${x2} ${y1} ${x2} ${n(y1 + vy * r)} L ${x2} ${y2}`;
       }
       return `M ${x1} ${y1} L ${x2} ${y1} L ${x2} ${y2}`;
     }
@@ -163,10 +167,11 @@ function sidePath(
   // 起点挂在上下边：出方向同样由**起点所在边**决定。
   const sy = fromSide === 'top' ? -1 : 1;
   if ((y2 - y1) * sy >= 0) {
-    // 竖到目标的 y，再横着进它的左/右边
-    if (rounded) {
-      const hx = toSide === 'left' ? -1 : 1;
-      return `M ${x1} ${y1} L ${x1} ${n(y2 - sy * ELBOW_RADIUS)} Q ${x1} ${y2} ${n(x1 + hx * ELBOW_RADIUS)} ${y2} L ${x2} ${y2}`;
+    // 竖到目标的 y，再横着进它的左/右边。同上的道理：弯的方向跟着 x2 走。
+    const hx = x2 >= x1 ? 1 : -1;
+    const r = Math.min(ELBOW_RADIUS, Math.abs(y2 - y1), Math.abs(x2 - x1));
+    if (rounded && r >= 1) {
+      return `M ${x1} ${y1} L ${x1} ${n(y2 - sy * r)} Q ${x1} ${y2} ${n(x1 + hx * r)} ${y2} L ${x2} ${y2}`;
     }
     return `M ${x1} ${y1} L ${x1} ${y2} L ${x2} ${y2}`;
   }

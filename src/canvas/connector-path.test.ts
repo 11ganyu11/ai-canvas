@@ -233,6 +233,46 @@ describe('edgeAnchors · 连线该从哪条边出去', () => {
   });
 });
 
+describe('connectorPath · 一横一竖的拐角要朝着终点弯', () => {
+  // 用户报的原场景：从菱形的左边出去、往左上走、进上面那个框的**下边**。
+  // 进下边是从下往上走，可「下边」朝外的法线是朝下的 —— 以前照法线弯圆角，
+  // 拐角会先往下扎 10px 再折回来，屏幕上就是拐角处多一个朝下的钩子。
+  it('往上进「下边」时，拐角朝上弯，不许先往下扎一截', () => {
+    const d = connectorPath({ x: 310, y: 310 }, { x: 218, y: 205 }, 'elbow', {
+      fromSide: 'left',
+      toSide: 'bottom',
+    });
+    expect(d).toBe('M 310 310 L 228 310 Q 218 310 218 300 L 218 205');
+    // 除了起点，任何一点的 y 都不该比起点更靠下（y 更大）
+    expect(d).not.toContain(' 320');
+  });
+
+  it('往左进「右边」时，拐角朝左弯', () => {
+    const d = connectorPath({ x: 300, y: 300 }, { x: 200, y: 100 }, 'elbow', {
+      fromSide: 'top',
+      toSide: 'left',
+    });
+    expect(d).toBe('M 300 300 L 300 110 Q 300 100 290 100 L 200 100');
+  });
+
+  it('两个方向都顺的正常情形不变：往下进「上边」还是朝下弯', () => {
+    const d = connectorPath({ x: 100, y: 100 }, { x: 300, y: 300 }, 'elbow', {
+      fromSide: 'right',
+      toSide: 'top',
+    });
+    expect(d).toBe('M 100 100 L 290 100 Q 300 100 300 110 L 300 300');
+  });
+
+  it('两条边挨得很近时圆角半径跟着缩短，不会拱出去', () => {
+    const d = connectorPath({ x: 100, y: 100 }, { x: 104, y: 103 }, 'elbow', {
+      fromSide: 'right',
+      toSide: 'top',
+    });
+    // 半径被 |dy| = 3 卡住，圆角在 3 以内
+    expect(d).toBe('M 100 100 L 101 100 Q 104 100 104 103 L 104 103');
+  });
+});
+
 describe('connectorPath · 圆角折线（elbow）', () => {
   const from = { x: 100, y: 100 };
   const to = { x: 400, y: 260 };
