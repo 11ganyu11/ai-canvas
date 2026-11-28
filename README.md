@@ -3,9 +3,9 @@
 支持 AI Agent 协作的画布产品 —— 人能画，Agent 能读懂、能改、能跟你聊，改了什么你看得见，改错了按一下撤销。
 
 > **当前状态：功能完整。**
-> **1532 个测试通过（59 个文件）**，`tsc --noEmit` 干净，`npm run build` 通过。
+> **1560 个测试通过（60 个文件）**，`tsc --noEmit` 干净，`npm run build` 通过。
 >
-> ✅ 4 种元素 + 拖拽缩放改字 · ✅ 8 个工具 · ✅ 真实大模型（可切换 Mock） · ✅ IndexedDB 持久化
+> ✅ 4 种元素 + 拖拽缩放改字 · ✅ 10 个工具 · ✅ 真实大模型（可切换 Mock） · ✅ IndexedDB 持久化
 > ✅ 二次确认 + 一键撤销 + 操作日志 · ✅ 元素检索 · ✅ 主动体检 · ✅ 历史总结
 
 ---
@@ -16,7 +16,7 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify      # 应该看到 Tests 1532 passed (57)
+npm run verify      # 应该看到 Tests 1560 passed (60)
 npm run dev         # 打开 http://localhost:5173/
 ```
 
@@ -44,7 +44,7 @@ npm run dev         # 打开 http://localhost:5173/
 | 1 | [`docs/PROJECT.md`](docs/PROJECT.md) | **项目说明文档**：Agent 架构、工具协议、上下文策略、安全边界 |
 | 2 | [`docs/DEMO.md`](docs/DEMO.md) | 演示视频分镜脚本，六个镜头要证明什么 |
 | 3 | [`docs/COLLAB.md`](docs/COLLAB.md) | 团队协作：谁改哪些文件、提交纪律、接口改动规则 |
-| 4 | [`docs/CONTRACT.md`](docs/CONTRACT.md) | 五条冻结语义约定 + 三条线的边界 + 每一次接口改动（§8，41 条） |
+| 4 | [`docs/CONTRACT.md`](docs/CONTRACT.md) | 五条冻结语义约定 + 三条线的边界 + 每一次接口改动（§8，297 条） |
 | 5 | [`src/types/canvas.ts`](src/types/canvas.ts) · [`src/agent/protocol.ts`](src/agent/protocol.ts) | 两份冻结契约：元素 / Patch / Store 接口，工具 / 事件 / 上下文 |
 | 6 | [`fixtures/expected-digests.json`](fixtures/expected-digests.json) | 共享 ground truth + 7 条建议测试用例 |
 
@@ -52,7 +52,7 @@ npm run dev         # 打开 http://localhost:5173/
 
 ## 怎么用
 
-- **画布**：工具栏加 文本 / 便签 / 矩形 / 椭圆 / 菱形；拖动移动；滚轮缩放；拖空白处平移；双击元素改字；Shift 点击多选。
+- **画布**：工具栏放 文本 / 便签 / 矩形 / 椭圆 / 菱形 等 9 种图形；拖动元素移动；滚轮缩放；**选择模式下拖空白是框选**（要平移请切「平移」`H` 或按住中键）；双击元素改字；Shift 点击多选。
 - **对话**：右下角说人话 —— 「画一个登录流程图」「把画布上的元素排整齐」「把标题和进入首页连起来」「这张画布有什么问题」。
 - **安全**：右上「执行方式」切「自动执行 / 先确认」；工具栏「撤销」回到上一步；「操作日志」看谁在什么时候改了什么。
 - **持久化**：改动 300ms 后自动存到 IndexedDB，刷新页面还在；工具栏「重置画布」清掉本地存档。
