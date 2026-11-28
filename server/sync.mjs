@@ -62,7 +62,9 @@ function send(res, status, body) {
     'content-type': 'application/json; charset=utf-8',
     'access-control-allow-origin': '*',
     'access-control-allow-headers': 'content-type',
-    'access-control-allow-methods': 'GET,POST,OPTIONS',
+    // PUT 是快照那条路（`PUT /rooms/:room/snapshot`）。少写这一个，浏览器就会在
+    // 预检里把它挡掉 —— 而 curl 不预检，所以「本机用 curl 试是好的」这件事会骗人。
+    'access-control-allow-methods': 'GET,POST,PUT,OPTIONS',
     'cache-control': 'no-store',
   });
   res.end(text);
