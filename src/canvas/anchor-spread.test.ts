@@ -98,12 +98,26 @@ describe('assignEndpoints · 每条连线该从哪一点出发', () => {
     expect(ends.get('c1')!.start).toEqual({ x: 150, y: 60 });
   });
 
-  it('显式写了 anchor 就用写的那个边', () => {
+  it('锚点默认让位给几何：孩子都在下面，写死 right 也从下边出', () => {
+    // 框挪到别的方向之后，写死的边已经背对着孩子了 —— 照着它画，线会先从
+    // 右边横着甩出去再拐回来，箭头方向看着就是错的（用户报的就是这个）。
     const links = [
       connector('c1', { kind: 'element', elementId: 'p', anchor: 'right' }, { kind: 'element', elementId: 'b' }),
       connector('c2', { kind: 'element', elementId: 'p', anchor: 'right' }, { kind: 'element', elementId: 'c' }),
     ];
     const ends = assignEndpoints(links, lookup);
+    expect(ends.get('c1')!.fromSide).toBe('bottom');
+    expect(ends.get('c1')!.start.y).toBe(60);
+  });
+
+  it('人手拖过的线（style.manualRoute）写着哪条边就从哪条边出', () => {
+    // 拖动连线是明确的选择：盒子再挪，这条线也留在人选的那条边上。
+    const links = [
+      { ...connector('c1', { kind: 'element', elementId: 'p', anchor: 'right' }, { kind: 'element', elementId: 'b' }), style: { manualRoute: true } },
+      { ...connector('c2', { kind: 'element', elementId: 'p', anchor: 'right' }, { kind: 'element', elementId: 'c' }), style: { manualRoute: true } },
+    ];
+    const ends = assignEndpoints(links, lookup);
+    expect(ends.get('c1')!.fromSide).toBe('right');
     expect(ends.get('c1')!.start.x).toBe(200);
     expect(ends.get('c1')!.start.y).not.toBe(ends.get('c2')!.start.y);
   });
@@ -111,5 +125,17 @@ describe('assignEndpoints · 每条连线该从哪一点出发', () => {
   it('端点是被删掉的元素时不返回端点（交给渲染层的兜底）', () => {
     const links = [connector('c1', { kind: 'element', elementId: 'gone' }, { kind: 'element', elementId: 'b' })];
     expect(assignEndpoints(links, lookup).get('c1')).toBeUndefined();
+  });
+
+  it('把目标框拖到右边，两头都换边：右出、左进', () => {
+    // 用户原话：「箭头指向的方框在那一侧，箭头就指向哪一侧，线段出去的地方也要跟着改」。
+    const moved = { id: 'b', x: 400, y: 0, width: 80, height: 40 };
+    const lookupMoved = (id: string) => [parent, a, moved, c].find((el) => el.id === id) as never;
+    const links = [connector('c1', { kind: 'element', elementId: 'p' }, { kind: 'element', elementId: 'b' })];
+    const ends = assignEndpoints(links, lookupMoved).get('c1')!;
+    expect(ends.fromSide).toBe('right');
+    expect(ends.toSide).toBe('left');
+    expect(ends.start).toEqual({ x: 200, y: 30 });
+    expect(ends.end).toEqual({ x: 400, y: 20 });
   });
 });

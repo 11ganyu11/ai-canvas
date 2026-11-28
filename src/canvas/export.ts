@@ -10,7 +10,7 @@ import {
   type TextElement,
 } from '../types/canvas';
 import { assignEndpoints } from './anchor-spread';
-import { aimAtCenter, arrowHeadPath, connectorPath } from './connector-path';
+import { aimAtCenter, arrowHeadAt, arrowHeadPath, connectorPath } from './connector-path';
 import { charWidth } from './text-metrics';
 
 /**
@@ -206,7 +206,11 @@ export function toSvg(doc: CanvasDoc, options: SvgExportOptions = {}): SvgExport
       });
       // 箭头自己画三角形（和画布上同一个函数），别用 <marker>：marker 的视口
       // 会裁掉旋转后的一半三角形，导出的图里箭头就是残的。
-      const head = connector.style?.arrowEnd === false ? null : arrowHeadPath(d, 'end');
+      // 方向按**这一端的边**算（法线指向框内），折线的末段怎么拐都不影响；
+      // 直线没有边可用，退回「按最后一段的方向」。
+      const bySide = straight ? null : arrowHeadAt(ends2.end, ends2.toSide);
+      const head =
+        connector.style?.arrowEnd === false ? null : (bySide ?? arrowHeadPath(d, 'end'));
       const headPath = head === null ? '' : `<path d="${head}" fill="#8b97a8"/>`;
       return `<path d="${d}" fill="none" stroke="#8b97a8" stroke-width="1.7"/>${headPath}`;
     })

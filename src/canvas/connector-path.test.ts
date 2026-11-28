@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ARROW_GAP, aimAtCenter, connectorLabelOnPath, connectorLabelPoint, connectorPath, edgeAnchors } from './connector-path';
+import { ARROW_GAP, aimAtCenter, arrowHeadAt, connectorLabelOnPath, connectorLabelPoint, connectorPath, edgeAnchors } from './connector-path';
 
 const FROM = { x: 0, y: 0 };
 
@@ -497,5 +497,30 @@ describe('aimAtCenter · 直线要冲着框心去，在边框上截断', () => {
   it('起点就在中心、或者起点太近没有退让空间时返回 null，让调用方退回原端点', () => {
     expect(aimAtCenter({ x: 150, y: 100 }, box)).toBeNull();
     expect(aimAtCenter({ x: 101, y: 100 }, box)).toBeNull();
+  });
+});
+
+describe('arrowHeadAt · 箭头按边画，不看最后一段怎么拐', () => {
+  it('挂在右边：尖在框外 2px，底边再往外 8px，正对着框心', () => {
+    // 尖 (102,50) 在右边框 (100) 外面，底边在 110 —— 整个三角形都在框外。
+    expect(arrowHeadAt({ x: 100, y: 50 }, 'right')).toBe('M 102 50 L 110 54 L 110 46 Z');
+  });
+
+  it('挂在上边：朝下扎，底边在上方', () => {
+    expect(arrowHeadAt({ x: 50, y: 50 }, 'top')).toBe('M 50 48 L 54 40 L 46 40 Z');
+  });
+
+  it('挂在下边和左边也一样 —— 四个方向是对称的', () => {
+    expect(arrowHeadAt({ x: 50, y: 50 }, 'bottom')).toBe('M 50 52 L 46 60 L 54 60 Z');
+    expect(arrowHeadAt({ x: 50, y: 50 }, 'left')).toBe('M 48 50 L 40 46 L 40 54 Z');
+  });
+
+  it('没有边（auto / 固定端点）时返回 null，让调用方按路径方向画', () => {
+    expect(arrowHeadAt({ x: 0, y: 0 }, 'auto')).toBeNull();
+    expect(arrowHeadAt({ x: 0, y: 0 }, undefined)).toBeNull();
+  });
+
+  it('gap 可以调 —— 贴边画时给 0，尖就落在边框上', () => {
+    expect(arrowHeadAt({ x: 100, y: 50 }, 'right', { gap: 0 })).toBe('M 100 50 L 108 54 L 108 46 Z');
   });
 });

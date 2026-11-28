@@ -11,6 +11,7 @@ import {
 import { assignEndpoints } from '../canvas/anchor-spread';
 import {
   aimAtCenter,
+  arrowHeadAt,
   arrowHeadPath,
   connectorLabelOnPath,
   connectorLabelPoint,
@@ -386,6 +387,8 @@ export function CanvasView({
           if (connector.from.kind !== 'element' || connector.to.kind !== 'element') return connector;
           return {
             ...connector,
+            // 预览期间要按拖出来的边走，不然「几何优先」会立刻把它纠正回去
+            style: { ...connector.style, manualRoute: true },
             from: { ...connector.from, anchor: lineDrag.sides.from },
             to: { ...connector.to, anchor: lineDrag.sides.to },
           };
@@ -730,6 +733,8 @@ export function CanvasView({
       const patch: UpdateElementSpec['patch'] = {};
       if (connector.from.kind === 'element') patch.from = { ...connector.from, anchor: sides.from };
       if (connector.to.kind === 'element') patch.to = { ...connector.to, anchor: sides.to };
+      // 记下「这条线是人手拖过的」：之后盒子挪位置，这条线仍然走这里。
+      patch.style = { ...connector.style, manualRoute: true };
       store.updateElements([{ id, patch }], 'user');
       return;
     }
@@ -966,8 +971,18 @@ export function CanvasView({
             // 三角形裁掉一半（真机上看到的是「半个箭头」）。
             const arrowEnd = connector.style?.arrowEnd !== false;
             const arrowStart = connector.style?.arrowStart === true;
-            const endHead = arrowEnd ? arrowHeadPath(d, 'end') : null;
-            const startHead = arrowStart ? arrowHeadPath(d, 'start') : null;
+            const endHead =
+              arrowEnd && sides !== undefined && !straight
+                ? arrowHeadAt(sides.end, sides.toSide)
+                : arrowEnd
+                  ? arrowHeadPath(d, 'end')
+                  : null;
+            const startHead =
+              arrowStart && sides !== undefined && !straight
+                ? arrowHeadAt(sides.start, sides.fromSide)
+                : arrowStart
+                  ? arrowHeadPath(d, 'start')
+                  : null;
             const arrowFill = connector.style?.stroke;
             // 标签贴在**真正画出来的那条线**上（沿路径走一半再让开），
             // 不能只取两端的中点 —— 折线绕开时中点会落在空地上，

@@ -462,6 +462,42 @@ export function arrowHeadPath(d: string, at: 'start' | 'end' = 'end'): string | 
 }
 
 /**
+ * 按**这条边的法线**画箭头，不看路径最后一段朝哪儿。
+ *
+ * 为什么不能只看最后一段：折线的末段方向由 `sidePath` 决定，两端侧边的组合
+ * 一换（一横一竖），末段就会先横着走一段再竖着进 —— 箭头被画成横的，
+ * 明明该扎进上边。用户看到的就是「箭头朝向不对」。侧边本身已经说明箭头
+ * 该朝哪儿（法线指向框内），用它算，方向就不可能错。
+ *
+ * 位置和 `connectorPath` 里的 `arrowTip` 一致：尖在框外 `gap` 处，整个三角形
+ * 落在框外面，尖正对着框心。
+ */
+export function arrowHeadAt(
+  point: Point,
+  side: AnchorSide | undefined,
+  options: { gap?: number; length?: number; half?: number } = {},
+): string | null {
+  const out = outwardNormal(side);
+  if (out === null) return null;
+  const gap = options.gap ?? ARROW_GAP;
+  const length = options.length ?? ARROW_LENGTH;
+  const half = options.half ?? ARROW_HALF;
+  const tipX = point.x + out.x * gap;
+  const tipY = point.y + out.y * gap;
+  const baseX = tipX + out.x * length;
+  const baseY = tipY + out.y * length;
+  // 底边的两个角沿切线各让半个底边
+  const px = -out.y * half;
+  const py = out.x * half;
+  return [
+    `M ${n(tipX)} ${n(tipY)}`,
+    `L ${n(baseX + px)} ${n(baseY + py)}`,
+    `L ${n(baseX - px)} ${n(baseY - py)}`,
+    'Z',
+  ].join(' ');
+}
+
+/**
  * 直线连到「框心」为止：从 `from` 朝盒子中心射一条线，取它和边框的交点，
  * 再沿射线退回 `gap`（正好落在框外面）。
  *

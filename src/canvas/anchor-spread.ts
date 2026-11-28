@@ -7,7 +7,7 @@ import {
   type ConnectorElement,
   type ElementId,
 } from '../types/canvas';
-import { edgeAnchors } from './connector-path';
+import { sideToward } from './reroute';
 
 /**
  * 同一条边上挂了好几条线的时候，让它们分散开。
@@ -69,6 +69,33 @@ function sideOf(anchor: AnchorSide | undefined): 'explicit' | 'auto' {
   return anchor === undefined || anchor === 'auto' ? 'auto' : 'explicit';
 }
 
+function centerOf(bounds: Bounds): { x: number; y: number } {
+  return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+}
+
+/**
+ * 这一端到底挂哪条边。
+ *
+ * **默认永远跟着几何走**：从自己的盒心朝对方盒心射一条线，先撞到哪条边就是
+ * 哪条边。写死的 anchor 不参与 —— 用户拖着方框挪到别处之后，原来那条边
+ * 已经背对着对方了，照着它画的结果就是线从框背后绕出来、箭头斜着扎进去
+ * （用户报的就是这个）。
+ *
+ * 唯一的例外是**用户亲手拖过这条线**（`style.manualRoute`）：那是明确的意图，
+ * 写着哪条边就哪条边，盒子再动也不改 —— 不然拖完线一松手就被几何纠正回去，
+ * 看着像拖动没生效。
+ */
+function resolvedSide(
+  anchor: AnchorSide | undefined,
+  manual: boolean,
+  box: Bounds,
+  other: Bounds,
+): AnchorSide {
+  if (manual && sideOf(anchor) === 'explicit') return anchor as AnchorSide;
+  // 两个盒心重合时没有方向可言，退回「上下」这个稳妥的默认
+  return sideToward(box, centerOf(other)) ?? 'bottom';
+}
+
 function boundsOf(el: CanvasElement, lookup: (id: ElementId) => CanvasElement | undefined): Bounds {
   return getElementBounds(el, lookup);
 }
@@ -102,9 +129,9 @@ export function assignEndpoints(
 
     const fromBox = boundsOf(fromEl, lookup);
     const toBox = boundsOf(toEl, lookup);
-    const fallback = edgeAnchors(fromBox, toBox);
-    const fromSide = sideOf(connector.from.anchor) === 'auto' ? fallback.from : (connector.from.anchor as AnchorSide);
-    const toSide = sideOf(connector.to.anchor) === 'auto' ? fallback.to : (connector.to.anchor as AnchorSide);
+    const manual = connector.style?.manualRoute === true;
+    const fromSide = resolvedSide(connector.from.anchor, manual, fromBox, toBox);
+    const toSide = resolvedSide(connector.to.anchor, manual, toBox, fromBox);
 
     resolved.set(connector.id, { fromEl, toEl, fromSide, toSide });
     const vertical = fromSide === 'top' || fromSide === 'bottom';

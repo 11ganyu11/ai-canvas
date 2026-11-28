@@ -65,6 +65,15 @@ export interface ElementStyle {
   strokeStyle?: 'solid' | 'dashed' | 'dotted';
   arrowStart?: boolean;
   arrowEnd?: boolean;
+  /**
+   * 这条线被用户亲手拖过走向（`rerouteSides`）。
+   *
+   * 为什么需要这个标记：进/出边默认**按几何现算**（对方在哪一侧就从哪一侧进出），
+   * 这样拖着方框挪位置时线会自己跟过去。但用户手动拖过的那条线是明确的选择，
+   * 得让它在盒子挪动之后还留在原来那条边上 —— 否则一松手就被几何纠正回去。
+   * 只有渲染层读它，不影响存储格式的兼容性。
+   */
+  manualRoute?: boolean;
 }
 
 /** 元素元信息。createdBy / updatedBy 现在没用上，但 P1「区分用户与 Agent 操作」直接可用。 */
