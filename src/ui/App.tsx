@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { createCanvasStore } from '../canvas/store';
+import { analyzeCanvas } from '../agent/analysis';
+import { buildHealthNotice, loadDismissedSignature, saveDismissedSignature } from './health-notice';
 import { actorIdFor, loadActorName, saveActorName } from './identity';
 import { buildMenu, clampMenuPosition, selectionAfterContextMenu, type MenuItem } from './context-menu';
 import { duplicateSpecs, reorderZ, zSpecs } from '../canvas/element-ops';
@@ -138,6 +140,18 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
   const shellRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
   const [saved, setSaved] = useState(false);
+  /**
+   * 画布体检提示 —— 不经过模型，自己算、自己弹。
+   *
+   * ⭐️4 要的是「主动发现」，而原来只在提示词里把结论递给模型：模型忙别的就不提，
+   * 用户永远不知道画布上有两个框叠着。这里直接拿同一个 `analyzeCanvas` 算一遍，
+   * 有事先说，没有就一条都不出现（`buildHealthNotice` 返回 null）。
+   */
+  const health = useMemo(() => buildHealthNotice(analyzeCanvas(doc.elements)), [doc.elements]);
+  /** 用户点过「先不管」的那批问题的指纹。同一批不再弹，问题换了就重新弹。 */
+  const [dismissedHealth, setDismissedHealth] = useState<string | null>(() => loadDismissedSignature());
+  /** 塞给对话框的一句话（「让它修」用）。token 变了才覆盖输入框。 */
+  const [chatDraft, setChatDraft] = useState<{ text: string; token: number } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   // 鼠标现在干什么。存起来是为了刷新之后还在 —— 演示时切到「平移」再刷新，
   // 回来看见又变回「选择」会以为设置没生效。
@@ -808,6 +822,26 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
     store.setViewport({ x: world.x - centerScreen.x, y: world.y - centerScreen.y, zoom: 1 });
   }
 
+  /** 弹出来的那条提示：用户点过「先不管」的同一批问题不再出现。 */
+  const healthNotice = health !== null && health.signature !== dismissedHealth ? health : null;
+
+  /** 「看一下」：把牵涉到的元素选出来 —— 光说「有 3 处问题」，用户还是不知道说的是哪儿。 */
+  const lookAtHealth = () => {
+    if (healthNotice === null) return;
+    store.setSelection(healthNotice.elementIds);
+  };
+
+  /** 「让它修」：把结论塞进输入框，发不发最后由用户按。 */
+  const askToFixHealth = () => {
+    if (healthNotice === null) return;
+    const sentence = healthNotice.detail === '' ? healthNotice.headline : `${healthNotice.headline}；${healthNotice.detail}`;
+    setChatDraft({
+      text: `画布体检发现：${sentence}。先看一眼这几处，再修掉；改哪几个、怎么改你自己判断。`,
+      token: Date.now(),
+    });
+    setPanelOpen(true);
+  };
+
   return (
     <div className="app">
       <header className="app-header">
@@ -1053,6 +1087,37 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
 
       <main className="app-body">
         <div className="canvas-shell" ref={shellRef}>
+          {/* 体检提示：不经过模型自己弹。没有问题时这一块整个不存在 ——
+              画布上永远挂着一条「一切正常」，比不提示更烦。 */}
+          {healthNotice !== null && (
+            <div className={`cv-health is-${healthNotice.tone}`} role="status">
+              <span className="cv-health-dot" aria-hidden="true" />
+              <div className="cv-health-text">
+                <strong>{healthNotice.headline}</strong>
+                {healthNotice.detail !== '' && <span className="cv-health-detail">{healthNotice.detail}</span>}
+              </div>
+              <div className="cv-health-actions">
+                <button type="button" onClick={lookAtHealth}>
+                  看一下
+                </button>
+                <button type="button" className="is-primary" onClick={askToFixHealth}>
+                  让它修
+                </button>
+                <button
+                  type="button"
+                  className="cv-health-close"
+                  aria-label="先不管"
+                  title="先不管（这一批问题不再提示；问题变了会再出现）"
+                  onClick={() => {
+                    saveDismissedSignature(healthNotice.signature);
+                    setDismissedHealth(healthNotice.signature);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          )}
           <CanvasView
             foundIds={foundSet}
             store={store}
@@ -1233,7 +1298,7 @@ export function App({ backend, initialDoc, initialLog, restoredFrom }: AppProps)
         <aside className={`side-panel${panelOpen ? '' : ' is-hidden'}`} aria-hidden={!panelOpen}>
           <LogPanel store={store} />
 
-          <ChatPanel store={store} canvasSize={size} onClose={() => setPanelOpen(false)} />
+          <ChatPanel store={store} canvasSize={size} draft={chatDraft} onClose={() => setPanelOpen(false)} />
         </aside>
         {!panelOpen && (
           <button

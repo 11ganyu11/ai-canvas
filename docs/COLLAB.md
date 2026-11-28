@@ -25,7 +25,7 @@ npm install
 npm run verify
 ```
 
-**应该看到**：`Tests 1582 passed (62 files)` 加上 `tsc` 无报错。
+**应该看到**：`Tests 1595 passed (63 files)` 加上 `tsc` 无报错。
 
 **把这三样发到群里**：
 1. 你的 `node -v` 和 `npm -v`

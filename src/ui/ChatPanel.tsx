@@ -115,9 +115,14 @@ export interface ChatPanelProps {
   canvasSize?: { width: number; height: number };
   /** 收起侧栏。不给就不显示那个关闭按钮。 */
   onClose?: () => void;
+  /**
+   * 外面要塞一句话进来（画布体检提示的「让它修」）。
+   * 只看 `token`：同一个 token 不重复覆盖，免得用户已经改了字又被冲掉。
+   */
+  draft?: { text: string; token: number } | null;
 }
 
-export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
+export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps) {
   const [config, setConfig] = useState<ModelConfig>(() => loadModelConfig());
   // Runtime 要能读到「最新」的配置，但它只能在挂载时造一次 ——
   // 所以用一个 ref 兜住配置，切换模型时手动 refresh，会话本身不重建（聊天记录不丢）。
@@ -221,6 +226,17 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
   const [status, setStatus] = useState<string>('idle');
   const [busy, setBusy] = useState(false);
   const [input, setInput] = useState('');
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  /**
+   * 外面递进来的一句话：填进输入框并聚焦 —— **不自动发送**。
+   * 自动发出去等于用户点了一下「让它修」就把改画布的权限交出去了，
+   * 而这一步本来是给他改词的机会。
+   */
+  useEffect(() => {
+    if (draft === undefined || draft === null) return;
+    setInput(draft.text);
+    inputRef.current?.focus();
+  }, [draft]);
   const [doneReason, setDoneReason] = useState<string | null>(null);
 
   // 对话区自己滚到底。不做这件事的话，回答一长就停在顶部：
@@ -764,8 +780,10 @@ export function ChatPanel({ store, canvasSize, onClose }: ChatPanelProps) {
 
       <div className="chat-input">
         <textarea
+          ref={inputRef}
           value={input}
           placeholder="说一句你想让 Agent 做什么…"
+          aria-label="对 Agent 说"
           rows={2}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={(event) => {

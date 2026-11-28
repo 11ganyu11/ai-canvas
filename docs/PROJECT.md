@@ -29,7 +29,7 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify     # 应该看到 Tests 1582 passed (62)
+npm run verify     # 应该看到 Tests 1595 passed (63)
 npm run dev        # 打开 http://localhost:5173/
 ```
 
@@ -276,7 +276,7 @@ type AgentEvent =
 
 `src/agent/analysis.ts` 是**纯函数**：输入一组元素，输出一组结论。没有 store、没有 DOM、没有 LLM。
 
-四类判定：
+五类判定：
 
 | 类型 | 口径 | 严重度 |
 | --- | --- | --- |
@@ -284,12 +284,20 @@ type AgentEvent =
 | `duplicate` | 归一化文本相同。**空串不算** —— 「都是空的」不是重复内容 | warn |
 | `overlap` | 交集占较小那个的面积 > 0.3。便签压在图形上多半是有意批注 | warn / info |
 | `nearly_aligned` | 六条参考线上差点对齐（≤ 8px）。**完全对齐不算问题** | info |
+| `hierarchy` | 带箭头的线从下往上指（只审查竖向），多半是层放反了 | info |
 
 结论固定顺序、每类最多 3 条 —— 同一张画布每次给的东西一样，才好对比、好写测试。
 
-它同时喂两个地方：
-- **提示词**（最多 3 条）→ 模型**不用先调工具**就知道画布有什么毛病。这才是「主动」。
+它同时喂三个地方：
+- **提示词**（最多 3 条）→ 模型**不用先调工具**就知道画布有什么毛病。
 - **`review_canvas` 工具** → 用户问「有什么问题」时模型调它拿完整报告。
+- **画布顶部的提示条** → `src/ui/health-notice.ts` 把报告压成一条挂在画布上，`App` 每次 `doc.elements` 变化就重算。
+
+第三条才是真正「不用等模型」的那一步。前两条都要经过模型：模型忙别的、或者这一轮根本没轮到它说话，用户就永远看不到画布上有两个框叠着。提示条不走模型 —— 它自己算、自己弹，两档颜色（`warn` 只数 `warn`，没有 `warn` 才退到 `info`），最多念三条，其余交给「看一下」。
+
+三个按钮：**看一下**（把牵涉到的元素选中，光说「有 2 处问题」用户还是不知道说的是哪儿）、**让它修**（把结论拼成一句话**塞进输入框**，不自动发送 —— 那等于一点就交出改画布的权限）、**× 先不管**（记下指纹，同一批问题不再弹；指纹只看「哪类问题 + 牵涉谁」，拖两像素不算新问题；存在 `sessionStorage` 的 `ai-canvas.health.dismissed`，刷新还认、关掉重开重新提示）。
+
+干净画布一条都不出现 —— `buildHealthNotice` 没有结论时返回 `null`，画布上永远挂着「一切正常」比不提示更烦。
 
 体检用 `doc.elements` **全量**算，不受上下文预算裁剪影响 —— 裁剪只决定「列哪些元素给模型看」，体检看全貌。
 
@@ -728,7 +736,7 @@ interface ConnectorElement {
 | ⭐️3 多人协同区分用户与 Agent | **已做**：多标签页实时同步（`BroadcastChannel`）+ 跨机器 HTTP 中继（`?room=xxx`）+ 按人署名 + 按人分组日志；不做 CRDT 合并 |
 | ⭐️3 Agent 观察多人变化、解释「谁改了什么」 | **已做**：每笔 patch 带 `actor`，日志按人成组，`summarize_history` 汇报里分得清谁是谁；系统提示词会告诉模型「正在和你说话的人叫 X」 |
 | ⭐️4 基于画布历史的版本总结 | **已做**：`summarize_history` 工具 + `history.ts` 纯函数。工具摆事实，模型写散文 |
-| ⭐️4 主动发现孤立节点 / 重复内容 / 层级混乱 | **已做**：`analysis.ts` 五类结论（孤立、重复、重叠、差一点对齐、**层级混乱**），每轮自动算进 `CanvasContext.analysis`，干净画布不多嘴 |
+| ⭐️4 主动发现孤立节点 / 重复内容 / 层级混乱 | **已做**：`analysis.ts` 五类结论（孤立、重复、重叠、差一点对齐、**层级混乱**），每轮自动算进 `CanvasContext.analysis`；另有**不等模型的画布提示条**（`ui/health-notice.ts`，`warn`/`info` 两档、最多三条、「看一下 / 让它修 / 先不管」），干净画布一条都不出现 |
 | ⭐️2 一句话生成流程图 / 思维导图 | **已做**：技能库（9 份「做法」按用户说了什么挑一两份）+ 版式预算；真模型实测通过 |
 | ⭐️2 杂乱画布自动整理 | **已做**：`arrange_elements`（对齐 / 等距 / 网格）+ `review_canvas` 先体检 |
 | ⭐️2 一句话生成信息架构 | 能做（靠 `architecture` 技能），但没像流程图 / 思维导图那样专门实测过 |
@@ -756,7 +764,7 @@ src/
   agent/
     protocol.ts            FROZEN CONTRACT v1 —— 工具、事件、消息、上下文（548 行）
     session.ts             一轮对话的状态机、审批门、事件流（540 行）
-    analysis.ts            纯函数体检：孤立/重复/重叠/对齐（391 行）
+    analysis.ts            纯函数体检：孤立/重复/重叠/对齐/层级（391 行）
     history.ts             纯函数汇总操作日志，给模型写汇报用（143 行）
     skills.ts              9 份技能：按场景挑的做法（318 行）
     runtime/mock.ts        本地剧本 Runtime（336 行）
@@ -766,23 +774,24 @@ src/
     context/embeddings.ts  HTTP 向量接口 + LRU 缓存（226 行）
     tools/*.ts             10 个工具 + 注册表 + 装配（6358 行，含测试）
   ui/
-    App.tsx                外壳、工具栏、快捷键、选中面板、署名、右键菜单、自动保存（1252 行）
+    App.tsx                外壳、工具栏、快捷键、选中面板、署名、右键菜单、自动保存、体检提示（1317 行）
     CanvasView.tsx         画布渲染、工具模式、拖拽/框选/改大小/拖连线/文字编辑（1231 行）
-    ChatPanel.tsx          对话、工具卡片、审批、气泡问号、操作日志（786 行）
+    ChatPanel.tsx          对话、工具卡片、审批、气泡问号、操作日志（804 行）
     ModelSettings.tsx      模型设置 + 语义检索 + 执行方式 + 单轮上限（268 行）
     tool-mode.ts           十二种鼠标模式、快捷键、落点计算（194 行）
     icons.tsx              14px 线性图标（207 行）
     model-config.ts        模型配置的存取与 Runtime 装配（158 行）
     retrieval-config.ts    语义检索开关、向量模型、装配与「试一下」（170 行）
+    health-notice.ts       体检报告压成一条提示 + 指纹 + 「先不管」的存取（126 行）
     log-groups.ts          日志分组折叠，纯函数（155 行）
     context-menu.ts        右键菜单的项、可用性、位置夹取（166 行）
     identity.ts            署名（你是谁）的存取与规范化（120 行）
     step-limit.ts          单轮步数上限的存取（59 行）
     execution-mode.ts      自动执行 / 先确认的存取（51 行）
     rich-text.ts           气泡里的 **粗体** 和 `代码`（47 行）
-    styles.css             设计令牌 + 全部样式（2456 行）
+    styles.css             设计令牌 + 全部样式（2574 行）
 docs/
-  CONTRACT.md              团队契约与每一次接口改动（1616 行）
+  CONTRACT.md              团队契约与每一次接口改动（1657 行）
   PROJECT.md               本文档
 fixtures/
   sample-canvas.json       7 元素样例画布
