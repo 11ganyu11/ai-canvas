@@ -10,7 +10,8 @@ import {
   type TextElement,
 } from '../types/canvas';
 import { assignEndpoints } from './anchor-spread';
-import { aimAtCenter, arrowHeadAt, arrowHeadPath, connectorPath } from './connector-path';
+import { arrowHeadAt, arrowHeadPath, connectorPath } from './connector-path';
+import { aimAtOutline } from './outline';
 import { charWidth } from './text-metrics';
 
 /**
@@ -189,14 +190,11 @@ export function toSvg(doc: CanvasDoc, options: SvgExportOptions = {}): SvgExport
       if (ends2 === undefined) return '';
       // 直线冲着框心去、在边框上截断 —— 和画布上同一套算法，导出才不会长得不一样。
       const straight = connector.routing === 'straight';
-      const boundsOf = (id: ElementId): Bounds | null => {
-        const element = lookup(id);
-        return element === undefined ? null : getElementBounds(element);
-      };
-      const fromBox = connector.from.kind === 'element' ? boundsOf(connector.from.elementId) : null;
-      const toBox = connector.to.kind === 'element' ? boundsOf(connector.to.elementId) : null;
-      const aimedFrom = straight && fromBox !== null ? aimAtCenter(ends2.end, fromBox) ?? ends2.start : ends2.start;
-      const aimedTo = straight && toBox !== null ? aimAtCenter(aimedFrom, toBox) ?? ends2.end : ends2.end;
+      const elementOf = (id: ElementId): CanvasElement | null => lookup(id) ?? null;
+      const fromBox = connector.from.kind === 'element' ? elementOf(connector.from.elementId) : null;
+      const toBox = connector.to.kind === 'element' ? elementOf(connector.to.elementId) : null;
+      const aimedFrom = straight && fromBox !== null ? aimAtOutline(ends2.end, fromBox) ?? ends2.start : ends2.start;
+      const aimedTo = straight && toBox !== null ? aimAtOutline(aimedFrom, toBox) ?? ends2.end : ends2.end;
       const d = connectorPath(aimedFrom, aimedTo, connector.routing, {
         fromSide: ends2.fromSide,
         toSide: ends2.toSide,

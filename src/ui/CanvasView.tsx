@@ -11,7 +11,6 @@ import {
 import { assignEndpoints } from '../canvas/anchor-spread';
 import { edgeAttachment, followPoint as followAttachedPoint } from '../canvas/attach';
 import {
-  aimAtCenter,
   arrowHeadAt,
   arrowHeadPath,
   connectorLabelOnPath,
@@ -19,6 +18,7 @@ import {
   connectorPath,
   type ConnectorRouting,
 } from '../canvas/connector-path';
+import { aimAtOutline } from '../canvas/outline';
 import { getElementBounds } from '../types/canvas';
 import { elementsInRect, normalizeRect } from '../canvas/marquee';
 import { RESIZE_HANDLES, resizeBounds, type ResizeHandle } from '../canvas/resize';
@@ -1039,9 +1039,9 @@ export function CanvasView({
             const fromBox = fromId === null ? null : lookupForRender(fromId);
             const toBox = toId === null ? null : lookupForRender(toId);
             const aimedFrom =
-              straight && fromBox === null ? fromLifted : (straight ? aimAtCenter(toLifted, fromBox!) ?? fromLifted : fromLifted);
+              straight && fromBox === null ? fromLifted : (straight ? aimAtOutline(toLifted, fromBox!) ?? fromLifted : fromLifted);
             const aimedTo =
-              straight && toBox === null ? toLifted : (straight ? aimAtCenter(aimedFrom, toBox!) ?? toLifted : toLifted);
+              straight && toBox === null ? toLifted : (straight ? aimAtOutline(aimedFrom, toBox!) ?? toLifted : toLifted);
             const d = connectorPath(aimedFrom, aimedTo, connector.routing as ConnectorRouting, {
               ...(sides === undefined ? {} : { fromSide: sides.fromSide, toSide: sides.toSide }),
               // 有箭头的端要让出边框（箭头身子在尖端后面，顶在边上会被框盖住）。

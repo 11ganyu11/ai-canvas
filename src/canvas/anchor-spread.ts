@@ -8,6 +8,7 @@ import {
   type ElementId,
 } from '../types/canvas';
 import { sideToward } from './reroute';
+import { projectOntoOutline } from './outline';
 
 /**
  * 同一条边上挂了好几条线的时候，让它们分散开。
@@ -171,7 +172,9 @@ export function assignEndpoints(
     const bounds = boundsOf(element, lookup);
     const sorted = [...list].sort((a, b) => a.sortKey - b.sortKey || a.connectorId.localeCompare(b.connectorId));
     for (const [index, slot] of sorted.entries()) {
-      const point = spreadPoint(bounds, side, index, sorted.length);
+      // 椭圆/菱形这类形状，包围盒上的点落在形状外面 —— 收回到轮廓上，
+      // 不然线进来以后箭头悬在空白里（用户说的「箭头出去了」）。
+      const point = projectOntoOutline(bounds, element, spreadPoint(bounds, side, index, sorted.length));
       points.set(`${slot.connectorId}\u0000${slot.which}`, point);
     }
   }
