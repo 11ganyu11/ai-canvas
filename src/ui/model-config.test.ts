@@ -6,6 +6,7 @@ import {
   createRuntimeFor,
   createSwitchableRuntime,
   normalizeModelConfig,
+  probeChatModel,
   type ModelConfig,
 } from './model-config';
 
@@ -215,5 +216,70 @@ describe('createSwitchableRuntime', () => {
 
     expect(types).toContain('error');
     expect(code).toBe('NO_API_KEY');
+  });
+});
+
+describe('probeChatModel · 「试一下」把 key / 端点 / 模型分开说清楚', () => {
+  const respond = (body: unknown, status = 200): typeof fetch =>
+    (async () =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      })) as unknown as typeof fetch;
+
+  it('200 且模型在列表里 → 连上了，并把真实模型清单带回来', async () => {
+    const result = await probeChatModel(REAL('deepseek-v4.1-flash'), {
+      fetchImpl: respond({ object: 'list', data: [{ id: 'deepseek-v4.1-flash' }] }),
+    });
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain('deepseek-v4.1-flash');
+    expect(result.models).toEqual(['deepseek-v4.1-flash']);
+  });
+
+  it('401 → 说 key 无效（而不是误判成端点）', async () => {
+    const result = await probeChatModel(REAL('deepseek-v4.1-flash'), {
+      fetchImpl: respond({ error: { message: 'invalid key' } }, 401),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('API Key');
+  });
+
+  it('404 → 说端点不对', async () => {
+    const result = await probeChatModel(REAL('deepseek-v4.1-flash'), {
+      fetchImpl: respond({ error: { message: 'not found' } }, 404),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('端点');
+  });
+
+  it('端点通了但模型已下线 → 点出模型名，同时带回真实清单供改选', async () => {
+    const result = await probeChatModel(REAL('deepseek-v4-flash'), {
+      fetchImpl: respond({ object: 'list', data: [{ id: 'deepseek-v4.1-flash' }] }),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('deepseek-v4-flash');
+    expect(result.models).toEqual(['deepseek-v4.1-flash']);
+  });
+
+  it('没填 key 时不发请求', async () => {
+    let calls = 0;
+    const result = await probeChatModel({ ...REAL('deepseek-v4.1-flash'), apiKey: '' }, {
+      fetchImpl: (async () => {
+        calls += 1;
+        return new Response('{}');
+      }) as unknown as typeof fetch,
+    });
+    expect(result.ok).toBe(false);
+    expect(calls).toBe(0);
+  });
+
+  it('网络错误 → 说连不上', async () => {
+    const result = await probeChatModel(REAL('deepseek-v4.1-flash'), {
+      fetchImpl: (async () => {
+        throw new Error('ECONNREFUSED');
+      }) as unknown as typeof fetch,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('连不上');
   });
 });

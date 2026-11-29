@@ -14,6 +14,7 @@ import type {
   ToolCallView,
 } from '../protocol';
 import type { AnalysisReport } from '../analysis';
+import { joinUrl, upstreamFor } from './upstream';
 
 /* ============================================================== 常量 ==== */
 
@@ -383,12 +384,8 @@ export function buildRequestBody(
   return body;
 }
 
-/** 拼 URL。baseUrl 结尾的斜杠要吃掉，否则会拼出 `//chat/completions`。 */
-export function joinUrl(baseUrl: string, path: string): string {
-  const base = baseUrl.replace(/\/+$/u, '');
-  const tail = path.startsWith('/') ? path : `/${path}`;
-  return `${base}${tail}`;
-}
+// `joinUrl` 挪到 upstream.ts（和 `upstreamFor` 放一起）；这里转出去，旧引用照旧。
+export { joinUrl };
 
 /* ====================================================== SSE 解析 ==== */
 
@@ -641,16 +638,17 @@ export function createOpenAIRuntime(
       }
 
       const body = buildRequestBody(input, config, buildSystemPrompt(input.context, input.maxToolSteps, input.actor, input.skills));
-      const url = joinUrl(baseUrl, '/chat/completions');
+      const endpoint = upstreamFor(baseUrl, '/chat/completions');
 
       let response: Response;
       try {
-        response = await doFetch(url, {
+        response = await doFetch(endpoint.url, {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
             accept: 'text/event-stream',
             authorization: `Bearer ${apiKey}`,
+            ...endpoint.headers,
           },
           body: JSON.stringify(body),
           signal: input.signal,
@@ -834,11 +832,13 @@ export async function ping(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), LIVENESS);
   try {
-    const response = await fetchImpl(joinUrl(config.baseUrl ?? DEFAULT_BASE_URL, '/chat/completions'), {
+    const endpoint = upstreamFor(config.baseUrl ?? DEFAULT_BASE_URL, '/chat/completions');
+    const response = await fetchImpl(endpoint.url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         authorization: `Bearer ${(config.apiKey ?? '').trim()}`,
+        ...endpoint.headers,
       },
       body: JSON.stringify({ model: config.model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 1 }),
       signal: controller.signal,

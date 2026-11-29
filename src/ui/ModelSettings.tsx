@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { ExecutionMode } from '../agent/protocol';
 import { describeExecutionMode } from './execution-mode';
-import { MODEL_OPTIONS, describeModel, type ModelConfig } from './model-config';
+import { MODEL_OPTIONS, describeModel, probeChatModel, type ChatProbe, type ModelConfig } from './model-config';
 import { STEP_LIMIT_CHOICES, describeStepLimit } from './step-limit';
 import {
   describeEmbedding,
@@ -49,15 +49,26 @@ export function ModelSettings({
   /** 「试一下」的结果。失败是静默回退关键词的，所以这里得说人话。 */
   const [probe, setProbe] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
+  /** 聊天模型的「试一下」：用 GET /models 把 key / 端点 / 模型名分开说清楚。 */
+  const [chatProbe, setChatProbe] = useState<ChatProbe | null>(null);
+  const [chatProbing, setChatProbing] = useState(false);
+  /** 「试一下」成功后拿到的真实模型清单，用来把固定下拉换成真列表。 */
+  const [detectedModels, setDetectedModels] = useState<string[] | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
   /** 表单浮在哪个高度（视口坐标）。null 表示还没量过。 */
   const [top, setTop] = useState<number | null>(null);
+
+  /** 检测成功过就用真列表，否则用固定的几个常用模型。 */
+  const modelSuggestions =
+    detectedModels === null ? MODEL_OPTIONS : detectedModels.map((id) => ({ value: id, label: id }));
 
   function expand(): void {
     // 每次展开都从「当前真正生效的配置」重新开始，
     // 免得上次改了一半没保存的内容阴魂不散。
     setDraft(config);
     setProbe(null);
+    setChatProbe(null);
+    setDetectedModels(null);
     // 贴着「设置」按钮的下沿出来 —— 它是个浮层，位置得自己算，
     // 交给 CSS 猜的话侧栏一滚动就又对不上了。
     const rect = barRef.current?.getBoundingClientRect();
@@ -130,12 +141,15 @@ export function ModelSettings({
                   onChange={(event) => setDraft({ ...draft, model: event.target.value })}
                 />
                 <datalist id="model-options">
-                  {MODEL_OPTIONS.map((option) => (
+                  {modelSuggestions.map((option) => (
                     <option key={option.value} value={option.value}>
                       {option.label}
                     </option>
                   ))}
                 </datalist>
+                {detectedModels !== null && (
+                  <span className="muted small">已按检测更新为可选 {detectedModels.length} 个模型</span>
+                )}
               </label>
 
               <label className="field">
@@ -145,7 +159,10 @@ export function ModelSettings({
                   type="password"
                   value={draft.apiKey}
                   placeholder="sk-..."
-                  onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })}
+                  onChange={(event) => {
+                    setDraft({ ...draft, apiKey: event.target.value });
+                    setDetectedModels(null);
+                  }}
                 />
               </label>
 
@@ -154,12 +171,41 @@ export function ModelSettings({
                 <input
                   aria-label="Base URL"
                   value={draft.baseUrl}
-                  onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })}
+                  onChange={(event) => {
+                    setDraft({ ...draft, baseUrl: event.target.value });
+                    setDetectedModels(null);
+                  }}
                 />
               </label>
 
+              <div className="embed-probe">
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={chatProbing}
+                  onClick={() => {
+                    setChatProbing(true);
+                    setChatProbe(null);
+                    void probeChatModel(draft).then((result) => {
+                      setChatProbing(false);
+                      setChatProbe(result);
+                      if (result.models.length > 0) setDetectedModels(result.models);
+                    });
+                  }}
+                >
+                  {chatProbing ? '测试中…' : '试一下'}
+                </button>
+                {chatProbe !== null && (
+                  <span className="muted small">
+                    {chatProbe.ok ? '✓ ' : '✗ '}
+                    {chatProbe.message}
+                  </span>
+                )}
+              </div>
+
               <p className="muted small">
-                直连网关会被跨域挡住，默认走本地转发 <code>/llm</code>。Key 只存在这台浏览器里，不进仓库。
+                填完整地址（如 <code>https://api.deepseek.com/v1</code>）或相对路径 <code>/llm</code> 都行 ——
+                完整地址会自动走本地转发，绕开跨域。Key 只存在这台浏览器里，不进仓库。
               </p>
 
               {/* 语义检索：和聊天共用一个网关和 Key，只是换一个向量模型。

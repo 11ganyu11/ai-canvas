@@ -1,4 +1,4 @@
-import { joinUrl } from '../agent/runtime/openai';
+import { upstreamFor } from '../agent/runtime/upstream';
 import type { ModelConfig } from './model-config';
 import { pickSuggestions, type SuggestionFacts } from './suggestions';
 
@@ -182,12 +182,14 @@ export async function requestSuggestions(options: RequestSuggestionsOptions): Pr
   }
 
   const doFetch = options.fetchImpl ?? globalThis.fetch;
+  const endpoint = upstreamFor(config.baseUrl, '/chat/completions');
   try {
-    const response = await doFetch(joinUrl(config.baseUrl, '/chat/completions'), {
+    const response = await doFetch(endpoint.url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         authorization: `Bearer ${config.apiKey.trim()}`,
+        ...endpoint.headers,
       },
       body: JSON.stringify({
         model: config.model,

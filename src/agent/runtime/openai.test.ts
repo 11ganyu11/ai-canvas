@@ -600,9 +600,11 @@ describe('createOpenAIRuntime · 纯文字回复', () => {
     expect(messageOf(events)).toEqual({ role: 'assistant', content: 'abcdef' });
   });
 
-  it('请求发到 baseUrl + /chat/completions', async () => {
+  it('完整 baseUrl 走本地代理，真地址放进 X-LLM-Target（换厂商不用改代码）', async () => {
     const { spy } = await run(sse(delta('x', 'stop')));
-    expect(spy.calls[0]!.url).toBe('https://example.test/v1/chat/completions');
+    expect(spy.calls[0]!.url).toBe('/llm/chat/completions');
+    const headers = spy.calls[0]!.init.headers as Record<string, string>;
+    expect(headers['x-llm-target']).toBe('https://example.test/v1');
   });
 
   it('带上 Authorization 头', async () => {

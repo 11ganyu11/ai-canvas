@@ -1,4 +1,5 @@
 import type { EmbeddingProvider } from './retriever';
+import { upstreamFor, type UpstreamRequest } from '../runtime/upstream';
 
 // 换个文件引用 `EmbeddingProvider` 时不用再知道它长在 retriever.ts 里。
 export type { EmbeddingProvider };
@@ -41,12 +42,12 @@ export const EMBED_BATCH_SIZE = 10;
 /** 单批请求的超时。超了就抛，上层退回关键词。 */
 export const EMBED_TIMEOUT_MS = 30_000;
 
-function endpointOf(baseUrl: string): string {
-  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+function endpointOf(baseUrl: string): UpstreamRequest {
+  const trimmed = baseUrl.trim();
   // 空 baseUrl 会拼出 `/embeddings` 这种相对路径，静默打到 dev server 上 404 ——
   // 上层看到的是「向量失败」，实际是配置没填。这里直接抛，信息更准。
   if (trimmed === '') throw new Error('向量接口的 baseUrl 是空的');
-  return `${trimmed}/embeddings`;
+  return upstreamFor(trimmed, '/embeddings');
 }
 
 /** 把响应体读成一句话，塞进错误信息里 —— 网管返回的 400 原因往往就在里面。 */
@@ -110,7 +111,7 @@ export function createHttpEmbedder(config: EmbedderConfig, deps: EmbedderDeps = 
   return {
     async embed(texts: readonly string[]): Promise<number[][]> {
       if (texts.length === 0) return [];
-      const url = endpointOf(config.baseUrl);
+      const endpoint = endpointOf(config.baseUrl);
       const out: number[][] = [];
 
       for (let start = 0; start < texts.length; start += batchSize) {
@@ -118,11 +119,12 @@ export function createHttpEmbedder(config: EmbedderConfig, deps: EmbedderDeps = 
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
-          const response = await call(url, {
+          const response = await call(endpoint.url, {
             method: 'POST',
             headers: {
               'content-type': 'application/json',
               authorization: `Bearer ${config.apiKey}`,
+              ...endpoint.headers,
             },
             body: JSON.stringify({ model: config.model, input: chunk }),
             signal: controller.signal,
