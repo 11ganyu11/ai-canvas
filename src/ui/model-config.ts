@@ -1,6 +1,7 @@
 import type { AgentRuntime, RuntimeConfig } from '../agent/protocol';
 import { createMockRuntime } from '../agent/runtime/mock';
 import { createOpenAIRuntime } from '../agent/runtime/openai';
+import { upstreamFor } from '../agent/runtime/upstream';
 
 /**
  * 模型配置存在浏览器里，**不写进仓库**。
@@ -29,18 +30,18 @@ export const DEFAULT_MODEL_CONFIG: ModelConfig = {
   useMock: true,
   baseUrl: PROXY_BASE,
   apiKey: '',
-  model: 'deepseek-v4-flash',
+  model: 'deepseek-v4.1-flash',
   temperature: 0.2,
 };
 
 /** 用户给的那份 TokenHub 模型清单，挑几个常用的放下拉里。 */
 export const MODEL_OPTIONS: readonly { value: string; label: string }[] = [
-  { value: 'deepseek-v4-flash', label: 'DeepSeek-V4-Flash（快，推荐）' },
+  { value: 'deepseek-v4.1-flash', label: 'DeepSeek-V4.1-Flash（快，推荐）' },
   { value: 'deepseek-v4-pro', label: 'DeepSeek-V4-Pro' },
-  { value: 'glm-5', label: 'GLM-5' },
   { value: 'glm-5.3', label: 'GLM-5.3' },
   { value: 'kimi-k2.6', label: 'Kimi-K2.6' },
   { value: 'minimax-m3', label: 'MiniMax-M3' },
+  { value: 'hy4-flash', label: 'Hunyuan-Hy4-Flash' },
   { value: 'auto', label: 'Auto（由网关自己选）' },
 ];
 
@@ -155,4 +156,111 @@ export function createSwitchableRuntime(getConfig: () => ModelConfig): Switchabl
       current = createRuntimeFor(getConfig());
     },
   };
+}
+
+/* ====================================================== 「试一下」探测 ==== */
+
+export interface ChatProbe {
+  ok: boolean;
+  message: string;
+  /** 端点通时带回的可用模型清单（可能为空：网关没给 `/models`），供设置面板做下拉。 */
+  models: string[];
+}
+
+export interface ChatProbeDeps {
+  /** 测试注入。 */
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * 给聊天模型补上和「嵌入模型」一样的连通性体检。
+ *
+ * 为什么值得做：认证 401 可能意味着「key 不对」，也可能意味着「端点/前缀不对」
+ * （`/v1` vs `/plan/v3`），网关的报错却把两种混成一句「API Key 不存在或签名校验失败」，
+ * 用户只能猜。这里用一条免费的 `GET /models` 把「key + 端点」分开说清楚，
+ * 顺便校验当前模型名是否还在可用列表里（模型会下线，而默认值常常滞后）。
+ */
+export async function probeChatModel(
+  config: ModelConfig,
+  deps: ChatProbeDeps = {},
+): Promise<ChatProbe> {
+  if (config.useMock) {
+    return { ok: false, message: '当前是本地 Mock，不联网 · 先切到「真实模型」再试', models: [] };
+  }
+  const apiKey = config.apiKey.trim();
+  if (apiKey === '') {
+    return { ok: false, message: '还没填 API Key', models: [] };
+  }
+
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const endpoint = upstreamFor(config.baseUrl, '/models');
+  let response: Response;
+  try {
+    response = await fetchImpl(endpoint.url, {
+      headers: { authorization: `Bearer ${apiKey}`, ...endpoint.headers },
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      message: `连不上：${error instanceof Error ? error.message : String(error)}`,
+      models: [],
+    };
+  }
+
+  const bodyText = await response.text().catch(() => '');
+  if (!response.ok) {
+    return { ok: false, message: describeProbeFailure(response.status, bodyText), models: [] };
+  }
+
+  const ids = parseModelIds(bodyText);
+  const model = config.model.trim();
+  if (ids.length > 0 && model !== '' && !ids.includes(model)) {
+    const sample = ids.slice(0, 5).join('、');
+    return {
+      ok: false,
+      message: `端点通了，但模型「${model}」不在可用列表里。示例：${sample}…`,
+      models: ids,
+    };
+  }
+  const count = ids.length > 0 ? `（共 ${ids.length} 个）` : '';
+  return { ok: true, message: `连上了 · 模型「${model || '未填'}」可用${count}`, models: ids };
+}
+
+function describeProbeFailure(status: number, body: string): string {
+  const detail = extractErrorMessage(body);
+  const suffix = detail === '' ? '' : `：${detail}`;
+  if (status === 401 || status === 403) {
+    return `HTTP ${status} · API Key 无效（不存在 / 过期 / 禁用）${suffix}`;
+  }
+  if (status === 404) {
+    return `HTTP 404 · 端点不对（baseUrl / 前缀可能填错）${suffix}`;
+  }
+  return `HTTP ${status}${suffix}`;
+}
+
+function extractErrorMessage(body: string): string {
+  const trimmed = body.trim();
+  if (trimmed === '') return '';
+  try {
+    const json = JSON.parse(trimmed) as { error?: { message?: unknown } };
+    const message = json?.error?.message;
+    if (typeof message === 'string' && message.trim() !== '') return message.trim().slice(0, 120);
+  } catch {
+    // 不是 JSON，就把原文带回去。
+  }
+  return trimmed.slice(0, 120);
+}
+
+function parseModelIds(body: string): string[] {
+  try {
+    const json = JSON.parse(body) as { data?: unknown };
+    if (!Array.isArray(json?.data)) return [];
+    return json.data
+      .map((entry) =>
+        entry !== null && typeof entry === 'object' ? (entry as { id?: unknown }).id : undefined,
+      )
+      .filter((id): id is string => typeof id === 'string');
+  } catch {
+    return [];
+  }
 }

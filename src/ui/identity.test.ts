@@ -16,6 +16,7 @@ import {
  */
 function stubStorage(initial: Record<string, string> = {}, options: { throws?: boolean } = {}): Map<string, string> {
   const store = new Map(Object.entries(initial));
+  vi.stubGlobal('sessionStorage', undefined); // Node 22+ 内置 sessionStorage，压掉避免跨用例残留
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => {
       if (options.throws === true) throw new Error('读不了');
