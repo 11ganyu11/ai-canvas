@@ -125,6 +125,32 @@ export interface MockRuntimeOptions {
 export function defaultMockRules(): MockRule[] {
   return [
     {
+      // 排在「便签」前面：「把这张便签删掉」里既有「便签」又有「删掉」，
+      // 而规则是按顺序第一条命中算数 —— 放后面就永远轮不到它。
+      name: 'delete',
+      match: /删掉|删除|去掉|移除/,
+      reply: (ctx) => {
+        const targets = ctx.context.selected.elements;
+        if (targets.length === 0) {
+          return '先点选要删的那个元素，再跟我说一遍 —— 我不猜你要删哪个。';
+        }
+        const what = targets.length === 1 ? '你选中的这一个' : `你选中的 ${targets.length} 个`;
+        // 删除是高危工具，界面会先停下来问用户；这句只是提前把话说清楚。
+        return `好，删${what}。这一步会问你一声，确认了才动。`;
+      },
+      calls: (ctx) => {
+        const ids = ctx.context.selected.ids;
+        if (ids.length === 0) return [];
+        return [
+          {
+            id: ctx.nextCallId(),
+            name: 'delete_elements',
+            arguments: { ids },
+          },
+        ];
+      },
+    },
+    {
       name: 'flowchart',
       match: /流程图|流程|步骤|画个图/,
       reply: '好，我先按「开始 → 判断 → 结束」搭一条主流程，你可以在上面接着改。',

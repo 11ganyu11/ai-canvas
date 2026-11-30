@@ -3,11 +3,13 @@
 支持 AI Agent 协作的画布产品 —— 人能画，Agent 能读懂、能改、能跟你聊，改了什么你看得见，改错了按一下撤销。
 
 > **当前状态：功能完整。**
-> **1701 个测试通过（72 个文件）**，`tsc --noEmit` 干净，`npm run build` 通过。
+> **1716 个测试通过（73 个文件）**，`tsc --noEmit` 干净，`npm run build` 通过，10 步端到端验收脚本全过（真 Chrome），真实大模型链路已用 OpenAI 兼容接口验证。
 >
 > ✅ 4 种元素 + 拖拽缩放改字 · ✅ 11 个工具 · ✅ 真实大模型（可切换 Mock） · ✅ IndexedDB 持久化
 > ✅ 多个项目（左侧项目栏，各自存画布和日志）
 > ✅ 二次确认 + 一键撤销 + 操作日志 · ✅ 元素检索（可接向量模型） · ✅ 主动体检（画布顶部直接提示，不等模型） · ✅ 历史总结
+
+> **交作业的三份东西**：代码在本仓库；说明文档见 [`docs/PROJECT.md`](docs/PROJECT.md) 与 [`docs/验收报告.md`](docs/验收报告.md)（含《要求对照表》）；演示视频见 [`docs/演示视频/演示视频.mp4`](docs/演示视频/演示视频.mp4)（48 秒，13 屏）。
 
 ---
 
@@ -17,7 +19,7 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify      # 应该看到 Tests 1701 passed (72)
+npm run verify      # 应该看到 Tests 1716 passed (73)
 npm run dev         # 打开 http://localhost:5173/
 ```
 
@@ -35,6 +37,11 @@ npm run dev         # 打开 http://localhost:5173/
 | `npm run verify` | `tsc --noEmit` + 全部测试，**推代码前必跑** |
 | `npm run typecheck` | 只做类型检查 |
 | `npm test` | 只跑测试 |
+| `npm run test:cov` | 跑测试 + 覆盖率（`@vitest/coverage-v8`） |
+| `npm run test:e2e` | 10 步端到端验收（真 Chrome，需先 `npm run build && npm run preview`），截图落在 `docs/验收截图/` |
+| `npm run fake-llm` | 起一个 OpenAI 兼容的本地假网关（8788），用来验证「真实模型」链路 |
+| `npm run test:model` | 真实模型链路验收（需先起 `fake-llm` 与 `preview`），断言 SSE + tool_calls 真的改了画布 |
+| `npm run video` | 把 `docs/验收截图/` 的截图合成带字幕的演示视频（需 ffmpeg） |
 | `npm run build` / `npm run preview` | 生产构建 / 预览构建产物 |
 
 ---
@@ -44,7 +51,7 @@ npm run dev         # 打开 http://localhost:5173/
 | 顺序 | 文件 | 为什么 |
 | --- | --- | --- |
 | 1 | [`docs/PROJECT.md`](docs/PROJECT.md) | **项目说明文档**：Agent 架构、工具协议、上下文策略、安全边界 |
-| 2 | [`docs/DEMO.md`](docs/DEMO.md) | 演示视频分镜脚本，六个镜头要证明什么 |
+| 2 | [`docs/DEMO.md`](docs/DEMO.md) | 演示视频分镜脚本（七镜：六镜主流程 + 从空白生成），以及每镜要证明什么 |
 | 3 | [`docs/COLLAB.md`](docs/COLLAB.md) | 团队协作：谁改哪些文件、提交纪律、接口改动规则 |
 | 4 | [`docs/CONTRACT.md`](docs/CONTRACT.md) | 五条冻结语义约定 + 三条线的边界 + 每一次接口改动（§8，350 条） |
 | 5 | [`src/types/canvas.ts`](src/types/canvas.ts) · [`src/agent/protocol.ts`](src/agent/protocol.ts) | 两份冻结契约：元素 / Patch / Store 接口，工具 / 事件 / 上下文 |

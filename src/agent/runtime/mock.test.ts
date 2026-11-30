@@ -194,6 +194,37 @@ describe('createMockRuntime · 意图识别', () => {
     expect(args.elements[0]!.text).toBe('周五前交演示视频');
   });
 
+  it('「把它删掉」只删用户选中的那几个，不靠猜', async () => {
+    const store = createCanvasStore({
+      doc: JSON.parse(readFileSync(resolve(repoRoot, 'fixtures/sample-canvas.json'), 'utf8')) as CanvasDoc,
+    });
+    store.setSelection(['n1']);
+    const events = await collect(
+      mock(),
+      input({
+        context: createContextBuilder().build({ store }),
+        messages: [{ role: 'user', content: '把这张便签删掉' }],
+        // Mock 只会发出「工具清单里真的有」的调用，所以这里得把删除工具一起给上。
+        tools: [...TOOLS, { name: 'delete_elements', description: '删除元素', parameters: { type: 'object', properties: {} } }],
+      }),
+    );
+
+    const calls = callsOf(events);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.name).toBe('delete_elements');
+    expect((calls[0]!.arguments as { ids: string[] }).ids).toEqual(['n1']);
+  });
+
+  it('一个都没选中就说先选，不替用户决定删谁', async () => {
+    const events = await collect(
+      mock(),
+      input({ messages: [{ role: 'user', content: '把它删掉' }] }),
+    );
+
+    expect(callsOf(events)).toEqual([]);
+    expect(deltas(events)).toContain('先点选');
+  });
+
   it('「画布上有什么」不调工具，直接根据真实 context 回答', async () => {
     const events = await collect(mock(), input({ messages: [{ role: 'user', content: '画布上有什么？' }] }));
 
