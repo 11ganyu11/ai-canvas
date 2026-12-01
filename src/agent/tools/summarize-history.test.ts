@@ -30,15 +30,18 @@ async function run(args: unknown) {
 /** 造出「用户建了 2 个、Agent 改 1 次、又撤销 1 次」这样一份有层次的日志。 */
 function seed(): void {
   store.setActor('user:local');
-  store.createElements(
+  const created = store.createElements(
     [
       { type: 'note', x: 0, y: 0, width: 200, height: 120, text: '第一张' },
       { type: 'note', x: 300, y: 0, width: 200, height: 120, text: '第二张' },
     ],
     'user',
   );
+  // id 带实例标记（`n-<tag>-1`），不能再写死 'n-1' —— 从创建结果里取。
+  const firstOp = created.ops[0] as { element: { id: string } };
+  const firstId = firstOp.element.id;
   store.setActor('agent:local');
-  store.updateElements([{ id: 'n-1', patch: { x: 50 } }], 'agent');
+  store.updateElements([{ id: firstId, patch: { x: 50 } }], 'agent');
   store.setActor('user:local');
   store.undo();
 }

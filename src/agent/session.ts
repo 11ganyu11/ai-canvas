@@ -280,6 +280,33 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
     }
   }
 
+  /**
+   * 把「已经点名、但没跑」的工具调用补成 tool 消息。
+   *
+   * 不补的话，下一次请求里这几条调用就像石沉大海 —— 接口会以
+   * 「tool_calls 没有对应的 tool 消息」直接 400，整轮对话从这儿断掉，
+   * 而且断的是**下一轮**，跟用户当前做的事看起来毫无关系。
+   * 用户点停止、步数到顶、上一轮挂在审批点被新消息顶掉，都会走到这里。
+   */
+  function cancelPending(s: RunState, reason: string): void {
+    while (s.pendingIndex < s.pendingCalls.length) {
+      const call = s.pendingCalls[s.pendingIndex]!;
+      const result: ToolResult = {
+        ok: false,
+        error: { code: 'ABORTED', message: reason },
+        patch: null,
+        message: reason,
+      };
+      const view = viewOf(s, call.id);
+      if (view !== undefined) {
+        view.status = 'failed';
+        view.result = result;
+      }
+      messages.push({ role: 'tool', callId: call.id, name: call.name, result });
+      s.pendingIndex += 1;
+    }
+  }
+
   /* -------------------------------------------------------- 跑一轮模型 --- */
 
   async function* runRuntimeOnce(s: RunState): AsyncGenerator<AgentEvent, RuntimeOutcome> {
@@ -416,10 +443,12 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
 
         /* 三、该停了吗 */
         if (s.controller.signal.aborted) {
+          cancelPending(s, '这一轮被停止了，这条工具调用没有执行。');
           yield* finish(s, 'aborted');
           return;
         }
         if (s.stopReason !== null) {
+          cancelPending(s, '到了步数上限，这条工具调用没有执行。');
           yield* finish(s, s.stopReason);
           return;
         }
@@ -429,6 +458,7 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
         s.pendingIndex = 0;
         const outcome = yield* runRuntimeOnce(s);
         if (outcome.aborted) {
+          cancelPending(s, '这一轮被停止了，这条工具调用没有执行。');
           yield* finish(s, 'aborted');
           return;
         }
@@ -464,6 +494,9 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
     const controller = new AbortController();
     activeController = controller;
     // 新的一轮开始 = 之前那条挂在审批点上的指令作废了。
+    // 但它已经发出去的 tool_calls 还留在消息里，得先补上「没执行」的回执，
+    // 否则这一轮的请求会因为配对不上而被网关打回来。
+    if (suspended !== null) cancelPending(suspended, '这一轮被新消息顶掉了，这条工具调用没有执行。');
     suspended = null;
 
     messages.push({ role: 'user', content: text });

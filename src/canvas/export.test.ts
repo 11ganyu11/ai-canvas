@@ -236,3 +236,50 @@ describe('subsetDoc · 导出的 JSON 还能整份导回来', () => {
     expect(svg).not.toContain('丢掉');
   });
 });
+
+describe('toSvg · 样式是用户数据，得当成数据用', () => {
+  it('style 里的引号和尖括号不会结束属性', () => {
+    const evil = shape('s1', {
+      style: { fill: 'red" onload="alert(1)', stroke: '"/><script>alert(1)</script>' },
+    });
+    const svg = toSvg(doc([evil])).svg;
+    expect(svg).not.toContain('<script>');
+    expect(svg).toContain('&quot;');
+  });
+
+  it('便签用自己的底色，不再写死黄', () => {
+    const note = { ...shape('n1'), type: 'note', style: { fill: '#ffffff', stroke: '#333333' } } as CanvasElement;
+    const svg = toSvg(doc([note])).svg;
+    expect(svg).toContain('fill="#ffffff"');
+    expect(svg).toContain('stroke="#333333"');
+  });
+
+  it('连线的颜色和线宽跟着自己的样式走', () => {
+    const connector = {
+      ...shape('c1'),
+      type: 'connector',
+      from: { kind: 'element', elementId: 's1', anchor: 'auto' },
+      to: { kind: 'element', elementId: 's2', anchor: 'auto' },
+      routing: 'straight',
+      label: '',
+      style: { stroke: '#ff0000', strokeWidth: 3 },
+    } as CanvasElement;
+    const svg = toSvg(doc([shape('s1'), shape('s2', { x: 300 }), connector])).svg;
+    expect(svg).toContain('stroke="#ff0000"');
+    expect(svg).toContain('stroke-width="3"');
+  });
+
+  it('两端都是自由坐标的连线也要画出来，不能整条消失', () => {
+    const free = {
+      ...shape('c1'),
+      type: 'connector',
+      from: { kind: 'point', x: 10, y: 10 },
+      to: { kind: 'point', x: 90, y: 40 },
+      routing: 'straight',
+      label: '',
+      style: {},
+    } as CanvasElement;
+    const svg = toSvg(doc([free])).svg;
+    expect(svg.match(/<path /gu)?.length ?? 0).toBeGreaterThan(0);
+  });
+});

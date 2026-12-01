@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_TEXT_HEIGHT, fitTextBox } from './text-fit';
+import { MAX_TEXT_HEIGHT, fitTextBox, worldContentHeight } from './text-fit';
 import type { Bounds } from '../types/canvas';
 
 const box: Bounds = { x: 80, y: 40, width: 320, height: 40 };
@@ -41,5 +41,22 @@ describe('fitTextBox · 文字装不下就把框放高', () => {
     const original = { ...box };
     fitTextBox(box, 96);
     expect(box).toEqual(original);
+  });
+});
+
+describe('worldContentHeight · 缩放不该把高度乘进世界坐标', () => {
+  it('100% 时就是量到的值', () => {
+    expect(worldContentHeight(57, 1, 10)).toBe(67);
+  });
+
+  it('800% 时除回去，框不会被撑成 8 倍', () => {
+    // 以前这里直接把 320 当世界高度存下去：40 → 320，再缩放又涨。
+    expect(worldContentHeight(320, 8, 10)).toBe(50);
+  });
+
+  it('缩放值坏了也按 100% 算，不产生 NaN / Infinity', () => {
+    expect(worldContentHeight(57, 0, 0)).toBe(57);
+    expect(worldContentHeight(57, Number.NaN, 0)).toBe(57);
+    expect(worldContentHeight(Number.NaN, 1, 0)).toBe(0);
   });
 });

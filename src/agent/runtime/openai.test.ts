@@ -422,6 +422,13 @@ describe('toOpenAIMessages', () => {
   it('tool 结果映射成 role:tool + tool_call_id', () => {
     const out = toOpenAIMessages(
       [
+        // 回执必须跟在自己的 tool_calls 后面 —— 单独一条 tool 消息没有对应的
+        // 调用，发出去会被接口打回来，这里按「丢掉」处理。
+        {
+          role: 'assistant',
+          content: '',
+          toolCalls: [{ id: 'c1', name: 'create_elements', arguments: {} }],
+        },
         {
           role: 'tool',
           callId: 'c1',
@@ -431,7 +438,7 @@ describe('toOpenAIMessages', () => {
       ],
       'S',
     );
-    const msg = out[1] as { role: string; tool_call_id: string; content: string };
+    const msg = out[2] as { role: string; tool_call_id: string; content: string };
     expect(msg.role).toBe('tool');
     expect(msg.tool_call_id).toBe('c1');
     expect(msg.content).toContain('已创建 2 个元素');
@@ -440,6 +447,11 @@ describe('toOpenAIMessages', () => {
   it('工具失败时把错误码和「怎么改」一起回给模型', () => {
     const out = toOpenAIMessages(
       [
+        {
+          role: 'assistant',
+          content: '',
+          toolCalls: [{ id: 'c1', name: 'create_elements', arguments: {} }],
+        },
         {
           role: 'tool',
           callId: 'c1',
@@ -454,7 +466,7 @@ describe('toOpenAIMessages', () => {
       ],
       'S',
     );
-    const content = (out[1] as { content: string }).content;
+    const content = (out[2] as { content: string }).content;
     expect(content).toContain('EMPTY_TEXT');
     expect(content).toContain('elements[0].text 不能为空');
   });
@@ -985,5 +997,45 @@ describe('buildSystemPrompt · 新内容别排到屏幕外', () => {
     const prompt = buildSystemPrompt(ctx());
     expect(prompt).toMatch(/下方/);
     expect(prompt).toMatch(/看不见/);
+  });
+});
+
+describe('toOpenAIMessages · tool_calls 必须条条有回执', () => {
+  const call = (id: string) => ({ id, name: 'create_elements', arguments: {} });
+
+  it('少了一条回执就补一条「没执行」，不让网关 400', () => {
+    const out = toOpenAIMessages(
+      [
+        { role: 'user', content: '画' },
+        { role: 'assistant', content: '', toolCalls: [call('c1'), call('c2')] },
+        {
+          role: 'tool',
+          callId: 'c1',
+          name: 'create_elements',
+          result: { ok: true, data: null, patch: null, message: 'ok' },
+        },
+      ],
+      'S',
+    );
+    const toolMessages = out.filter((m) => m.role === 'tool');
+    expect(toolMessages).toHaveLength(2);
+    expect(toolMessages.map((m) => m.tool_call_id)).toEqual(['c1', 'c2']);
+    expect(toolMessages[1]!.content).toContain('ABORTED');
+  });
+
+  it('每条都有回执时不凭空多出来', () => {
+    const out = toOpenAIMessages(
+      [
+        { role: 'assistant', content: '', toolCalls: [call('c1')] },
+        {
+          role: 'tool',
+          callId: 'c1',
+          name: 'create_elements',
+          result: { ok: true, data: null, patch: null, message: 'ok' },
+        },
+      ],
+      'S',
+    );
+    expect(out.filter((m) => m.role === 'tool')).toHaveLength(1);
   });
 });

@@ -1099,7 +1099,7 @@ describe('操作日志（append-only，撤销也留痕）', () => {
     const store = createCanvasStore({ log: [restored] });
     const created = store.createElements([shapeSpec(0, 0)]);
 
-    expect(created.id).toBe('patch-8');
+    expect(created.id).toMatch(/^patch-[a-z0-9]+-8$/u);
     const ids = store.getLog().map((entry) => entry.id);
     expect(new Set(ids).size).toBe(ids.length);
   });
@@ -1108,7 +1108,7 @@ describe('操作日志（append-only，撤销也留痕）', () => {
     const store = createCanvasStore({
       log: [restoredPatch('patch-3'), restoredPatch('手工改过'), restoredPatch('patch-12')],
     });
-    expect(store.createElements([shapeSpec(0, 0)]).id).toBe('patch-13');
+    expect(store.createElements([shapeSpec(0, 0)]).id).toMatch(/-13$/u);
   });
 
   it('新画布日志是空的', () => {
@@ -1366,5 +1366,23 @@ describe('applyRemotePatch · 元素级最后写入者胜', () => {
     const older = restamped(local!, '2000-01-01T00:00:00.000Z', 12);
     store.applyRemotePatch(remote(older, local!), { force: true });
     expect(asGeometric(store.getElement(local!.id)).x).toBe(12);
+  });
+});
+
+describe('元素 id · 两台机器各画各的，不能在协作时撞号', () => {
+  it('两个 store 各自建的第一个元素 id 不同', () => {
+    // 以前都是 `s-1`：第二个人把线连到自己那个 `s-1` 时，对方的画布上
+    // 同名元素已经存在，patch 要么被当成重复丢掉、要么改到别人的框上。
+    const a = createCanvasStore();
+    const b = createCanvasStore();
+    const idA = (a.createElements([shapeSpec(0, 0)]).ops[0] as { element: { id: string } }).element.id;
+    const idB = (b.createElements([shapeSpec(0, 0)]).ops[0] as { element: { id: string } }).element.id;
+    expect(idA).not.toBe(idB);
+  });
+
+  it('id 形状仍是 <类型>-<实例>-<序号>，读得懂也排得动', () => {
+    const store = createCanvasStore();
+    const id = (store.createElements([shapeSpec(0, 0)]).ops[0] as { element: { id: string } }).element.id;
+    expect(id).toMatch(/^s-[a-z0-9]{4}-1$/u);
   });
 });

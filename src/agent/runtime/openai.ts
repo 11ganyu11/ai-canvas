@@ -301,7 +301,12 @@ export function toOpenAIMessages(
 ): OpenAIMessage[] {
   const out: OpenAIMessage[] = [{ role: 'system', content: systemPrompt }];
 
-  for (const message of messages) {
+  const pushTool = (callId: string, name: string, content: string): void => {
+    out.push({ role: 'tool', tool_call_id: callId, name, content });
+  };
+
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]!;
     switch (message.role) {
       case 'system':
         out.push({ role: 'system', content: message.content });
@@ -318,27 +323,59 @@ export function toOpenAIMessages(
         const calls = message.toolCalls ?? [];
         if (calls.length === 0) {
           out.push({ role: 'assistant', content: message.content });
-        } else {
-          out.push({
-            role: 'assistant',
-            content: message.content,
-            tool_calls: calls.map((call) => ({
-              id: call.id,
-              type: 'function' as const,
-              function: { name: call.name, arguments: JSON.stringify(call.arguments ?? {}) },
-            })),
-          });
+          break;
         }
+        out.push({
+          role: 'assistant',
+          content: message.content,
+          tool_calls: calls.map((call) => ({
+            id: call.id,
+            type: 'function' as const,
+            function: { name: call.name, arguments: JSON.stringify(call.arguments ?? {}) },
+          })),
+        });
+
+        // 紧随其后的 tool 消息是这批调用的回执。按 tool_calls 的顺序重新排，
+        // 缺的那条补成「没执行」——
+        // 「发出去的 tool_calls 必须条条有 tool 回执、且必须紧跟其后」是这类
+        // 接口的硬规矩，少一条整轮 400。而少一条很常见：用户点了停止、步数到顶、
+        // 或者上一轮挂在审批点还没跑完就被新消息顶掉了。与其让**下一轮**莫名其妙
+        // 地报错，不如当场告诉模型那条调用没跑成。
+        const wanted = new Set(calls.map((call) => call.id));
+        const answered = new Map<string, AgentMessage>();
+        let cursor = index + 1;
+        while (cursor < messages.length && messages[cursor]!.role === 'tool') {
+          const toolMessage = messages[cursor]!;
+          if (toolMessage.role !== 'tool' || !wanted.has(toolMessage.callId)) break;
+          answered.set(toolMessage.callId, toolMessage);
+          cursor += 1;
+        }
+        for (const call of calls) {
+          const toolMessage = answered.get(call.id);
+          if (toolMessage !== undefined && toolMessage.role === 'tool') {
+            pushTool(call.id, toolMessage.name, serializeToolResult(toolMessage.result));
+          } else {
+            pushTool(
+              call.id,
+              call.name,
+              JSON.stringify({
+                ok: false,
+                error: {
+                  code: 'ABORTED',
+                  message: '这条工具调用没有执行完（这一轮被中止或者到了步数上限），画布没有被它改动。',
+                },
+              }),
+            );
+          }
+        }
+        index = cursor - 1;
         break;
       }
 
       case 'tool':
-        out.push({
-          role: 'tool',
-          tool_call_id: message.callId,
-          name: message.name,
-          content: serializeToolResult(message.result),
-        });
+        // 正常情况上面已经消费掉了；走到这儿说明它没有配对的 assistant
+        // （手写的历史、旧版本存下来的记录）。丢掉会让后面的工具消息错位，
+        // 保留又对不上任何 tool_call —— 直接跳过最安全。
         break;
     }
   }

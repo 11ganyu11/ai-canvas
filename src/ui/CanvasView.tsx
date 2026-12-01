@@ -25,7 +25,7 @@ import { RESIZE_HANDLES, resizeBounds, type ResizeHandle } from '../canvas/resiz
 import { elementPaintStyle } from '../canvas/element-paint';
 import { textStyleOf } from '../canvas/text-style';
 import { SNAP_THRESHOLD, snapBounds, snapResize, type SnapGuide } from '../canvas/snap';
-import { fitTextBox } from '../canvas/text-fit';
+import { fitTextBox, worldContentHeight } from '../canvas/text-fit';
 import { facingOf, rerouteSides, type RerouteSides } from '../canvas/reroute';
 import { screenToWorld, wheelZoomFactor, zoomAt, type Point } from '../canvas/viewport';
 import {
@@ -346,9 +346,14 @@ export function CanvasView({
       const style = getComputedStyle(node);
       const padding =
         (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0);
-      const contentHeight = Math.max(
-        Math.ceil(range.getBoundingClientRect().height + padding),
-        node.scrollHeight,
+      // 量出来的高度是**屏幕像素**（画布是 scale(zoom) 缩放出来的），
+      // 直接写进 height 等于把缩放乘进世界坐标：800% 下量 40px 就存成 320px，
+      // 下次再量又涨 —— 越缩放框越长。除回 zoom 才是世界坐标。
+      // padding 是 CSS 值（getComputedStyle 给的是未缩放的布局值），不用除。
+      const contentHeight = worldContentHeight(
+        range.getBoundingClientRect().height,
+        doc.viewport.zoom,
+        padding,
       );
       const next = fitTextBox(
         { x: el.x, y: el.y, width: el.width, height: el.height },

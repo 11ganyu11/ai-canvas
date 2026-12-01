@@ -1,4 +1,5 @@
 import {
+  endpointPoint,
   getElementBounds,
   isConnector,
   unionBounds,
@@ -34,12 +35,15 @@ export function escapeXml(raw: string): string {
 
 function shapeMarkup(el: GeometricElement): string {
   const { x, y, width: w, height: h } = el;
-  const stroke = el.style?.stroke ?? '#c9d3e2';
-  const fill = el.style?.fill ?? '#ffffff';
-  const sw = el.style?.strokeWidth ?? 1.5;
+  // 颜色是用户能改的字符串，也是导入的 JSON 能塞进来的字符串 ——
+  // 不转义的话，一个 `style.fill` 就能把 `/><script>` 带进 SVG。
+  const stroke = escapeXml(el.style?.stroke ?? (el.type === 'note' ? '#eab308' : '#c9d3e2'));
+  const fill = escapeXml(el.style?.fill ?? (el.type === 'note' ? '#fef9c3' : '#ffffff'));
+  const rawWidth = el.style?.strokeWidth;
+  const sw = typeof rawWidth === 'number' && Number.isFinite(rawWidth) ? rawWidth : 1.5;
   const common = `fill="${fill}" stroke="${stroke}" stroke-width="${sw}"`;
   if (el.type === 'note') {
-    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="#fef9c3" stroke="#eab308" stroke-width="1.5"/>`;
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" ${common}/>`;
   }
   if (el.type === 'text') {
     return '';
@@ -108,7 +112,7 @@ function textMarkup(el: GeometricElement): string {
   return lines
     .map(
       (line, index) =>
-        `<text x="${el.x + el.width / 2}" y="${startY + index * lineHeight}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="${fontSize}"${weight} fill="${color}" text-anchor="middle" dominant-baseline="middle">${escapeXml(line)}</text>`,
+        `<text x="${el.x + el.width / 2}" y="${startY + index * lineHeight}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="${fontSize}"${weight} fill="${escapeXml(color)}" text-anchor="middle" dominant-baseline="middle">${escapeXml(line)}</text>`,
     )
     .join('');
 }
@@ -187,7 +191,16 @@ export function toSvg(doc: CanvasDoc, options: SvgExportOptions = {}): SvgExport
   const connectorMarkup = connectors
     .map((connector) => {
       const ends2 = ends.get(connector.id);
-      if (ends2 === undefined) return '';
+      // 自由端点（`kind: 'point'`）的连线没有「挂在哪条边」这回事，assignEndpoints
+      // 会直接跳过它 —— 早先这里 `return ''` 就把整条线吞了。退回端点坐标重画。
+      if (ends2 === undefined) {
+        if (connector.from.kind !== 'point' && connector.to.kind !== 'point') return '';
+        const freeFrom = endpointPoint(connector.from, lookup);
+        const freeTo = endpointPoint(connector.to, lookup);
+        const freePath = connectorPath(freeFrom, freeTo, connector.routing, {});
+        const freeHead = arrowHeadPath(freePath, 'end');
+        return `<path d="${freePath}" fill="none" stroke="${escapeXml(connector.style?.stroke ?? '#8b97a8')}" stroke-width="${connector.style?.strokeWidth ?? 1.7}"/>${freeHead === null ? '' : `<path d="${freeHead}" fill="${escapeXml(connector.style?.stroke ?? '#8b97a8')}"/>`}`;
+      }
       // 直线冲着框心去、在边框上截断 —— 和画布上同一套算法，导出才不会长得不一样。
       const straight = connector.routing === 'straight';
       const elementOf = (id: ElementId): CanvasElement | null => lookup(id) ?? null;
@@ -209,8 +222,17 @@ export function toSvg(doc: CanvasDoc, options: SvgExportOptions = {}): SvgExport
       const bySide = straight ? null : arrowHeadAt(ends2.end, ends2.toSide);
       const head =
         connector.style?.arrowEnd === false ? null : (bySide ?? arrowHeadPath(d, 'end'));
-      const headPath = head === null ? '' : `<path d="${head}" fill="#8b97a8"/>`;
-      return `<path d="${d}" fill="none" stroke="#8b97a8" stroke-width="1.7"/>${headPath}`;
+      // 颜色/线宽跟着元素自己的样式走 —— 画布上是蓝的、导出成灰的，用户会以为导错了。
+      const color = escapeXml(connector.style?.stroke ?? '#8b97a8');
+      const rawWidth = connector.style?.strokeWidth;
+      const width = typeof rawWidth === 'number' && Number.isFinite(rawWidth) ? rawWidth : 1.7;
+      const headPath = head === null ? '' : `<path d="${head}" fill="${color}"/>`;
+      const startHead =
+        !straight && connector.style?.arrowStart === true
+          ? arrowHeadAt(ends2.start, ends2.fromSide)
+          : null;
+      const startPath = startHead === null ? '' : `<path d="${startHead}" fill="${color}"/>`;
+      return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}"/>${startPath}${headPath}`;
     })
     .join('');
 

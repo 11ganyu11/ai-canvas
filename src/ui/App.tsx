@@ -9,7 +9,7 @@ import { recenterAnchors } from '../canvas/tidy';
 import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/viewport';
 import { findFreeSpot } from '../canvas/placement';
 import { edgeAnchors } from '../canvas/connector-path';
-import { attachAutosave, clearDoc, type DocBackend } from '../canvas/persistence';
+import { clearDoc, type DocBackend } from '../canvas/persistence';
 import {
   docKeyFor,
   logKeyFor,
@@ -103,6 +103,7 @@ import {
 } from '../canvas/connector-arrow';
 import { LogPanel } from './LogPanel';
 import { useCanvasState } from './useCanvasState';
+import { createDocAutosave, type DocAutosave } from './doc-autosave';
 import './styles.css';
 
 /* 右键菜单的估算尺寸。真实值在挂上去之后由 `menuRef` 量，这里只是第一帧的兜底。 */
@@ -192,7 +193,7 @@ export function App({
    * 那个 effect 的闭包里拿着旧项目的 key，停晚一步，flush 会把新项目的图
    * 写进旧项目的 key 里 —— 两张画布悄悄串成一张。
    */
-  const autosaveRef = useRef<(() => void) | null>(null);
+  const autosaveRef = useRef<DocAutosave | null>(null);
 
   /** 塞给对话框的一句话（「让它修」用）。token 变了才覆盖输入框。 */
   const [chatDraft, setChatDraft] = useState<{ text: string; token: number } | null>(null);
@@ -711,17 +712,23 @@ export function App({
   //
   // key 跟着当前项目走：deps 里带上 currentProjectId，切项目时旧的 stop 先跑
   // （把挂着的那一笔补进**旧**项目的 key），再挂一个新的盯新 key。
+  // 自动保存挂一次就够了：换项目只是换它盯的 key（setKey 会先把旧的一笔补上）。
+  // 早先「切项目 = 拆了重挂」，于是任何一条忘记重挂的路径都会让保存永久停摆 ——
+  // 删除一个非当前项目正好踩中（见 src/ui/doc-autosave.ts 的注释）。
   useEffect(() => {
-    const stop = attachAutosave(store, backend, {
-      docKey: docKeyFor(currentProjectId),
-      logKey: logKeyFor(currentProjectId),
-    });
-    autosaveRef.current = stop;
+    const hub = createDocAutosave(store, backend);
+    hub.setKey(currentProjectId);
+    autosaveRef.current = hub;
     return () => {
-      stop();
-      if (autosaveRef.current === stop) autosaveRef.current = null;
+      hub.stop();
+      if (autosaveRef.current === hub) autosaveRef.current = null;
     };
-  }, [store, backend, currentProjectId]);
+  }, [store, backend]);
+
+  // 当前项目变了就换 key；同一个 id 重复设是空操作。
+  useEffect(() => {
+    autosaveRef.current?.setKey(currentProjectId);
+  }, [currentProjectId]);
 
   // 元素数会变：列表里那行「12 个元素」不能停在打开时的那一刻。
   // 防抖 600ms —— 拖一次滑块会连着改很多次，没必要每次都写一遍清单。
@@ -917,13 +924,13 @@ export function App({
     if (target === undefined) return;
     setSwitchingProject(true);
     try {
-      autosaveRef.current?.();
-      autosaveRef.current = null;
+      autosaveRef.current?.stop();
       const leavingCount = store.listElements().length;
       const at = new Date().toISOString();
       await writeProject(backend, currentProjectId, store.getDoc(), store.getLog());
       const loaded = await readProject(backend, target);
       store.replaceDoc(loaded.doc, loaded.log);
+      autosaveRef.current?.setKey(id);
       // 连接线两拍的那个起点属于上一张画布，不能带过来。
       setConnectFrom(null);
       setCurrentProjectId(id);
@@ -954,11 +961,11 @@ export function App({
       // 先落盘：刷新之后这个「空项目」也得在，否则用户建完什么都没画就走了，
       // 回来发现项目列表里没有它。
       await writeProject(backend, id, empty, []);
-      autosaveRef.current?.();
-      autosaveRef.current = null;
+      autosaveRef.current?.stop();
       const leavingCount = store.listElements().length;
       await writeProject(backend, currentProjectId, store.getDoc(), store.getLog());
       store.replaceDoc(empty, []);
+      autosaveRef.current?.setKey(id);
       setConnectFrom(null);
       const next = [
         meta,
@@ -994,17 +1001,20 @@ export function App({
     const remaining = removeFromList(projects, id);
     setSwitchingProject(true);
     try {
-      autosaveRef.current?.();
-      autosaveRef.current = null;
-      await backend.remove(docKeyFor(id));
-      await backend.remove(logKeyFor(id));
-
+      // 删的不是当前项目：自动保存盯的 key 一点没变，别去动它 ——
+      // 早先这里先 stop 再 return，保存就永久停了。
       if (id !== currentProjectId) {
+        await backend.remove(docKeyFor(id));
+        await backend.remove(logKeyFor(id));
         setProjects(remaining);
         await writeIndex(backend, remaining, currentProjectId);
         setFileNote(`删掉了「${target.name}」。`);
         return;
       }
+
+      autosaveRef.current?.stop();
+      await backend.remove(docKeyFor(id));
+      await backend.remove(logKeyFor(id));
 
       if (remaining.length === 0) {
         // 一个项目都不剩的时候自动建一个：没有项目的界面是死路。
@@ -1021,6 +1031,7 @@ export function App({
         const empty = createEmptyDoc(`doc-${freshId}`, freshName);
         await writeProject(backend, freshId, empty, []);
         store.replaceDoc(empty, []);
+        autosaveRef.current?.setKey(freshId);
         setConnectFrom(null);
         setProjects([meta]);
         setCurrentProjectId(freshId);
@@ -1033,6 +1044,7 @@ export function App({
       const nextCurrent = remaining[0]!;
       const loaded = await readProject(backend, nextCurrent);
       store.replaceDoc(loaded.doc, loaded.log);
+      autosaveRef.current?.setKey(nextCurrent.id);
       setConnectFrom(null);
       setProjects(remaining);
       setCurrentProjectId(nextCurrent.id);
