@@ -160,3 +160,39 @@ describe('createCachedEmbedder · 画布没变就不该重复请求', () => {
     await expect(embedder.embed(['a'])).rejects.toThrow(/网关挂了/);
   });
 });
+describe('中止 · 用户点停止时不该还把这一批跑完', () => {
+  it('signal 已经中止时一个请求都不发', async () => {
+    let calls = 0;
+    const embedder = createHttpEmbedder(
+      { baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' },
+      {
+        fetchImpl: async () => {
+          calls += 1;
+          return new Response(JSON.stringify({ data: [{ index: 0, embedding: [1, 0] }] }), { status: 200 });
+        },
+      },
+    );
+    const controller = new AbortController();
+    controller.abort();
+    await expect(embedder.embed(['a'], controller.signal)).rejects.toThrow('向量检索被中止了');
+    expect(calls).toBe(0);
+  });
+
+  it('跑到一半被中止：下一批不再发', async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const embedder = createHttpEmbedder(
+      { baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' },
+      {
+        batchSize: 1,
+        fetchImpl: async () => {
+          calls += 1;
+          controller.abort();
+          return new Response(JSON.stringify({ data: [{ index: 0, embedding: [1, 0] }] }), { status: 200 });
+        },
+      },
+    );
+    await expect(embedder.embed(['a', 'b'], controller.signal)).rejects.toThrow('向量检索被中止了');
+    expect(calls).toBe(1);
+  });
+});

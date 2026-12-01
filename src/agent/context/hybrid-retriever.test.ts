@@ -85,3 +85,30 @@ describe('createHybridRetriever · 换个说法也能查到', () => {
     expect(await createHybridRetriever().search('节点', createCanvasStore())).toEqual([]);
   });
 });
+describe('中止 · 喊停就真停，不要拿关键词结果接着跑', () => {
+  it('向量那一路被信号中止时，search 抛出去而不是退回关键词', async () => {
+    const { canvas } = store(['支付', '结束']);
+    const controller = new AbortController();
+    const embedder: EmbeddingProvider = {
+      async embed(_texts, signal) {
+        if (signal?.aborted === true) {
+          const error = new Error('向量检索被中止了');
+          error.name = 'AbortError';
+          throw error;
+        }
+        return _texts.map(() => [1, 0]);
+      },
+    };
+    const retriever = createHybridRetriever({ embedder });
+    controller.abort();
+    await expect(retriever.search('付款', canvas, 5, controller.signal)).rejects.toThrow('向量检索被中止了');
+  });
+
+  it('没传信号时照旧工作', async () => {
+    const { canvas, ids } = store(['支付', '结束']);
+    const retriever = createHybridRetriever({ embedder: fakeEmbedder() });
+    const hits = await retriever.search('付款', canvas, 5);
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits[0]?.id).toBe(ids[0]);
+  });
+});

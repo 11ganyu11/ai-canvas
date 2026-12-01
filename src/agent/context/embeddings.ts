@@ -98,6 +98,12 @@ function readVectors(payload: unknown, expected: number): number[][] {
   return rows.map((row) => row.vector);
 }
 
+function abortError(): Error {
+  const error = new Error('向量检索被中止了');
+  error.name = 'AbortError';
+  return error;
+}
+
 export function createHttpEmbedder(config: EmbedderConfig, deps: EmbedderDeps = {}): EmbeddingProvider {
   const batchSize = Math.max(1, Math.floor(deps.batchSize ?? EMBED_BATCH_SIZE));
   const timeoutMs = Math.max(1, deps.timeoutMs ?? EMBED_TIMEOUT_MS);
@@ -109,15 +115,20 @@ export function createHttpEmbedder(config: EmbedderConfig, deps: EmbedderDeps = 
     });
 
   return {
-    async embed(texts: readonly string[]): Promise<number[][]> {
+    async embed(texts: readonly string[], signal?: AbortSignal): Promise<number[][]> {
       if (texts.length === 0) return [];
       const endpoint = endpointOf(config.baseUrl);
       const out: number[][] = [];
 
       for (let start = 0; start < texts.length; start += batchSize) {
+        // 每批之前看一次：用户已经喊停就别再发请求了。
+        if (signal?.aborted === true) throw abortError();
         const chunk = texts.slice(start, start + batchSize);
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
+        // 外面的 stop 也要能掐断这一批：两路都接上，谁先来谁生效。
+        const forward = (): void => controller.abort();
+        signal?.addEventListener('abort', forward, { once: true });
         try {
           const response = await call(endpoint.url, {
             method: 'POST',
@@ -136,6 +147,7 @@ export function createHttpEmbedder(config: EmbedderConfig, deps: EmbedderDeps = 
           out.push(...readVectors(payload, chunk.length));
         } finally {
           clearTimeout(timer);
+          signal?.removeEventListener('abort', forward);
         }
       }
 
@@ -191,8 +203,9 @@ export function createCachedEmbedder(inner: EmbeddingProvider, options: CachedEm
       return cache.size;
     },
 
-    async embed(texts: readonly string[]): Promise<number[][]> {
+    async embed(texts: readonly string[], signal?: AbortSignal): Promise<number[][]> {
       if (texts.length === 0) return [];
+      if (signal?.aborted === true) throw abortError();
 
       const missing: string[] = [];
       const seen = new Set<string>();
@@ -206,7 +219,7 @@ export function createCachedEmbedder(inner: EmbeddingProvider, options: CachedEm
       // 挤掉时，不能因此把这次的返回值也弄丢（调用方要的是「这批文字的向量」）。
       const fresh = new Map<string, number[]>();
       if (missing.length > 0) {
-        const vectors = await inner.embed(missing);
+        const vectors = await inner.embed(missing, signal);
         if (vectors.length !== missing.length) {
           throw new Error(`向量接口返回了 ${vectors.length} 条，期望 ${missing.length} 条`);
         }

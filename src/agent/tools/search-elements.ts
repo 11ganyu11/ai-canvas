@@ -115,7 +115,7 @@ export function createSearchElementsTool(
     validate,
 
     async execute(args: SearchElementsArgs, ctx: ToolContext) {
-      const matches = await retriever.search(args.query, ctx.canvas, args.limit);
+      const matches = await retriever.search(args.query, ctx.canvas, args.limit, ctx.signal);
 
       const message =
         matches.length === 0

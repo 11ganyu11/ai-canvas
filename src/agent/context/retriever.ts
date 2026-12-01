@@ -76,7 +76,8 @@ export function createKeywordRetriever(options: KeywordRetrieverOptions = {}): E
 
 /** 只要求这一个方法 —— 换任何一家 embeddings 接口都行，测试里塞个假的。 */
 export interface EmbeddingProvider {
-  embed(texts: readonly string[]): Promise<number[][]>;
+  /** 第二个参数是中止信号：用户点「停止」时不该还把这一批跑完。 */
+  embed(texts: readonly string[], signal?: AbortSignal): Promise<number[][]>;
 }
 
 /** 向量相似度在总分里的权重。关键词命中的权重视为 1。 */
@@ -118,7 +119,7 @@ export function createHybridRetriever(options: HybridRetrieverOptions = {}): Ele
 
   return {
     kind: 'hybrid',
-    async search(query, canvas: CanvasStoreApi, limit) {
+    async search(query, canvas: CanvasStoreApi, limit, signal) {
       const elements = canvas.listElements();
       if (elements.length === 0) return [];
       const max = Math.max(0, limit ?? fallbackLimit);
@@ -137,13 +138,15 @@ export function createHybridRetriever(options: HybridRetrieverOptions = {}): Ele
       if (options.embedder !== undefined && top >= 0) {
         try {
           const texts = elements.map((el) => `${textOf(el)} ${el.id}`);
-          const [queryVector, ...vectors] = await options.embedder.embed([query, ...texts]);
+          const [queryVector, ...vectors] = await options.embedder.embed([query, ...texts], signal);
           if (queryVector !== undefined) {
             semantic = new Map(
               elements.map((el, index) => [el.id, cosineSimilarity(queryVector, vectors[index] ?? [])]),
             );
           }
-        } catch {
+        } catch (error) {
+          // 用户喊停不算「向量服务挂了」：这时候要真停，不能拿关键词结果接着跑。
+          if (signal?.aborted === true) throw error;
           // 向量服务挂了不该让「查元素」这件事跟着挂 —— 退回关键词结果。
           semantic = new Map();
         }

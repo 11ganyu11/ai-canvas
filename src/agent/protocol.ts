@@ -478,7 +478,13 @@ export interface ContextBuilder {
 /** 元素检索。P0 是关键词，P1 挑战可换成向量检索 —— 接口不变。 */
 export interface ElementRetriever {
   readonly kind: 'keyword' | 'semantic' | 'hybrid';
-  search(query: string, store: CanvasStoreApi, limit?: number): Promise<ElementDigest[]>;
+  /**
+   * 找元素。
+   *
+   * `signal` 传进来的话，向量那一路要能被打断 —— 一批要等 30 秒，
+   * 用户点了「停止」还得等一整批，体感就是卡住。
+   */
+  search(query: string, store: CanvasStoreApi, limit?: number, signal?: AbortSignal): Promise<ElementDigest[]>;
 }
 
 /* ======================================================== 8. 便捷工具 ==== */

@@ -1,11 +1,15 @@
-# Bug 盘点（HEAD `ff99497`，只读审计，未做任何修复）
+# Bug 盘点（审计基线 `ff99497`；26 条已全部修复，见下方修复记录）
 
 三路审计（画布数据层 / Agent 层 / UI 交互层）+ 真机复现。
 「验证」一栏：**实测** = 我在浏览器里复现过；**代码** = 读代码路径确定；**疑** = 机制成立但没复现。
 
 ---
 
-## 严重（会丢数据 / 坏会话 / 安全）
+> **修复记录（2026-12-01）**：下面 26 条已全部修复。`4675a81` 修严重 1–5；`0803bf5` 修中等 6–18 的大部分；随后又把 `AbortSignal` 一路传进向量检索（`4675a81` 之后的一笔），点「停止」能真的掐断当前这一批。每条都有对应的单元测试，`npm run verify` 1738 → 1742 用例全绿。
+
+
+## 严重
+（会丢数据 / 坏会话 / 安全）
 
 ### 1. 删掉「不是当前打开」的项目，自动保存永久停摆
 - `src/ui/App.tsx:997-1007`（配合 `:714-724` 的 effect，deps 是 `[store, backend, currentProjectId]`）
@@ -74,3 +78,12 @@
 ## 审计认为没问题的部分（摘）
 
 `parseDoc` 的字段/版本/重复 id 校验、`saveDoc` 写前自校验、`projects.ts` 的 key 与迁移、`snap.ts`、`resize.ts`、`conflict.ts`（除撞 id）、`room-snapshot.ts` 的 `adoptSnapshot` 短路与 publisher 防抖、`store` 的 undo/invertPatch/replaceDoc 语义、`deleteElements` 的连线级联、`builder.ts` 五档裁剪、`retriever/embeddings` 的排序与失败回退、`surface/*` 的校验上限、SSE 分片与工具参数累加、App 的快捷键守卫与右键菜单定位。
+
+---
+
+## 已知限制（修复后仍然存在）
+
+- **#6 只验了语义**：`isSubmitEnter` 有单测（`src/ui/enter-key.ts`），但「输入法真的这么派
+  事件」只能在真机上由人确认 —— Chrome / macOS / 微软拼音各有各的派法。
+- **#26 Esc 的行为改了**：两个编辑器现在都是「放弃」。如果你更习惯「Esc = 提交退出」，
+  这属于产品口味，不是 bug，改回去只需要动两处 keydown。
