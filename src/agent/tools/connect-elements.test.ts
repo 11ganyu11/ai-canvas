@@ -198,7 +198,7 @@ describe('connect_elements · 执行', () => {
     expect(line.to).toMatchObject({ kind: 'element', elementId: 's3' });
   });
 
-  it('带上 label 和 routing → 都落到数据里', async () => {
+  it('带上 label 落进数据；模型就算写了 routing 也按直线画', async () => {
     const store = fixtureStore();
     const r = expectOk(
       await call(store, { connections: [conn('s1', 's3', { label: '直接进', routing: 'curve' })] }),
@@ -208,7 +208,8 @@ describe('connect_elements · 执行', () => {
     const line = store.getElement(id);
     if (line?.type !== 'connector') throw new Error('建出来的不是连线');
     expect(line.label).toBe('直接进');
-    expect(line.routing).toBe('curve');
+    // 2026-12-01：新画的线统一直线，routing 参数只为兼容旧调用保留。
+    expect(line.routing).toBe('straight');
   });
 
   it('指定 anchor → 落到端点上', async () => {

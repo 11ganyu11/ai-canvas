@@ -24,7 +24,7 @@
       "z": 1,
       "from": { "kind": "element", "elementId": "s1", "anchor": "bottom" },
       "to": { "kind": "element", "elementId": "s2", "anchor": "top" },
-      "routing": "orthogonal",
+      "routing": "straight",
       "label": "",
       "style": { "stroke": "#64748B", "strokeWidth": 2, "arrowEnd": true, "strokeStyle": "solid" },
       "meta": { "createdAt": "2026-11-15T06:00:00.000Z", "updatedAt": "2026-11-15T06:00:00.000Z", "createdBy": "user:demo" }
@@ -35,7 +35,7 @@
       "z": 2,
       "from": { "kind": "element", "elementId": "s2", "anchor": "bottom" },
       "to": { "kind": "element", "elementId": "s3", "anchor": "top" },
-      "routing": "orthogonal",
+      "routing": "straight",
       "label": "是",
       "style": { "stroke": "#64748B", "strokeWidth": 2, "arrowEnd": true, "strokeStyle": "solid" },
       "meta": { "createdAt": "2026-11-15T06:00:00.000Z", "updatedAt": "2026-11-15T06:00:00.000Z", "createdBy": "user:demo" }

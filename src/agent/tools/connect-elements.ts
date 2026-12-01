@@ -328,7 +328,9 @@ function rebuild(args: ConnectElementsArgs): CreateElementSpec[] {
       to: { id: c.to.id, anchor: c.to.anchor ?? 'auto' },
     };
     if (c.label !== undefined) spec.label = c.label;
-    if (c.routing !== undefined) spec.routing = c.routing;
+    // 2026-12-01：新画的线一律走直线。routing 仍然接受（模型偶尔会带），
+    // 但不再落到数据里 —— 否则模型写一次 orthogonal，用户就得到一条折线。
+    spec.routing = 'straight';
     spec.style = arrowStyleOf(normalizeArrowMode(c.arrow));
     return spec;
   });
@@ -373,7 +375,7 @@ const parameters: JsonSchema = {
     connections: {
       type: 'array',
       description:
-        '要连的线。每一条写 { from, to, label?, routing?, arrow? }，from / to 是 { id, anchor? }。' +
+        '要连的线。每一条写 { from, to, label?, arrow? }，from / to 是 { id, anchor? }。' +
         'arrow 默认 end（单箭头）：流程图、有先后的流程必须用箭头；' +
         '组织结构图、分类归属、思维导图分支这种「只是有关联、没有方向」的写 none。' +
         'from 和 to 都必须是画布上已经存在的元素 id（不是 ref，也不是你自己想出来的 id）。',
@@ -415,7 +417,9 @@ const parameters: JsonSchema = {
           },
           routing: {
             type: 'string',
-            description: '走线方式。straight 直线 / orthogonal 直角折线（流程图默认）/ curve 曲线 / elbow 圆角折线（思维导图、组织结构图用这个）。省略 = orthogonal。',
+            description:
+              '走线方式。现在新画的线一律是直线（straight），这个参数只为兼容旧调用保留：' +
+              '写了也会被忽略，不会再画出折线。',
             enum: [...ROUTINGS],
           },
           arrow: {
