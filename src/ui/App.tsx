@@ -9,7 +9,6 @@ import { duplicateSpecs, reorderZ, zSpecs } from '../canvas/element-ops';
 import { recenterAnchors } from '../canvas/tidy';
 import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/viewport';
 import { findFreeSpot } from '../canvas/placement';
-import { edgeAnchors } from '../canvas/connector-path';
 import { clearDoc, type DocBackend } from '../canvas/persistence';
 import {
   docKeyFor,
@@ -471,20 +470,10 @@ export function App({
       setConnectFrom(null);
       return;
     }
-    // 不写 anchor 的话端点会落在盒子正中间 —— 线有半截埋在框里，
-    // 还得从中间那张图上穿过去。让两端各自朝着对方那条边出去。
-    const anchors = edgeAnchors(source, target);
+    // 不写 anchor：进出哪条边是渲染时按几何现算的（见 CONTRACT v2.54），
+    // 写死一个反而会让这条线和 AI 连的线在数据上长得不一样。
     try {
-      store.createElements(
-        [
-          {
-            type: 'connector',
-            from: { id: intent.from, anchor: anchors.from },
-            to: { id: intent.to, anchor: anchors.to },
-          },
-        ],
-        'user',
-      );
+      store.createElements([{ type: 'connector', from: { id: intent.from }, to: { id: intent.to } }], 'user');
     } catch (error) {
       // 画布自己会挡非法连线（两个元素不存在、连到连线上）。
       // 走到这里说明是数据层拒绝的，不该让界面炸 —— 记一笔，把起点放掉。

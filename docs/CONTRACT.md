@@ -1815,6 +1815,12 @@ if (keywords.length > 0 && keywordHits === 0) return 0;
 
 374. **参数字段保留、语义作废**：`connect_elements` 仍然接受 `routing`（旧调用、旧测试、别的模型的肌肉记忆都还在写），但执行时一律落 `straight`。删字段会让旧 prompt 直接报错，那比忽略它更伤。
 
-375. **改默认值只改「新建」，不动老数据**：已有文档里的 `routing` 原样保留。把别人的老图悄悄改形，比默认值难看糟糕得多。
+375. **老数据也在加载时改直**（同日追加）：既然画布已经没有折线入口，留着老值只会让「AI 画的线」和「手动画的线」长得不一样 —— 而这正是用户报的问题。`normalizeDoc` 里把 `routing !== 'straight'` 的连线统一改成 `straight`，只动 `routing`、不动几何（端点本来就在边上，变直不会把线穿回框里）。导入、同步、老项目打开都走同一条路。
 
 376. **文案三处要一起改**：技能提示（`skills.ts`）、工具 description、Mock 样例。任何一处还写着「流程图用直角折线」，模型就会照着画 —— 参数被忽略后它还会困惑「为什么画出来是直的」。本轮同步改了 flowchart / mindmap / org / er 四份技能里提到折线的句子。测试：`connect-elements.test.ts` 的「带上 label 和 routing」改成断言 `routing === 'straight'`。全量 **1786 passed / 80 files**。
+
+377. **AI 建的线和手动画的线必须是同一份数据**：`connect_elements` 不再写 `routing`（留给 store 默认）、默认箭头（`end`）也不写 `style`，端点的 `anchor` 不再由创建方猜（App 手动连也不写 `anchor` 了）—— 进出边是渲染时按几何现算的。回归测试 `connect-elements.test.ts` 里有一条「AI 连的线和手动画的线，存下来的形状一模一样」：两边去掉 id 之后 deep-equal。
+
+378. **同一个东西有两种样子，用户就会问「为什么不一样」**：这条不只是审美。用户看不到 `routing`，只看到「AI 画的拐弯、我画的直」—— 数据形状的分叉最终都会变成界面上的不一致。要么两边都写，要么两边都不写。
+
+379. 测试：`store.test.ts` 新增「orthogonal / elbow / curve 打开就变 straight」与「已经是直线的一个字段都不动」；`connect-elements.test.ts` 新增形状对齐用例。全量 **1789 passed / 80 files**。

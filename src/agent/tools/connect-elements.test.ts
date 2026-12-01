@@ -212,6 +212,26 @@ describe('connect_elements · 执行', () => {
     expect(line.routing).toBe('straight');
   });
 
+  it('AI 连的线和手动画的线，存下来的形状一模一样', async () => {
+    const mine = fixtureStore();
+    const r = expectOk(await call(mine, { connections: [conn('s1', 's3')] }));
+    const byTool = mine.getElement((r.data as { created: Array<{ id: string }> }).created[0]!.id);
+
+    // 手动路径：App 里就是拿两端 id 直接调 createElements，不写 label / routing / style。
+    mine.createElements([{ type: 'connector', from: { id: 's1' }, to: { id: 's3' } }], 'user');
+    const byHand = mine.listElements().filter((el) => el.type === 'connector').at(-1);
+
+    const shape = (el: typeof byTool): Record<string, unknown> | undefined => {
+      if (el === undefined) return undefined;
+      // id 与两个端点的 id 必然不同，其余字段必须一致。
+      const { id: _id, ...rest } = el as unknown as Record<string, unknown> & { id: string };
+      const strip = (end: unknown): unknown =>
+        typeof end === 'object' && end !== null ? { ...(end as Record<string, unknown>), id: undefined } : end;
+      return { ...rest, from: strip(rest['from']), to: strip(rest['to']), z: 0, meta: undefined };
+    };
+    expect(shape(byTool)).toEqual(shape(byHand));
+  });
+
   it('指定 anchor → 落到端点上', async () => {
     const store = fixtureStore();
     const r = expectOk(

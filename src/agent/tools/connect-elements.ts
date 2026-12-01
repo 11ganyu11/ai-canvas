@@ -328,10 +328,11 @@ function rebuild(args: ConnectElementsArgs): CreateElementSpec[] {
       to: { id: c.to.id, anchor: c.to.anchor ?? 'auto' },
     };
     if (c.label !== undefined) spec.label = c.label;
-    // 2026-12-01：新画的线一律走直线。routing 仍然接受（模型偶尔会带），
-    // 但不再落到数据里 —— 否则模型写一次 orthogonal，用户就得到一条折线。
-    spec.routing = 'straight';
-    spec.style = arrowStyleOf(normalizeArrowMode(c.arrow));
+    // 2026-12-01：AI 画的线要和手动画的一模一样 —— 不写 routing（store 默认 straight，
+    // 归一化也兜底成 straight），默认箭头也不写 style（渲染层缺省就是单箭头）。
+    // 这样两条路径产出的数据形状一致，同一张图上不会有「看得出来的两种线」。
+    const mode = normalizeArrowMode(c.arrow);
+    if (mode !== 'end') spec.style = arrowStyleOf(mode);
     return spec;
   });
 }

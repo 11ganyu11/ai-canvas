@@ -73,6 +73,41 @@ const shapeSpec = (x: number, y: number, extra: Partial<CreateElementSpec> = {})
 
 /* ============================================================ 创建元素 ==== */
 
+const AT_STAMP = '2026-01-01T00:00:00.000Z';
+
+function plainLine(id: string, routing: ConnectorElement['routing']): ConnectorElement {
+  return {
+    id,
+    type: 'connector',
+    z: 1,
+    from: { kind: 'point', x: 0, y: 0 },
+    to: { kind: 'point', x: 100, y: 100 },
+    routing,
+    label: '',
+    style: {},
+    meta: { createdAt: AT_STAMP, updatedAt: AT_STAMP },
+  };
+}
+
+describe('normalizeDoc · 老文档里的折线一律改直', () => {
+  it('orthogonal / elbow / curve 打开就变 straight', () => {
+    const store = createCanvasStore({
+      doc: {
+        ...createEmptyDoc(),
+        elements: [plainLine('c-1', 'orthogonal'), plainLine('c-2', 'elbow'), plainLine('c-3', 'curve')],
+      },
+    });
+    const routings = store.listElements().map((el) => (el.type === 'connector' ? el.routing : null));
+    expect(routings).toEqual(['straight', 'straight', 'straight']);
+  });
+
+  it('已经是直线的连线一个字段都不动', () => {
+    const original = plainLine('c-1', 'straight');
+    const store = createCanvasStore({ doc: { ...createEmptyDoc(), elements: [original] } });
+    expect(store.getElement('c-1')).toEqual(original);
+  });
+});
+
 describe('createElements', () => {
   it('创建一个矩形并返回可撤销的 add patch', () => {
     const store = createCanvasStore();
