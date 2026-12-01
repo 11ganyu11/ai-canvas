@@ -41,6 +41,8 @@ import {
   type ShapeKind,
   type UpdateElementSpec,
 } from '../types/canvas';
+import { targetGone } from './element-presence';
+import { canDrag, canResize, doubleClickEdits } from './interaction';
 import { creationFor, specAt, type ToolMode } from './tool-mode';
 import { useCanvasState } from './useCanvasState';
 
@@ -188,9 +190,8 @@ const LINE_DRAG_THRESHOLD = 4;
  * 或者事件是程序造出来的）。捕获失败顶多是拖出画布时收不到事件，
  * 不该让整个按下处理中断 —— 那一断用户会觉得「点了没反应」。
  */
-/** 鼠标中键。`event.button` 的编号：0 左键、1 中键、2 右键。 */
+/** 鼠标中键。左键 / 右键的判据在 `./interaction`。 */
 const MIDDLE_BUTTON = 1;
-const LEFT_BUTTON = 0;
 
 function capture(node: Element, pointerId: number): void {
   try {
@@ -331,8 +332,9 @@ export function CanvasView({
   // 编辑态必须收掉。它不挂在任何元素上，看不见也点不到 —— 留着的话
   // 画布上的点击全被那个 textarea 吃掉，看起来就是「画布卡死了」。
   useEffect(() => {
-    if (editing !== null && store.getElement(editing) === undefined) setEditing(null);
-    if (labelEdit !== null && store.getElement(labelEdit.id) === undefined) setLabelEdit(null);
+    const alive = (id: ElementId): boolean => store.getElement(id) !== undefined;
+    if (targetGone(editing, alive)) setEditing(null);
+    if (targetGone(labelEdit?.id ?? null, alive)) setLabelEdit(null);
   }, [doc, editing, labelEdit, store]);
 
   // 文字装不下就把框放高。
@@ -468,7 +470,7 @@ export function CanvasView({
     if (mode !== 'select') return;
     selectElement(event, connector.id);
     // 右键是菜单、中键是平移 —— 都不该顺手改线头。
-    if (event.button !== LEFT_BUTTON) return;
+    if (!canDrag(event.button)) return;
     // 有一头是固定坐标：那一头没有 anchor 可写，拖了也没处落账。
     if (connector.from.kind !== 'element' || connector.to.kind !== 'element') return;
     // 端点元素被删了时 `assignEndpoints` 会跳过这一条，也就没有「原来的边」可退。
@@ -493,7 +495,7 @@ export function CanvasView({
     // 中键在元素上按下要平移（这里【不能 stopPropagation】，让它冒到容器上由
     // beginPan 接住）；右键是开菜单 —— 右键按下也进拖动的话，手抖 1px 就把
     // 元素挪进撤销栈，菜单还没弹出来画布已经变了。
-    if (event.button !== LEFT_BUTTON) return;
+    if (!canDrag(event.button)) return;
     // 连线模式下，点元素是「选端点」而不是「拖动它」。
     // 交给 App 去判断这一下是选起点、还是和上一个起点连起来。
     if (mode === 'connect') {
@@ -713,7 +715,7 @@ export function CanvasView({
   ): void {
     // 只有左键是改大小：中键按在手柄上应该是平移画布，
     // 右键应该是开菜单 —— 钻进改大小之后两种操作都没了。
-    if (event.button !== LEFT_BUTTON) return;
+    if (!canResize(event.button)) return;
     // 不拦住的话这一下会冒到容器上，被当成「拖空白框选」。
     event.stopPropagation();
     capture(event.currentTarget, event.pointerId);
@@ -1268,7 +1270,7 @@ export function CanvasView({
                 event.stopPropagation();
                 // 非选择模式下双击是「再放一个」，不该顺手进编辑态 ——
                 // 进去之后画布上所有点击都被那个 textarea 吃掉，像卡死。
-                if (mode !== 'select') return;
+                if (!doubleClickEdits(mode)) return;
                 editOriginal.current = el.text;
                 setEditing(el.id);
               }}

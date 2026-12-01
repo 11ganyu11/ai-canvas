@@ -9,6 +9,7 @@ import { describePatch, type AgentEvent, type ContextBuilder, type ApprovalDecis
 import { createAgentSession, type AgentSession } from '../agent/session';
 import { createDefaultToolRegistry } from '../agent/tools/index';
 import { isConnector, type CanvasStoreApi } from '../types/canvas';
+import { acceptsResponse } from './interaction';
 import { ModelSettings } from './ModelSettings';
 import { RefreshIcon, SendIcon } from './icons';
 import { describeExecutionMode, loadExecutionMode, saveExecutionMode } from './execution-mode';
@@ -376,7 +377,7 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
     if (pending === null) return;
     // 旧卡片残留时点它会再起一条 pump，两条循环各自 setBusy(false)，
     // 前一条还在跑，界面已经显示「可以输入了」。
-    if (busy) return;
+    if (!acceptsResponse(busy)) return;
     setPending(null);
     setApprovalDraft(null);
     setApprovalError(null);

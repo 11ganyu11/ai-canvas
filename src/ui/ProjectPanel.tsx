@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildThumbnail, type Thumbnail } from '../canvas/thumbnail';
 import { readProject, sortForDisplay, type ProjectMeta } from '../canvas/projects';
 import type { DocBackend } from '../canvas/persistence';
+import { createDeferredSelect } from './deferred-select';
 
 interface ProjectPanelProps {
   backend: DocBackend;
@@ -42,7 +43,10 @@ export function ProjectPanel({
    * 单击是「切过去」，双击是「改名」。浏览器在双击之前**总会先派两次 click**，
    * 所以单击得压一小会儿再执行：压住的这段时间里来了第二次，就当成双击。
    */
-  const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 单击选中要让位给双击改名：攒 220ms 再选，双击一到就取消（见 ./deferred-select）。
+  const selectRef = useRef(onSelect);
+  selectRef.current = onSelect;
+  const deferred = useMemo(() => createDeferredSelect((id) => selectRef.current(id)), []);
   const inputRef = useRef<HTMLInputElement | null>(null);
   // 只在面板展开时算缩略图：收起状态下没人看，读十几个文档纯属浪费。
   const visible = open;
@@ -70,26 +74,10 @@ export function ProjectPanel({
 
   const ordered = sortForDisplay(projects);
 
-  useEffect(() => () => {
-    if (clickTimer.current !== null) clearTimeout(clickTimer.current);
-  }, []);
-
-  function cancelPendingSelect(): void {
-    if (clickTimer.current === null) return;
-    clearTimeout(clickTimer.current);
-    clickTimer.current = null;
-  }
-
-  function selectLater(id: string): void {
-    cancelPendingSelect();
-    clickTimer.current = setTimeout(() => {
-      clickTimer.current = null;
-      onSelect(id);
-    }, 220);
-  }
+  useEffect(() => () => deferred.dispose(), [deferred]);
 
   function beginRename(meta: ProjectMeta): void {
-    cancelPendingSelect();
+    deferred.cancel();
     setConfirmId(null);
     setEditingId(meta.id);
     setDraft(meta.name);
@@ -126,7 +114,7 @@ export function ProjectPanel({
                   <button
                     type="button"
                     className="proj-main"
-                    onClick={() => selectLater(meta.id)}
+                    onClick={() => deferred.later(meta.id)}
                     onDoubleClick={() => beginRename(meta)}
                     title={`${meta.name} · ${meta.elementCount} 个元素`}
                     aria-current={active ? 'true' : undefined}

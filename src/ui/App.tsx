@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { createCanvasStore } from '../canvas/store';
 import { analyzeCanvas } from '../agent/analysis';
+import { deleteSelected as deleteSelectedFrom } from '../canvas/delete-selected';
 import { buildHealthNotice, loadDismissedSignature, saveDismissedSignature } from './health-notice';
 import { actorIdFor, loadActorName, saveActorName } from './identity';
 import { buildMenu, clampMenuPosition, selectionAfterContextMenu, type MenuItem } from './context-menu';
@@ -450,14 +451,7 @@ export function App({
    * 用户按了 Delete 什么都没发生，只会以为键盘坏了。
    */
   function deleteSelected(): void {
-    const selected = store.getSelection();
-    if (selected.length === 0) return;
-    const alive = selected.filter((id) => store.getElement(id) !== undefined);
-    if (alive.length === 0) {
-      store.setSelection([]);
-      return;
-    }
-    store.deleteElements(alive, 'user');
+    deleteSelectedFrom(store);
   }
 
   function connectPick(id: ElementId): void {

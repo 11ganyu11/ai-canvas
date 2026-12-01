@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCanvasStore } from '../canvas/store';
-import { importJson } from './file-ops';
+import { importJson, pickJsonFile } from './file-ops';
 import type { CanvasDoc, CanvasElement } from '../types/canvas';
 
 /**
@@ -116,5 +116,59 @@ describe('importJson · 导入一份画布', () => {
     const last = log[log.length - 1];
     expect(last?.summary).toContain('导入');
     expect(last?.summary).toContain('别人的画布');
+  });
+});
+describe('pickJsonFile · 点了取消也不能把 await 挂死', () => {
+  /** 假 input：只实现 pickJsonFile 用到的那几样，够验「取消之后 settle 且摘掉节点」。 */
+  function fakeHost() {
+    const listeners = new Map<string, () => void>();
+    const removed: string[] = [];
+    const input = {
+      type: '',
+      accept: '',
+      style: { display: '' },
+      files: [] as unknown as FileList,
+      onchange: null as null | (() => void),
+      addEventListener(name: string, fn: () => void): void {
+        listeners.set(name, fn);
+      },
+      remove(): void {
+        removed.push('removed');
+      },
+      click(): void {
+        // 真的对话框在这里弹出来；假的只需要「点了」这件事不炸。
+      },
+    };
+    const appended: unknown[] = [];
+    return {
+      host: {
+        createElement: () => input as unknown as HTMLInputElement,
+        body: { appendChild: (node: HTMLInputElement) => appended.push(node) },
+      },
+      fireCancel: () => listeners.get('cancel')?.(),
+      appended,
+      removed,
+    };
+  }
+
+  it('取消时 resolve(null)，并且把 input 从 body 上摘掉', async () => {
+    const fake = fakeHost();
+    const pending = pickJsonFile(fake.host);
+    expect(fake.appended).toHaveLength(1);
+
+    fake.fireCancel();
+
+    await expect(pending).resolves.toBeNull();
+    expect(fake.removed).toEqual(['removed']);
+  });
+
+  it('没选文件就关掉对话框（change 但 files 是空）也 resolve(null)', async () => {
+    const fake = fakeHost();
+    const pending = pickJsonFile(fake.host);
+    const input = fake.appended[0] as unknown as { onchange: () => void };
+    input.onchange();
+
+    await expect(pending).resolves.toBeNull();
+    expect(fake.removed).toEqual(['removed']);
   });
 });

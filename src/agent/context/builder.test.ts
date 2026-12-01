@@ -623,3 +623,31 @@ describe('ContextBuilder · 体检结论', () => {
     });
   });
 });
+
+describe('tree · 嵌套的框要挂到最里面那个容器上', () => {
+  it('大框包小框包方块：方块跟着最小的那个走', () => {
+    // 曾经按「先遇到谁就认谁」挂，方块会挂到最外面那个大框上，
+    // 树的层级跟眼睛看到的差一层，模型就会把该放进小框的改动放到大框上。
+    const big = shapeEl('big', 1, 0, 0, '外框', 600, 400);
+    const mid = shapeEl('mid', 2, 100, 80, '内框', 300, 200);
+    const leaf = shapeEl('leaf', 3, 150, 120, '方块', 120, 60);
+    const store = storeWith([big, mid, leaf]);
+
+    const b = createContextBuilder().build({ store });
+
+    expect(b.tree.roots.map((r) => r.element.id)).toEqual(['big']);
+    const midNode = b.tree.roots[0]!.children.find((c) => c.element.id === 'mid')!;
+    expect(midNode.children.map((c) => c.element.id)).toEqual(['leaf']);
+  });
+
+  it('一样大的两个框不互为父子 —— 否则树会绕成环', () => {
+    const a = shapeEl('a', 1, 0, 0, '甲', 200, 100);
+    const b = shapeEl('b', 2, 0, 0, '乙', 200, 100);
+    const store = storeWith([a, b]);
+
+    const built = createContextBuilder().build({ store });
+
+    expect(built.tree.hasCycle).toBe(false);
+    expect(built.tree.roots.map((r) => r.element.id).sort()).toEqual(['a', 'b']);
+  });
+});

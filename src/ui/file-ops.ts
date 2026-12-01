@@ -74,13 +74,24 @@ export async function exportPng(doc: CanvasDoc): Promise<void> {
 }
 
 /** 读一个本地 JSON 文件，返回文本。用户取消时 resolve(null)。 */
-export function pickJsonFile(): Promise<string | null> {
+/**
+ * 系统文件对话框。
+ *
+ * `host` 只是为了能测：node 里没有 document，而「点取消之后 promise 会不会
+ * 永远挂着」这类问题恰恰只能靠假 document 验（真机上人的手是**不确定**的）。
+ */
+export interface FileDialogHost {
+  createElement(tag: 'input'): HTMLInputElement;
+  body: { appendChild(node: HTMLInputElement): void };
+}
+
+export function pickJsonFile(host: FileDialogHost = document as unknown as FileDialogHost): Promise<string | null> {
   return new Promise((resolve) => {
-    const input = document.createElement('input');
+    const input = host.createElement('input');
     input.type = 'file';
     input.accept = 'application/json,.json';
     input.style.display = 'none';
-    document.body.appendChild(input);
+    host.body.appendChild(input);
     const cleanup = (): void => input.remove();
     // 用户在系统对话框里点「取消」时不会触发 change，只会派一个 cancel
     // （Chrome/Edge 支持）。不接这个事件的话，input 节点会一直挂在 body 上，

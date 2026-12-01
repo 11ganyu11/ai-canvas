@@ -24,6 +24,7 @@
  * 新进来的人先 `GET snapshot` 拿整张图，再靠 `?since=` 接后续的增量。
  */
 import { createServer } from 'node:http';
+import { parseSnapshot } from './snapshot-parse.mjs';
 import { createSnapshotStore } from './snapshot-store.mjs';
 
 const PORT = Number.parseInt(process.env.SYNC_PORT ?? '5175', 10);
@@ -125,10 +126,8 @@ const server = createServer(async (req, res) => {
         return;
       }
       // 快照是别处写进来的字节，坏掉不该把整个中继打挂（JSON.parse 会抛）。
-      let parsed;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
+      const parsed = parseSnapshot(raw);
+      if (parsed === null) {
         send(res, 500, { error: '这份快照不是合法 JSON，可能写了一半' });
         return;
       }

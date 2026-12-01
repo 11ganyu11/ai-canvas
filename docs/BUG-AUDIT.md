@@ -5,7 +5,7 @@
 
 ---
 
-> **修复记录（2026-12-01）**：下面 26 条已全部修复。`4675a81` 修严重 1–5；`0803bf5` 修中等 6–18 的大部分；随后又把 `AbortSignal` 一路传进向量检索（`4675a81` 之后的一笔），点「停止」能真的掐断当前这一批。每条都有对应的单元测试，`npm run verify` 1738 → 1742 用例全绿。
+> **修复记录（2026-12-01）**：下面 26 条已全部修复。`4675a81` 修严重 1–5；`0803bf5` 修中等 6–18 的大部分；随后又把 `AbortSignal` 一路传进向量检索（`4675a81` 之后的一笔），点「停止」能真的掐断当前这一批。每条都有对应的单元测试，`npm run verify` 1738 → 1786 用例全绿。
 
 
 ## 严重
@@ -87,3 +87,34 @@
   事件」只能在真机上由人确认 —— Chrome / macOS / 微软拼音各有各的派法。
 - **#26 Esc 的行为改了**：两个编辑器现在都是「放弃」。如果你更习惯「Esc = 提交退出」，
   这属于产品口味，不是 bug，改回去只需要动两处 keydown。
+
+---
+
+## 回归测试对照（每条 bug 落在哪个文件的哪个用例上）
+
+| # | 测试文件 | 用例要点 |
+|---|---|---|
+| 1 | `src/ui/doc-autosave.test.ts` | 换项目只换 key、删非当前项目后仍继续落盘 |
+| 2 | `src/agent/runtime/openai.test.ts` | 缺回执的 tool_call 补 ABORTED 并按 order 重排 |
+| 3 | `src/canvas/text-fit.test.ts` | 屏幕高度除回 zoom 才是世界高度 |
+| 4 | `src/canvas/store.test.ts` | 两个 store 的首个元素 id 不同 |
+| 5 / 12 | `src/canvas/export.test.ts` | 属性转义、连线样式、自由端点、便签颜色 |
+| 6 | `src/ui/enter-key.test.ts` | `isComposing` / `keyCode 229` 时不算提交 |
+| 7 | `src/ui/interaction.test.ts` | 右键、中键都不算拖动 |
+| 8 | `src/canvas/store.test.ts` | 重做产生的 patch id 与原来不同，且进日志 |
+| 9 | `src/canvas/tidy.test.ts` | 高的元素不会让下一层压上来 |
+| 10 | `src/ui/interaction.test.ts` | 只有 select 模式双击进编辑 |
+| 11 | `src/canvas/delete-selected.test.ts` | 选区混着死 id 也删得掉活的 |
+| 13 | `src/ui/element-presence.test.ts` + `src/ui/interaction.test.ts` | 忙时不接第二次响应 |
+| 14 | `src/canvas/http-sync.test.ts` | seq 归零后从头拉，消息不丢 |
+| 15 / 16 | `src/ui/element-presence.test.ts` | `targetGone` 判断是否要收手 |
+| 17 | `src/agent/context/embeddings.test.ts` + `hybrid-retriever.test.ts` | 中止后不再发下一批、不退回关键词 |
+| 18 | `src/ui/deferred-select.test.ts` | 双击取消攒着的单击、卸载不再触发 |
+| 19 | `src/agent/session.test.ts` | 上限 2 时只调两次模型 |
+| 20 | `src/agent/session.test.ts` | 被顶掉的那一轮记录标成 aborted 且有结束时间 |
+| 21 | `src/agent/context/builder.test.ts` | 嵌套时挂到最小的容器；一样大不互为父子 |
+| 22 | `src/ui/interaction.test.ts` | 改大小只认左键 |
+| 23 | `src/ui/file-ops.test.ts` | 对话框取消也 resolve(null) 并摘掉节点 |
+| 24 | `src/canvas/store.test.ts` | `setDocTitle` 落盘、去空格、不进撤销栈 |
+| 25 | `src/canvas/snapshot-parse.test.ts` | 坏 JSON / 非对象快照返回 null |
+| 26 | —— | 只能真机验（Esc 复原文本），已实测 |

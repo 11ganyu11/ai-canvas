@@ -1386,3 +1386,56 @@ describe('元素 id · 两台机器各画各的，不能在协作时撞号', () 
     expect(id).toMatch(/^s-[a-z0-9]{4}-1$/u);
   });
 });
+
+describe('setDocTitle · 改名要跟着落盘，但不该进撤销栈', () => {
+  it('改标题会写进文档', () => {
+    const store = createCanvasStore();
+    store.setDocTitle('登录流程图');
+    expect(store.getDoc().title).toBe('登录流程图');
+  });
+
+  it('前后空格去掉；空名字不动文档', () => {
+    const store = createCanvasStore();
+    const before = store.getDoc().title;
+    store.setDocTitle('   ');
+    expect(store.getDoc().title).toBe(before);
+    store.setDocTitle('  草稿  ');
+    expect(store.getDoc().title).toBe('草稿');
+  });
+
+  it('改成一样的名字不写 —— 否则每次点开设置都多一次落盘', () => {
+    const store = createCanvasStore();
+    store.setDocTitle('一样');
+    const stamp = store.getDoc().updatedAt;
+    store.setDocTitle('一样');
+    expect(store.getDoc().updatedAt).toBe(stamp);
+  });
+
+  it('不进撤销栈：改名之后撤销按钮不该亮起来', () => {
+    const store = createCanvasStore();
+    expect(store.getHistory()).toHaveLength(0);
+    store.setDocTitle('换个名字');
+    expect(store.getHistory()).toHaveLength(0);
+    expect(store.undo()).toBeNull();
+  });
+});
+
+describe('redo · 重做出来的补丁要换一个新 id', () => {
+  it('不然另一台机器会把它当成「已经见过的改动」直接丢掉', () => {
+    const store = createCanvasStore();
+    const original = store.createElements([shapeSpec(10, 10, { text: '甲' })]);
+    expect(store.undo()).not.toBeNull();
+    const again = store.redo();
+    expect(again).not.toBeNull();
+    expect(again!.id).not.toBe(original.id);
+    expect(store.listElements()).toHaveLength(1);
+  });
+
+  it('重做之后日志里是新的那一条', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(10, 10, { text: '甲' })]);
+    store.undo();
+    const again = store.redo();
+    expect(store.getLog().map((patch) => patch.id)).toContain(again!.id);
+  });
+});

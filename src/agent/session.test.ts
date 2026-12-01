@@ -933,3 +933,38 @@ describe('计划 · 先说要怎么做，再动手', () => {
     expect(store.getHistory()).toHaveLength(0);
   });
 });
+
+describe('被新消息顶掉的那一轮 · 记录不能永远停在 running', () => {
+  it('挂起等确认时来了新指令：旧记录标成 aborted，并且有结束时间', async () => {
+    const { session } = harness({
+      mode: 'plan_then_execute',
+      rules: [wipeRule()],
+      tools: (r) => r.register(makeWipeTool()),
+    });
+
+    const first = await collect(session, '清空画布');
+    expect(first.some((e) => e.type === 'pending_approval')).toBe(true);
+    const record = session.getHistory()[0]!;
+    expect(record.status).toBe('running');
+
+    // 用户没点确认，直接又说了一句话 —— 旧的那一轮被顶掉。
+    await collect(session, '算了我先不改了');
+
+    expect(record.status).toBe('aborted');
+    expect(typeof record.finishedAt).toBe('string');
+  });
+});
+
+describe('步数上限 · 用完最后一步就收尾，不再白跑一次模型', () => {
+  it('上限 2、三个调用：只调两次模型，第二次之后直接收尾', async () => {
+    // 曾经是「先减一再跑」：第 3 次还会去问一次模型，拿到调用之后才发现
+    // 预算空了，结果是白白多烧一次 token 再报 max_steps。
+    const { session } = harness({ rules: [threeCallRule()], maxToolSteps: 2 });
+
+    const events = await collect(session, '三连');
+    const modelTurns = events.filter((e) => e.type === 'message').length;
+
+    expect(modelTurns).toBe(2);
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'max_steps' });
+  });
+});

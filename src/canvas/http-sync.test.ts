@@ -131,3 +131,31 @@ describe('从地址栏读同步配置', () => {
     expect(syncUrlFromSearch('?sync=http://10.0.0.2:6000')).toBe('http://10.0.0.2:6000');
   });
 });
+describe('中继重启 · seq 归零之后要能重新拉', () => {
+  it('看到比自己还小的 seq 就从头拉一遍，不会永远空转', async () => {
+    // 第一版中继：房间里已经堆到 seq=5，客户端拉到 5 之后就没再动。
+    let seq = 5;
+    let reset = false;
+    const messages: SyncMessage[] = [];
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const since = Number(new URL(String(input)).searchParams.get('since') ?? '0');
+      if (!reset) return new Response(JSON.stringify({ seq, messages: [] }), { status: 200 });
+      // 重启之后：seq 从头数，房间里还有一条 seq=1 的改动。
+      return new Response(JSON.stringify({ seq: 1, messages: messages.filter((m) => m.seq > since) }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const store = createCanvasStore();
+    const sync = createHttpSync({ store, baseUrl: 'http://x', room: 'r', tabId: 'me', fetchImpl, intervalMs: 10_000 });
+
+    await sync.poll();
+    expect(store.listElements()).toHaveLength(0);
+
+    reset = true;
+    messages.push({ seq: 1, from: 'other', patch: patchOf('after-restart') });
+    await sync.poll();
+
+    expect(store.listElements()).toHaveLength(1);
+    expect(store.getLog().map((p) => p.id)).toContain('after-restart');
+    sync.close();
+  });
+});
