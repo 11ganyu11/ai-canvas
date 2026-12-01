@@ -82,6 +82,13 @@ export function pickJsonFile(): Promise<string | null> {
     input.style.display = 'none';
     document.body.appendChild(input);
     const cleanup = (): void => input.remove();
+    // 用户在系统对话框里点「取消」时不会触发 change，只会派一个 cancel
+    // （Chrome/Edge 支持）。不接这个事件的话，input 节点会一直挂在 body 上，
+    // 那个 promise 也永远不 settle —— 调用方的 await 就卡在那里。
+    input.addEventListener('cancel', () => {
+      cleanup();
+      resolve(null);
+    });
     input.onchange = () => {
       const file = input.files?.[0];
       if (file === undefined) {

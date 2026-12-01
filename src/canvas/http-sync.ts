@@ -77,6 +77,14 @@ export function createHttpSync(options: HttpSyncOptions): HttpSync {
       if (!response.ok) throw new Error(`中继返回 ${response.status}`);
       const body = (await response.json()) as { seq?: number; messages?: SyncMessage[] };
       online();
+      // 中继重启、房间被 TTL 清掉之后 seq 会从头数。客户端这边的 since 只增不减，
+      // 从此每次都问「since=40 之后有什么」——永远没有。看到比自己还小的 seq，
+      // 就认定对面重置过，从头再拉一遍。
+      if (typeof body.seq === 'number' && body.seq < since) {
+        since = 0;
+        seen.clear();
+        return pull();
+      }
       for (const message of body.messages ?? []) {
         if (message.seq > since) since = message.seq;
         if (message.from === tabId) continue;

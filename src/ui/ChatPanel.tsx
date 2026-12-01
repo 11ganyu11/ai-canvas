@@ -25,6 +25,7 @@ import { parseSurface } from '../agent/surface/validate';
 import type { Surface, SurfaceAction } from '../agent/surface/catalog';
 import { RENDER_SURFACE_TOOL_NAME } from '../agent/tools/render-surface';
 import { SurfaceView } from './SurfaceView';
+import { isSubmitEnter } from './enter-key';
 import { runCanvasAction } from './surface-action';
 import {
   createSwitchableRuntime,
@@ -373,6 +374,9 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
 
   function respond(decision: ApprovalDecision): void {
     if (pending === null) return;
+    // 旧卡片残留时点它会再起一条 pump，两条循环各自 setBusy(false)，
+    // 前一条还在跑，界面已经显示「可以输入了」。
+    if (busy) return;
     setPending(null);
     setApprovalDraft(null);
     setApprovalError(null);
@@ -836,10 +840,14 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
           rows={2}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
-              event.preventDefault();
-              send();
-            }
+            if (!isSubmitEnter({
+              key: event.key,
+              shiftKey: event.shiftKey,
+              isComposing: event.nativeEvent.isComposing,
+              keyCode: event.keyCode,
+            })) return;
+            event.preventDefault();
+            send();
           }}
         />
         <button type="button" onClick={send} disabled={busy || input.trim() === ''}>

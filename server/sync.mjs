@@ -40,6 +40,9 @@ const snapshots = createSnapshotStore();
 const rooms = new Map();
 
 function roomOf(name) {
+  // 顺手清一遍过期的房间。只在 /health 里清的话，一个没人访问的中继
+  // 会一直攒着旧房间。
+  prune();
   let room = rooms.get(name);
   if (room === undefined) {
     room = { seq: 0, messages: [], touched: Date.now() };
@@ -121,7 +124,15 @@ const server = createServer(async (req, res) => {
         res.end();
         return;
       }
-      send(res, 200, JSON.parse(raw));
+      // 快照是别处写进来的字节，坏掉不该把整个中继打挂（JSON.parse 会抛）。
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        send(res, 500, { error: '这份快照不是合法 JSON，可能写了一半' });
+        return;
+      }
+      send(res, 200, parsed);
       return;
     }
 

@@ -715,6 +715,11 @@ export interface CanvasStoreApi {
    */
   replaceDoc(doc: CanvasDoc, log?: readonly CanvasPatch[]): void;
   /**
+   * 只改标题。进文档、落盘、触发重渲染，但**不进撤销栈、不记日志** ——
+   * 改项目名不该变成一步可以撤销的画布操作。
+   */
+  setDocTitle(title: string): void;
+  /**
    * 视口属于 CanvasDoc，会被持久化 —— 平移/缩放画布后刷新必须能恢复。
    * 原契约漏了它：doc.viewport 有字段却没有任何方法能写。
    */

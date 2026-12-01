@@ -335,13 +335,20 @@ export function createContextBuilder(): ContextBuilder {
       // 先记包含关系（谁被谁包住），后面再让连线覆盖 —— 有连线时以连线为准。
       for (const el of nodes) {
         const inner = boundsOf.get(el.id)!;
+        const innerArea = inner.width * inner.height;
+        // 取**最小的**那个容器：两个框套三个框时，先说谁是父的会被外框抢走，
+        // 元素树就变成「所有东西都挂在大标题下面」。
+        // 面积一样（完全重合）的不算包含 —— 否则两个框互为父子，链路成环。
+        let best: { id: ElementId; area: number } | null = null;
         for (const other of nodes) {
           if (other.id === el.id) continue;
-          if (boundsContains(boundsOf.get(other.id)!, inner)) {
-            parentOf.set(el.id, { parentId: other.id, relation: 'containment' });
-            break;
-          }
+          const outer = boundsOf.get(other.id)!;
+          const area = outer.width * outer.height;
+          if (area <= innerArea) continue;
+          if (!boundsContains(outer, inner)) continue;
+          if (best === null || area < best.area) best = { id: other.id, area };
         }
+        if (best !== null) parentOf.set(el.id, { parentId: best.id, relation: 'containment' });
       }
       for (const el of connectors) {
         const from = endpointElementId(el.from);

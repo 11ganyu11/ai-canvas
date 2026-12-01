@@ -442,6 +442,24 @@ export function App({
    * 连线模式点了一个元素。判断逻辑在 `connectIntent` 里（纯函数、有测试），
    * 这里只负责把结果落到 store 上。
    */
+  /**
+   * 删掉选中的东西。
+   *
+   * 选中的 id 可能已经不存在了（刚撤销过、导入换了内容、协作里对方删了）。
+   * 直接整批交给 `deleteElements` 的话，里面有一个死 id 就会整批拒绝 ——
+   * 用户按了 Delete 什么都没发生，只会以为键盘坏了。
+   */
+  function deleteSelected(): void {
+    const selected = store.getSelection();
+    if (selected.length === 0) return;
+    const alive = selected.filter((id) => store.getElement(id) !== undefined);
+    if (alive.length === 0) {
+      store.setSelection([]);
+      return;
+    }
+    store.deleteElements(alive, 'user');
+  }
+
   function connectPick(id: ElementId): void {
     const intent = connectIntent(connectFrom, id);
     if (intent.kind === 'start') {
@@ -624,10 +642,8 @@ export function App({
 
       // Delete / Backspace 删掉选中的东西 —— 工具栏那个按钮离手太远。
       if (event.key === 'Delete' || event.key === 'Backspace') {
-        const ids = store.getSelection();
-        if (ids.length === 0) return;
         event.preventDefault();
-        store.deleteElements(ids, 'user');
+        deleteSelected();
         return;
       }
 
@@ -985,6 +1001,9 @@ export function App({
     const next = renameInList(projects, id, name);
     setProjects(next);
     void writeIndex(backend, next, currentProjectId);
+    // 当前项目的改名也要落到文档标题上：导出的文件名、图片里的标题
+    // 都读 doc.title，只改清单的话导出还是旧名字。
+    if (id === currentProjectId) store.setDocTitle(name);
   }
 
   /**
@@ -1218,7 +1237,7 @@ export function App({
           <button
             type="button"
             onClick={() => {
-              if (selection.length > 0) store.deleteElements(selection, 'user');
+              deleteSelected();
             }}
             disabled={selection.length === 0}
             title="删掉当前选中的元素"

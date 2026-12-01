@@ -85,6 +85,14 @@ describe('planTidy · 分组', () => {
     expect(plan.clusters).toHaveLength(1);
   });
 
+  it('高的元素不会让下一层压上来（层距按真实高度算）', () => {
+    // 便签 120 高、形状 60 高。层距以前写死 60，第二层会直接压在便签身上。
+    const els = [note('n1', 0, 0, 1, '第一步'), shape('s1', 300, 300, 2, '第二步'), connector('c', 'n1', 's1')];
+    const plan = planTidy(els);
+    const after = applyMoves(els, plan.moves).filter((el) => el.type !== 'connector');
+    expect(overlaps(after)).toEqual([]);
+  });
+
   it('连线连着的两个元素归到一伙', () => {
     const els = [shape('a', 0, 0), shape('b', 600, 400), connector('c', 'a', 'b')];
     const plan = planTidy(els);
@@ -142,7 +150,7 @@ describe('planTidy · 排版', () => {
       text('e', 500, 500),
     ];
     const plan = planTidy(els);
-    const after = applyMoves(els, plan.moves);
+    const after = applyMoves(els, plan.moves).filter((el) => el.type !== 'connector');
     expect(overlaps(after)).toEqual([]);
   });
 

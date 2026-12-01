@@ -38,6 +38,11 @@ export function ProjectPanel({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  /**
+   * 单击是「切过去」，双击是「改名」。浏览器在双击之前**总会先派两次 click**，
+   * 所以单击得压一小会儿再执行：压住的这段时间里来了第二次，就当成双击。
+   */
+  const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   // 只在面板展开时算缩略图：收起状态下没人看，读十几个文档纯属浪费。
   const visible = open;
@@ -65,7 +70,26 @@ export function ProjectPanel({
 
   const ordered = sortForDisplay(projects);
 
+  useEffect(() => () => {
+    if (clickTimer.current !== null) clearTimeout(clickTimer.current);
+  }, []);
+
+  function cancelPendingSelect(): void {
+    if (clickTimer.current === null) return;
+    clearTimeout(clickTimer.current);
+    clickTimer.current = null;
+  }
+
+  function selectLater(id: string): void {
+    cancelPendingSelect();
+    clickTimer.current = setTimeout(() => {
+      clickTimer.current = null;
+      onSelect(id);
+    }, 220);
+  }
+
   function beginRename(meta: ProjectMeta): void {
+    cancelPendingSelect();
     setConfirmId(null);
     setEditingId(meta.id);
     setDraft(meta.name);
@@ -102,7 +126,7 @@ export function ProjectPanel({
                   <button
                     type="button"
                     className="proj-main"
-                    onClick={() => onSelect(meta.id)}
+                    onClick={() => selectLater(meta.id)}
                     onDoubleClick={() => beginRename(meta)}
                     title={`${meta.name} · ${meta.elementCount} 个元素`}
                     aria-current={active ? 'true' : undefined}

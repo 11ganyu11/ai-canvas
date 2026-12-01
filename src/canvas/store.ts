@@ -226,6 +226,19 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     setDoc(normalized);
   }
 
+  /**
+   * 改文档标题（项目改名用）。
+   *
+   * 标题不是画布内容：不进撤销栈、不产生 patch —— 否则「改个名字」会变成
+   * 一步可以撤销的操作，用户在 Agent 那边点撤销，退掉的是名字，很费解。
+   * 但它要落盘，所以走 `setDoc`（订阅者会重渲染 + 自动保存）。
+   */
+  function setDocTitle(title: string): void {
+    const next = title.trim();
+    if (next === '' || next === doc.title) return;
+    setDoc({ ...doc, title: next, updatedAt: now() });
+  }
+
   function setDoc(next: CanvasDoc): void {
     doc = next;
     index = new Map(next.elements.map((el) => [el.id, el]));
@@ -831,10 +844,13 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     const patch = redoStack.pop();
     if (!patch) return null;
     applyOps(patch.ops);
-    history.push(patch);
+    // 重做要**换一个新 id**：老 id 早就广播过了，协作端会当成回声丢掉，
+    // 日志里也会出现两条同 id 的记录（事后对不上账）。
+    const fresh: CanvasPatch = { ...patch, id: `patch-${tag}-${(patchSeq += 1)}` };
+    history.push(fresh);
     if (history.length > maxHistory) history.splice(0, history.length - maxHistory);
-    appendLog(patch);
-    return patch;
+    appendLog(fresh);
+    return fresh;
   }
 
   /* ------------------------------------------------------------ 查询 ---- */
@@ -964,6 +980,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     deleteElements,
     setSelection,
     replaceDoc,
+    setDocTitle,
     setViewport,
     setActor,
     getActor: () => actor,

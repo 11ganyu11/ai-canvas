@@ -329,7 +329,9 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
       skills,
       tools: registry.toModelSpec(),
       mode: s.mode,
-      maxToolSteps: Math.max(1, s.maxToolSteps - s.steps),
+      // 剩下的步数是 0 就报 0：报 1 的话模型以为还能再调一次，
+      // 于是又发一轮请求、又被上限拦掉 —— 白花一次 token。
+      maxToolSteps: Math.max(0, s.maxToolSteps - s.steps),
       actor: s.actor,
       signal: s.controller.signal,
     };
@@ -456,6 +458,11 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
         /* 四、再跑一轮，让 Agent 看着结果继续说 */
         s.pendingCalls = [];
         s.pendingIndex = 0;
+        if (s.steps >= s.maxToolSteps) {
+          s.stopReason = 'max_steps';
+          yield* finish(s, 'max_steps');
+          return;
+        }
         const outcome = yield* runRuntimeOnce(s);
         if (outcome.aborted) {
           cancelPending(s, '这一轮被停止了，这条工具调用没有执行。');
@@ -496,8 +503,14 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
     // 新的一轮开始 = 之前那条挂在审批点上的指令作废了。
     // 但它已经发出去的 tool_calls 还留在消息里，得先补上「没执行」的回执，
     // 否则这一轮的请求会因为配对不上而被网关打回来。
-    if (suspended !== null) cancelPending(suspended, '这一轮被新消息顶掉了，这条工具调用没有执行。');
-    suspended = null;
+    if (suspended !== null) {
+      // 旧的那一轮还挂在审批点上。补完回执之后要把它的执行记录收掉 ——
+      // 不收的话界面上永远是「进行中」，历史里也永远差一个结束时间。
+      cancelPending(suspended, '这一轮被新消息顶掉了，这条工具调用没有执行。');
+      suspended.record.status = 'aborted';
+      suspended.record.finishedAt = now().toISOString();
+      suspended = null;
+    }
 
     messages.push({ role: 'user', content: text });
 

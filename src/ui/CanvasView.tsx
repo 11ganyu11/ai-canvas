@@ -262,12 +262,16 @@ export function CanvasView({
   // 连线标签的编辑框走**屏幕坐标**的普通 input（不用 foreignObject：
   // 那里面 autoFocus 不生效、React 的 onBlur/onKeyDown 也挂不上）。
   const [labelEdit, setLabelEdit] = useState<{ id: ElementId; left: number; top: number } | null>(null);
+  /** 进入编辑那一刻的原文：Esc 要退回它，而不是「把改了一半的存进去」。 */
+  const editOriginal = useRef<string | null>(null);
+  const cancelLabelEdit = useRef(false);
 
   // 菜单递进来的「编辑文字」。连线没有可编辑的文字，所以这里挡一道。
   useEffect(() => {
     if (editTarget === null || editTarget === undefined) return;
     const target = store.getElement(editTarget);
     if (target !== undefined && isGeometric(target)) {
+      editOriginal.current = target.text;
       setEditing(editTarget);
     } else if (target !== undefined && isConnector(target)) {
       // 右键「编辑文字」点的是连线：落在它的包围盒中心（标签一般就在附近）。
@@ -322,6 +326,14 @@ export function CanvasView({
       window.removeEventListener('pointercancel', release);
     };
   }, []);
+
+  // 正在编辑的那个元素被删掉了（另一个标签页、撤销、或者导入换了内容）：
+  // 编辑态必须收掉。它不挂在任何元素上，看不见也点不到 —— 留着的话
+  // 画布上的点击全被那个 textarea 吃掉，看起来就是「画布卡死了」。
+  useEffect(() => {
+    if (editing !== null && store.getElement(editing) === undefined) setEditing(null);
+    if (labelEdit !== null && store.getElement(labelEdit.id) === undefined) setLabelEdit(null);
+  }, [doc, editing, labelEdit, store]);
 
   // 文字装不下就把框放高。
   //
@@ -477,9 +489,11 @@ export function CanvasView({
 
   function beginDrag(event: ReactPointerEvent<HTMLDivElement>, el: GeometricElement): void {
     if (editing === el.id) return;
-    // 中键在元素上按下也要平移，不是拖这个元素。
-    // 这里【不能 stopPropagation】—— 让它冒到容器上，由 beginPan 接住。
-    if (event.button === MIDDLE_BUTTON) return;
+    // 只有左键是「拖动这个元素」。
+    // 中键在元素上按下要平移（这里【不能 stopPropagation】，让它冒到容器上由
+    // beginPan 接住）；右键是开菜单 —— 右键按下也进拖动的话，手抖 1px 就把
+    // 元素挪进撤销栈，菜单还没弹出来画布已经变了。
+    if (event.button !== LEFT_BUTTON) return;
     // 连线模式下，点元素是「选端点」而不是「拖动它」。
     // 交给 App 去判断这一下是选起点、还是和上一个起点连起来。
     if (mode === 'connect') {
@@ -697,6 +711,9 @@ export function CanvasView({
     handle: ResizeHandle,
     el: GeometricElement,
   ): void {
+    // 只有左键是改大小：中键按在手柄上应该是平移画布，
+    // 右键应该是开菜单 —— 钻进改大小之后两种操作都没了。
+    if (event.button !== LEFT_BUTTON) return;
     // 不拦住的话这一下会冒到容器上，被当成「拖空白框选」。
     event.stopPropagation();
     capture(event.currentTarget, event.pointerId);
@@ -744,6 +761,12 @@ export function CanvasView({
       return;
     }
     if (resize !== null && resize.pointerId === event.pointerId) {
+      // 拖着手柄按 Delete（或别的窗口把它删了）：元素没了就别再算尺寸，
+      // 松手时 updateElements 会整批拒绝，抛一个没人接的异常。
+      if (store.getElement(resize.id) === undefined) {
+        setResize(null);
+        return;
+      }
       const zoom = viewport.zoom;
       const dx = (event.clientX - resize.startClientX) / zoom;
       const dy = (event.clientY - resize.startClientY) / zoom;
@@ -810,6 +833,8 @@ export function CanvasView({
       if (unchanged) return;
       const patch = { x: box.x, y: box.y, width: box.width, height: box.height };
       const target = store.getElement(id);
+      // 拖到一半元素没了（Delete / 协作端删掉）：这一下就当没发生。
+      if (target === undefined) return;
       // 手动定过尺寸就关掉自动长高 —— 不然用户把框拉矮，它下一次渲染就弹回去，
       // 看着像「改大小坏了」。想恢复自动，删了重画一个就行。
       const spec =
@@ -1241,6 +1266,10 @@ export function CanvasView({
               }}
               onDoubleClick={(event) => {
                 event.stopPropagation();
+                // 非选择模式下双击是「再放一个」，不该顺手进编辑态 ——
+                // 进去之后画布上所有点击都被那个 textarea 吃掉，像卡死。
+                if (mode !== 'select') return;
+                editOriginal.current = el.text;
                 setEditing(el.id);
               }}
             >
@@ -1275,10 +1304,17 @@ export function CanvasView({
                 onBlur={(event) => {
                   if (editing !== el.id) return;
                   setEditing(null);
-                  commitText(el, event.currentTarget.textContent ?? '');
+                  // Esc 是「放弃」：把原文写回去再走，别顺手提交半句话。
+                  const original = editOriginal.current;
+                  editOriginal.current = null;
+                  commitText(el, original ?? (event.currentTarget.textContent ?? ''));
                 }}
                 onKeyDown={(event) => {
-                  if (event.key === 'Escape') event.currentTarget.blur();
+                  if (event.key === 'Escape') {
+                    event.currentTarget.textContent = el.text;
+                    event.currentTarget.blur();
+                    return;
+                  }
                   if (event.key === 'Enter' && !event.shiftKey) {
                     event.preventDefault();
                     event.currentTarget.blur();
@@ -1338,11 +1374,18 @@ export function CanvasView({
             }}
             onBlur={(event) => {
               setLabelEdit(null);
+              if (cancelLabelEdit.current) {
+                cancelLabelEdit.current = false;
+                return;
+              }
               commitText(target, event.currentTarget.value);
             }}
             onKeyDown={(event) => {
               if (event.key === 'Enter') event.currentTarget.blur();
-              if (event.key === 'Escape') setLabelEdit(null);
+              if (event.key === 'Escape') {
+                cancelLabelEdit.current = true;
+                setLabelEdit(null);
+              }
             }}
           />
         );

@@ -282,6 +282,15 @@ function layeredLayout(
     bucket.reduce((sum, key) => sum + (nodes.get(key)?.width ?? 0), 0) + gapX * Math.max(0, bucket.length - 1),
   );
   const widest = Math.max(1, ...rowWidth);
+  // 层与层之间要按**这一层最高那个元素**留距离，不能写死 60px：
+  // 便签通常 100px 高，写死的话下一层直接压在它身上。
+  const rowTop: number[] = [];
+  let rowY = 0;
+  layers.forEach((bucket, layer) => {
+    rowTop[layer] = rowY;
+    const tallest = bucket.reduce((max, key) => Math.max(max, nodes.get(key)?.height ?? 0), 0);
+    rowY += Math.round(tallest + gapY);
+  });
   const placed = new Map<ElementId, { x: number; y: number }>();
   layers.forEach((bucket, layer) => {
     let cursor = Math.round((widest - (rowWidth[layer] ?? 0)) / 2);
@@ -289,7 +298,7 @@ function layeredLayout(
       const node = nodes.get(key);
       if (node === undefined) continue;
       if (node.element !== null) {
-        placed.set(node.element.id, { x: cursor, y: layer * Math.round(gapY + 60) });
+        placed.set(node.element.id, { x: cursor, y: rowTop[layer] ?? 0 });
       }
       cursor += node.width + gapX;
     }
@@ -495,9 +504,9 @@ export function planTidy(
         nextAt.set(el.id, { x, y });
         if (Math.abs(el.x - x) > 0.5 || Math.abs(el.y - y) > 0.5) moves.push({ id: el.id, x, y });
       }
-      const depths = cluster.map((el) => Math.round(((nextAt.get(el.id)?.y ?? cursorY) - cursorY) / Math.round(gapY + 60)));
-      const rows = Math.max(1, ...depths);
-      cursorY += rows * Math.round(gapY + 60) + clusterGap;
+      // 下一簇的起点 = 这一簇真正的最低边，不是「层数 × 行高」——
+      // 层高不一时后者会少算一层，簇与簇就叠在一起。
+      cursorY = cluster.reduce((max, el) => Math.max(max, (nextAt.get(el.id)?.y ?? cursorY) + el.height), cursorY) + clusterGap;
       clusters.push({ ids: cluster.map((el) => el.id), label: describeCluster(cluster) });
       continue;
     }
