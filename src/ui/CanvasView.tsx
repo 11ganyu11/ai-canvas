@@ -388,13 +388,20 @@ export function CanvasView({
   // 改大小时元素只是「预览」，store 里的盒子要松手才变。连线端点若仍按
   // 旧盒子算，拖动过程和松手后就是两套几何（用户看到的「停下之后线不是
   // 停下时的位置」）。把预览盒子直接喂给同一个求端点的函数，两边算法一致。
+  // 拖动、改大小都要这样看：**这一帧的盒子**而不是 store 里的盒子。
+  // 少一个都不行 —— 直线要朝框心求交（aimAtOutline），端点按新盒子算、
+  // 求交却按旧盒子算的话，线在拖动过程中会离开框，松手才「啪」地跳回来。
   const lookupForRender = (id: ElementId): GeometricElement | undefined => {
-    if (resize !== null && resize.id === id) {
-      const base = doc.elements.find((el) => el.id === id);
-      return base !== undefined && isGeometric(base) ? { ...base, ...resize.box } : undefined;
+    const base = doc.elements.find((el) => el.id === id);
+    if (base === undefined || !isGeometric(base)) return undefined;
+    if (resize !== null && resize.id === id) return { ...base, ...resize.box };
+    if (drag !== null) {
+      const item = drag.group.find((entry) => entry.id === id);
+      if (item !== undefined) {
+        return { ...base, x: item.x + drag.dx + drag.snapDx, y: item.y + drag.dy + drag.snapDy };
+      }
     }
-    const found = lookup(id);
-    return found !== undefined && isGeometric(found) ? found : undefined;
+    return base;
   };
   // 拖动连线时的实时预览：把 lineDrag 算出来的边先盖到锚点上，再走同一套
   // 求端点/画路径的算法。**不写 store** —— 每一像素写一次，撤销栈就全是
@@ -414,25 +421,9 @@ export function CanvasView({
           };
         });
   const ends = assignEndpoints(drawnConnectors, lookupForRender);
-  // 拖动中的「盒子在哪」和 store 里不一样，端点位置由下面手算的位移补上，
-  // 但**端点挂哪条边**必须按拖动后的位置算 —— 否则拖到一半还按老位置选边，
+  // 端点挂哪条边也按这一帧的盒子算 —— 否则拖到一半还按老位置选边，
   // 一松手边就换了，用户看到的是「停下之后箭头突然转向」。
-  const lookupSides = (id: ElementId): GeometricElement | undefined => {
-    if (drag !== null) {
-      const item = drag.group.find((entry) => entry.id === id);
-      if (item !== undefined) {
-        const base = doc.elements.find((el) => el.id === id);
-        if (base !== undefined && isGeometric(base)) {
-          return {
-            ...base,
-            x: item.x + drag.dx + drag.snapDx,
-            y: item.y + drag.dy + drag.snapDy,
-          };
-        }
-      }
-    }
-    return lookupForRender(id);
-  };
+  const lookupSides = lookupForRender;
   const sideEnds = drag === null ? ends : assignEndpoints(drawnConnectors, lookupSides);
   const fallbackEnds = (connector: ConnectorElement): { start: Point; end: Point } => ({
     start: endpointPoint(connector.from, lookupForRender),
