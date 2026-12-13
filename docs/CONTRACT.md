@@ -1823,7 +1823,7 @@ if (keywords.length > 0 && keywordHits === 0) return 0;
 
 378. **同一个东西有两种样子，用户就会问「为什么不一样」**：这条不只是审美。用户看不到 `routing`，只看到「AI 画的拐弯、我画的直」—— 数据形状的分叉最终都会变成界面上的不一致。要么两边都写，要么两边都不写。
 
-379. 测试：`store.test.ts` 新增「orthogonal / elbow / curve 打开就变 straight」与「已经是直线的一个字段都不动」；`connect-elements.test.ts` 新增形状对齐用例。全量 **1797 passed / 81 files**。
+379. 测试：`store.test.ts` 新增「orthogonal / elbow / curve 打开就变 straight」与「已经是直线的一个字段都不动」；`connect-elements.test.ts` 新增形状对齐用例。
 
 380. **「这一帧的盒子」只有一个来源**：`lookupForRender(id)` 在拖动中返回 `drag.group` 的起点加位移、在改大小时返回 `resize.box`，其余时候返回 store 里的元素。端点位置、进出边、直线求交（`aimAtOutline`）全都从它拿坐标 —— 只要有一处还读 store 里的旧盒子，就会得到「拖动中按旧位置画、松手按新位置画」的两套几何，用户看到的是线在拖动时离开框、一松手又弹回去。
 
@@ -1841,4 +1841,10 @@ if (keywords.length > 0 && keywordHits === 0) return 0;
 
 386. **控件只在有用的对象上出现**：连线选中时渲染 6 个文字颜色和 `B`，点了因为 `applyTextStyle` 只对连线放行 `fontSize` 而毫无反应 —— 这比不显示更坏（用户以为坏了）。颜色/加粗收进 `textTargets.length > 0`；连线只留字号与箭头。同时 `.tsb-label` 补 `white-space: nowrap`（窄侧栏里「文字」被压成两行，实测 13px 宽）。
 
-387. 测试与真机：全量 **1797 passed / 81 files**，`tsc` 干净，`npm run build` 通过。CDP 实测 1440 工具栏 47px 一行、1422 也 47px（改前 85px）；1024 画布 520px、720 画布 552px；体检条插入前后 `.cv-viewport` 高度都是 736px。
+387. 测试与真机：全量 **1801 passed / 82 files**，`tsc` 干净，`npm run build` 通过。CDP 实测 1440 工具栏 47px 一行、1422 也 47px（改前 85px）；1024 画布 520px、720 画布 552px；体检条插入前后 `.cv-viewport` 高度都是 736px。
+
+## v2.62（388 条）· 2026-12-13
+
+388. **长等待要有读数**：真实模型首响 40–80 秒，界面停在「运行中 · thinking」时，用户分不清是在想还是卡死。状态栏加「已等待 12s」：`src/ui/wait-timer.ts` 只做格式化（`0s` / `59s` / `1m 05s`，负数按 0，防时钟回拨显示负数），`WaitTimer` 每秒刷新一次并在卸载时清 interval。实测用慢速网关（3 秒首增量）跑一轮：`已等待 1s → 2s → 3s → 完成`。读数不写进 `aria-live`（每秒念一遍会把读屏器卡死）。
+
+389. 端到端脚本里「体检卡片有内容」的断言原来只认 `没查|没有连|问题|干净` 四个词；体检改成受控卡片后文案是「画布体检 / 2 处写着一样的内容」，断言跟着放宽到「画布体检|处」。断言是脚本对交付物的假设，交付物变了解释方式就得跟着变，否则工具会一直报假红。

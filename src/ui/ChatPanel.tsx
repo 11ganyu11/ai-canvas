@@ -35,6 +35,7 @@ import type { SurfaceAction } from '../agent/surface/catalog';
 import { RENDER_SURFACE_TOOL_NAME } from '../agent/tools/render-surface';
 import { SurfaceView } from './SurfaceView';
 import { isSubmitEnter } from './enter-key';
+import { WaitTimer } from './WaitTimer';
 import { runCanvasAction } from './surface-action';
 import {
   createSwitchableRuntime,
@@ -246,6 +247,8 @@ export function ChatPanel({
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const [status, setStatus] = useState<string>('idle');
   const [busy, setBusy] = useState(false);
+  // 这一轮是什么时候开始等的：状态栏显示「已等待 12s」，长等待不至于像卡死。
+  const [runStart, setRunStart] = useState(0);
   const [input, setInput] = useState('');
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   /**
@@ -302,6 +305,7 @@ export function ChatPanel({
 
   async function pump(stream: AsyncIterable<AgentEvent>): Promise<void> {
     const turn = turnRef.current;
+    setRunStart(Date.now());
     setBusy(true);
     try {
       for await (const event of stream) {
@@ -853,6 +857,7 @@ export function ChatPanel({
 
       <div className="chat-status">
         {busy ? `运行中 · ${status}` : doneReason !== null ? DONE_LABEL[doneReason] ?? doneReason : '待命'}
+        {busy && <WaitTimer since={runStart} />}
         {busy && (
           <button type="button" className="ghost" onClick={() => session.abort()}>
             停止

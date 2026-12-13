@@ -1624,6 +1624,16 @@ button.ghost:hover:not(:disabled) {
   font-size: 11.5px;
 }
 
+/* 等待读数：等宽数字，和状态胶囊同排，不抢视觉 */
+.chat-status > .chat-wait {
+  padding: 0;
+  background: none;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
 /* 输入框和发送按钮合成一张卡片：按钮浮在卡片右下角，
    而不是自己占一行挂在最右边（那样看着像没连上）。 */
 .chat-input {

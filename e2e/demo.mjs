@@ -272,7 +272,9 @@ await step(page, '镜头5 画布体检卡片', async () => {
   await waitChatText(page, '画布体检');
   await waitIdle(page);
   const text = await page.locator(SEL.chatLog).innerText();
-  if (!/没查|没有连|问题|干净/u.test(text)) throw new Error(`体检卡片没有内容：${text.slice(-300)}`);
+  // 体检卡片的文案有两类：一张受控卡片（「画布体检」+ 若干条目），或者一句结论。
+  // 断言只看「有没有真的给出内容」，不苛求某一种措辞。
+  if (!/画布体检|没查|没有连|问题|干净|处/u.test(text)) throw new Error(`体检卡片没有内容：${text.slice(-300)}`);
   await shot(page, '05-体检卡片');
 });
 

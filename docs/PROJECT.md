@@ -5,7 +5,7 @@
 **技术栈**：TypeScript + React 19 + Vite 5 + Fabric-free 的纯 DOM/SVG 渲染层。
 **依赖**：生产依赖只有 `react` 与 `react-dom` —— 没有 tldraw / Excalidraw / react-flow / konva，也没有任何 LLM SDK（SSE 与 `tool_calls` 由 `src/agent/runtime/openai.ts` 自行解析）；测试用 Vitest 2 + `fake-indexeddb`，覆盖率用 `@vitest/coverage-v8`。
 **Agent**：自建 `AgentRuntime` 抽象，可插拔真实大模型（OpenAI 兼容协议）与本地 Mock。
-**测试**：1797 个用例 / 81 个文件，全绿。
+**测试**：1801 个用例 / 82 个文件，全绿。
 **仓库**：<https://github.com/11ganyu11/ai-canvas>
 
 ---
@@ -30,7 +30,7 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify     # 应该看到 Tests 1797 passed (81)
+npm run verify     # 应该看到 Tests 1801 passed (82)
 npm run dev        # 打开 http://localhost:5173/
 ```
 
@@ -688,7 +688,7 @@ interface ConnectorElement {
 
 ### 8.1 测试
 
-**1797 个用例 / 81 个文件**，`npm run verify` 一把跑完（类型检查 + 测试）。`npm run test:cov` 另出覆盖率，`npm run test:e2e` 用真 Chrome 跑六镜头验收。
+**1801 个用例 / 82 个文件**，`npm run verify` 一把跑完（类型检查 + 测试）。`npm run test:cov` 另出覆盖率，`npm run test:e2e` 用真 Chrome 跑六镜头验收。
 
 | 目录 | 文件数 | 用例 |
 | --- | --- | --- |
@@ -696,7 +696,7 @@ interface ConnectorElement {
 | `src/agent`（会话 / 两个 Runtime / 工具 / 注册表 / 上下文 / 检索器 / 向量接口 / 受控卡片 / 体检 / 历史 / 技能 / 后续建议） | 26 | 744 |
 | `src/types`（契约与几何） | 2 | 43 |
 | `src/ui`（配置 / 语义检索 / 富文本 / 执行方式 / 步数上限 / 工具模式 / 日志分组 / 署名 / 右键菜单 / 轨迹 / 体检提示 / 卡片按钮动作 / 回车发送） | 22 | 317 |
-| **合计** | **81** | **1797** |
+| **合计** | **82** | **1801** |
 
 **关键链路都有测试**：真实 Runtime 用注入的假 `fetch` 测（70+ 用例覆盖 SSE 分片、工具调用累加、401/429/500、中止、非流式兜底）；持久化用 `fake-indexeddb` 测真 IDB 路径（事务生命周期、`onupgradeneeded`）。
 
