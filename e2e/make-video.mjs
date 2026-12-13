@@ -12,7 +12,7 @@
  * 需要 ffmpeg（本机在 WinGet 的 Gyan.FFmpeg 包里）。
  */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,10 +22,42 @@ const SHOT_DIR = resolve(root, 'docs/验收截图');
 const OUT_DIR = resolve(root, 'docs/演示视频');
 const OUT = resolve(OUT_DIR, '演示视频.mp4');
 
-const FFMPEG =
-  process.env.FFMPEG ??
-  'C:/Users/36362/AppData/Local/Microsoft/WinGet/Packages/Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe/ffmpeg-8.1.2-full_build/bin/ffmpeg.exe';
+/**
+ * 找 ffmpeg：环境变量 > PATH 里的 ffmpeg > 本机常见的安装位置。
+ * 不写死某台机器的绝对路径 —— 换个人 clone 下来还要能跑。
+ */
+function findFfmpeg() {
+  if (process.env.FFMPEG) return process.env.FFMPEG;
+  const which = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['ffmpeg'], {
+    encoding: 'utf8',
+  });
+  const hit = (which.stdout ?? '').split(/\r?\n/u).map((s) => s.trim()).find((s) => s !== '');
+  if (which.status === 0 && hit) return hit;
+  const guesses = [
+    'C:/ffmpeg/bin/ffmpeg.exe',
+    'C:/Program Files/ffmpeg/bin/ffmpeg.exe',
+    // Playwright 自带的那份只有 VP8，合成 mp4 会报 preset 不认识 —— 只作最后的兜底提示
+    'C:/Users/20604/AppData/Local/ms-playwright/ffmpeg-1011/ffmpeg-win64.exe',
+  ];
+  return guesses.find((p) => existsSync(p)) ?? 'ffmpeg';
+}
+
+const FFMPEG = findFfmpeg();
 const FONT = 'C:/Windows/Fonts/msyh.ttc';
+
+/**
+ * 片尾的用例数从 PROJECT.md 读，避免「改了测试忘了改片尾」。
+ * 读不到就退化成一句不带数字的话。
+ */
+const TEST_COUNT = (() => {
+  try {
+    const text = readFileSync(resolve(root, 'docs/PROJECT.md'), 'utf8');
+    const m = /\*\*\s*(\d+)\s*个用例\s*\//u.exec(text);
+    return m ? m[1] : null;
+  } catch {
+    return null;
+  }
+})();
 
 /** 每一屏：标题 + 截图 + 字幕。caption 里不要出现冒号/单引号/反斜杠。 */
 const SLIDES = [
@@ -49,7 +81,7 @@ if (missing.length > 0) {
   console.error(`缺截图：${missing.map((s) => s.file).join(', ')}（先跑 node e2e/demo.mjs）`);
   process.exit(1);
 }
-if (!existsSync(FFMPEG)) {
+if (!existsSync(FFMPEG) && !(FFMPEG === 'ffmpeg' && spawnSync('ffmpeg', ['-version']).status === 0)) {
   console.error(`找不到 ffmpeg：${FFMPEG}（用 FFMPEG=... 指定）`);
   process.exit(1);
 }
@@ -109,7 +141,7 @@ for (const slide of SLIDES) {
 // 片尾
 inputs.push('-f', 'lavfi', '-t', '3.5', '-i', `color=c=0x0f172a:s=${W}x${H}:r=25`);
 filters.push(
-  `[${index}:v]${drawtext('10 步自动化验收全部通过', 52, '(h-text_h)/2-50', 'white', false)},${drawtext('1716 个单元测试 · 可替换的模型与工具协议', 30, '(h-text_h)/2+50', '0xcbd5e1', false)}[v${index}]`,
+  `[${index}:v]${drawtext('10 步自动化验收全部通过', 52, '(h-text_h)/2-50', 'white', false)},${drawtext(TEST_COUNT ? `${TEST_COUNT} 个单元测试 · 可替换的模型与工具协议` : '单元测试全绿 · 可替换的模型与工具协议', 30, '(h-text_h)/2+50', '0xcbd5e1', false)}[v${index}]`,
 );
 
 const filterGraph = [

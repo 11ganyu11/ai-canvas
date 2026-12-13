@@ -19,31 +19,53 @@
  */
 import { createRequire } from 'node:module';
 import { copyFileSync, mkdirSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { delimiter, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 
-/* ------------------------------------------------------------ 找 playwright ---- */
-// 本机没有把 playwright 装进这个工程（它只是「作业验收工具」），所以按顺序找：
-// 工程依赖 → 全局安装 → 本项目机器上那个全局 @playwright/mcp 自带的副本。
-const PLAYWRIGHT_CANDIDATES = [
-  'playwright',
-  'playwright-core',
-  'D:/Users/36362/miniconda3/node_modules/@playwright/mcp/node_modules/playwright',
-  'D:/Users/36362/miniconda3/node_modules/@playwright/mcp/node_modules/playwright-core',
-];
+/**
+ * 找 playwright：环境变量 > 工程依赖 > 当前目录/NODE_PATH 里的安装。
+ * 不写死某个人的绝对路径 —— clone 下来换个机器也要能跑。
+ */
+const PLAYWRIGHT_PACKAGES = ['playwright', 'playwright-core'];
+
+/** 从这些目录出发解析包名：脚本所在工程、工作目录、NODE_PATH。 */
+function extraRoots() {
+  return [
+    resolve(dirname(fileURLToPath(import.meta.url)), '..'),
+    process.cwd(),
+    ...(process.env.NODE_PATH ?? '').split(delimiter).filter((p) => p !== ''),
+  ];
+}
 
 function loadPlaywright() {
-  for (const id of PLAYWRIGHT_CANDIDATES) {
+  if (process.env.PLAYWRIGHT_PATH) {
+    try {
+      return require(process.env.PLAYWRIGHT_PATH);
+    } catch {
+      /* 继续找 */
+    }
+  }
+  for (const id of PLAYWRIGHT_PACKAGES) {
     try {
       return require(id);
     } catch {
       /* 下一个 */
     }
   }
+  for (const root of extraRoots()) {
+    for (const pkg of PLAYWRIGHT_PACKAGES) {
+      try {
+        return require(require.resolve(pkg, { paths: [root] }));
+      } catch {
+        /* 下一个 */
+      }
+    }
+  }
   throw new Error(
-    '找不到 playwright。装一个就行：npm i -D playwright && npx playwright install chromium',
+    '找不到 playwright。装一个就行：pnpm add -D playwright（Playwright 浏览器可用 PW_CHANNEL=chrome 复用系统 Chrome），' +
+      '或者设 PLAYWRIGHT_PATH 指向它的安装目录。',
   );
 }
 
