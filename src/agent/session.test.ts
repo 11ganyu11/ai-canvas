@@ -968,3 +968,40 @@ describe('步数上限 · 用完最后一步就收尾，不再白跑一次模型
     expect(lastOf(events)).toEqual({ type: 'done', reason: 'max_steps' });
   });
 });
+
+describe('会话恢复 · 刷新后接着聊、历史记录不丢也不撞号', () => {
+  it('传入 initialMessages / initialHistory 后原样可读，且后续新记录 id 递增不撞号', async () => {
+    const store = createCanvasStore();
+    const runtime = createMockRuntime({ delayMs: 0 });
+    const session = createAgentSession({
+      store,
+      runtime,
+      registry: createToolRegistry(),
+      builder: createContextBuilder(),
+      initialMessages: [
+        { role: 'user', content: '上一轮的问题' },
+        { role: 'assistant', content: '上一轮的回答' },
+      ],
+      initialHistory: [
+        {
+          id: 'exec-5',
+          instruction: '上一轮的问题',
+          startedAt: '2026-12-01T00:00:00.000Z',
+          finishedAt: '2026-12-01T00:00:01.000Z',
+          status: 'done',
+          toolCalls: [],
+          patches: [],
+        },
+      ],
+    });
+
+    expect(session.getMessages()).toHaveLength(2);
+    expect(session.getHistory()).toHaveLength(1);
+
+    await collect(session, '画布上有什么');
+
+    expect(session.getMessages().length).toBeGreaterThan(2);
+    expect(session.getHistory()).toHaveLength(2);
+    expect(session.getHistory()[1]!.id).toBe('exec-6');
+  });
+});

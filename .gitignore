@@ -17,5 +17,6 @@ coverage/
 
 # 验收/调试脚本的临时目录（截图和 e2e 脚本要留，这些中间件不留）
 .tmp/
+tmp/
 .npm-cache/
 .tmp-video/

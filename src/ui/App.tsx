@@ -11,6 +11,7 @@ import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/vi
 import { findFreeSpot } from '../canvas/placement';
 import { clearDoc, type DocBackend } from '../canvas/persistence';
 import {
+  PROJECTS_KEY,
   docKeyFor,
   logKeyFor,
   makeProjectId,
@@ -24,6 +25,7 @@ import {
   saveCurrentProjectId,
   type ProjectMeta,
 } from '../canvas/projects';
+import { loadChatState, removeChatState, type PersistedChatState } from './chat-storage';
 import { createTabSync } from '../canvas/sync';
 import { roomFromSearch, syncUrlFromSearch } from '../canvas/http-sync';
 import { joinRoom } from '../canvas/room-join';
@@ -142,6 +144,8 @@ export interface AppProps {
   initialDoc: CanvasDoc;
   /** 上次会话留下的操作日志。它进的是日志，不是撤销栈。 */
   initialLog: readonly CanvasPatch[];
+  /** 上次会话留下的对话气泡与 Agent 执行记录（按项目隔离）。 */
+  initialChat?: PersistedChatState | null;
   /** 这份画布是从哪儿来的，显示在标题栏上 —— 演示视频里要能一眼看出「刷新还在」。 */
   restoredFrom: 'stored' | 'fallback';
   /** 项目清单。老版本没有它 —— 启动时由 `loadProjectState` 把单画布迁移成第一个项目。 */
@@ -154,6 +158,7 @@ export function App({
   backend,
   initialDoc,
   initialLog,
+  initialChat,
   restoredFrom,
   initialProjects,
   initialProjectId,
@@ -163,6 +168,7 @@ export function App({
   const [store] = useState<CanvasStoreApi>(() =>
     createCanvasStore({ doc: initialDoc, log: initialLog, actor: actorIdFor(loadActorName()) }),
   );
+  const [currentChat, setCurrentChat] = useState<PersistedChatState | null>(() => initialChat ?? null);
   const { doc, selection } = useCanvasState(store);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -846,8 +852,15 @@ export function App({
       setConfirmReset(true);
       return;
     }
-    // 演示视频里需要「回到干净状态重来一遍」，不然上一轮的痕迹会越攒越多。
-    void clearDoc(backend).then(() => window.location.reload());
+    // 演示视频里需要「回到干净状态重来一遍」，连当前项目的文档/日志/对话与清单一起清掉。
+    autosaveRef.current?.stop();
+    void Promise.all([
+      clearDoc(backend),
+      backend.remove(docKeyFor(currentProjectId)).catch(() => {}),
+      backend.remove(logKeyFor(currentProjectId)).catch(() => {}),
+      removeChatState(backend, currentProjectId),
+      backend.remove(PROJECTS_KEY).catch(() => {}),
+    ]).then(() => window.location.reload());
   }
 
   // 「已保存」的小提示：订阅一次，改动后闪一下。
@@ -928,10 +941,12 @@ export function App({
       const at = new Date().toISOString();
       await writeProject(backend, currentProjectId, store.getDoc(), store.getLog());
       const loaded = await readProject(backend, target);
+      const loadedChat = await loadChatState(backend, id);
       store.replaceDoc(loaded.doc, loaded.log);
       autosaveRef.current?.setKey(id);
       // 连接线两拍的那个起点属于上一张画布，不能带过来。
       setConnectFrom(null);
+      setCurrentChat(loadedChat);
       setCurrentProjectId(id);
       saveCurrentProjectId(id);
       const next = touchInList(
@@ -971,6 +986,7 @@ export function App({
         ...touchInList(projects, currentProjectId, { elementCount: leavingCount, at }),
       ];
       setProjects(next);
+      setCurrentChat(null);
       setCurrentProjectId(id);
       saveCurrentProjectId(id);
       await writeIndex(backend, next, id);
@@ -1008,6 +1024,7 @@ export function App({
       if (id !== currentProjectId) {
         await backend.remove(docKeyFor(id));
         await backend.remove(logKeyFor(id));
+        await removeChatState(backend, id);
         setProjects(remaining);
         await writeIndex(backend, remaining, currentProjectId);
         setFileNote(`删掉了「${target.name}」。`);
@@ -1017,6 +1034,7 @@ export function App({
       autosaveRef.current?.stop();
       await backend.remove(docKeyFor(id));
       await backend.remove(logKeyFor(id));
+      await removeChatState(backend, id);
 
       if (remaining.length === 0) {
         // 一个项目都不剩的时候自动建一个：没有项目的界面是死路。
@@ -1036,6 +1054,7 @@ export function App({
         autosaveRef.current?.setKey(freshId);
         setConnectFrom(null);
         setProjects([meta]);
+        setCurrentChat(null);
         setCurrentProjectId(freshId);
         saveCurrentProjectId(freshId);
         await writeIndex(backend, [meta], freshId);
@@ -1045,10 +1064,12 @@ export function App({
 
       const nextCurrent = remaining[0]!;
       const loaded = await readProject(backend, nextCurrent);
+      const nextChat = await loadChatState(backend, nextCurrent.id);
       store.replaceDoc(loaded.doc, loaded.log);
       autosaveRef.current?.setKey(nextCurrent.id);
       setConnectFrom(null);
       setProjects(remaining);
+      setCurrentChat(nextChat);
       setCurrentProjectId(nextCurrent.id);
       saveCurrentProjectId(nextCurrent.id);
       await writeIndex(backend, remaining, nextCurrent.id);
@@ -1359,17 +1380,13 @@ export function App({
             editTarget={editTarget}
             onEditStarted={() => setEditTarget(null)}
           />
-          {/* 文字样式条：只有选中的东西里有文字时才出现，贴在画布左下角，
-              不占工具栏的位置（改字是「对选中的东西」，和「手里拿什么」是两件事）。 */}
+          {/* 选中项样式条：贴在画布左下角，文本/图形/便签和连线标签共用字号/颜色，
+              连线额外提供箭头与线宽切换。 */}
           {(textTargets.length > 0 || connectorTargets.length > 0) && (
             <div className="text-style-bar" role="toolbar" aria-label="选中项样式">
-              {/* 连线没有文字可调：只选中连线时不该出现字号和颜色 —— 按下去什么都没发生，
-                  用户会以为按钮坏了。连线的样式只有「有没有箭头」这一项。 */}
               <span className="tsb-label">
                 {textTargets.length > 0 ? '文字' : '连线'}
               </span>
-              {(textTargets.length > 0 || connectorTargets.length > 0) && (
-                <>
               <button
                 type="button"
                 className="tsb-step"
@@ -1466,8 +1483,6 @@ export function App({
               >
                 B
               </button>
-                </>
-              )}
               {connectorTargets.length > 0 && (
                 <>
                   <span className="tsb-sep" />
@@ -1520,12 +1535,21 @@ export function App({
           </div>
         </div>
 
-        {/* 收起时用 CSS 藏起来而不是卸载 —— 卸载会把聊天记录、会话、
-            正在跑的流一起丢掉，再打开就是一张白纸。 */}
+        {/* 收起时用 CSS 藏起来而不是卸载；切项目时用 key 隔离会话，
+            避免把上一个项目的聊天历史和元素 id 带到新项目里。 */}
         <aside className={`side-panel${panelOpen ? '' : ' is-hidden'}`} aria-hidden={!panelOpen}>
           <LogPanel store={store} />
 
-          <ChatPanel store={store} canvasSize={size} draft={chatDraft} onClose={() => setPanelOpen(false)} />
+          <ChatPanel
+            key={currentProjectId}
+            backend={backend}
+            projectId={currentProjectId}
+            initialChat={currentChat}
+            store={store}
+            canvasSize={size}
+            draft={chatDraft}
+            onClose={() => setPanelOpen(false)}
+          />
         </aside>
         {!panelOpen && (
           <button

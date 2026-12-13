@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { createDefaultBackend } from '../canvas/persistence';
 import { loadProjectState } from '../canvas/projects';
+import { loadChatState } from './chat-storage';
 import { loadDemoDoc } from './demo-doc';
 
 const container = document.getElementById('root');
@@ -27,6 +28,7 @@ async function bootstrap(): Promise<void> {
   // 列表里的第一个项目（内容复制到 `doc:<id>`，老 key 留着当备份），
   // 所以升级之后用户手上那张图不会丢。
   const state = await loadProjectState(backend, loadDemoDoc());
+  const initialChat = await loadChatState(backend, state.currentId);
 
   createRoot(container!).render(
     <StrictMode>
@@ -34,6 +36,7 @@ async function bootstrap(): Promise<void> {
         backend={backend}
         initialDoc={state.doc}
         initialLog={state.log}
+        initialChat={initialChat}
         restoredFrom={state.source}
         initialProjects={state.projects}
         initialProjectId={state.currentId}

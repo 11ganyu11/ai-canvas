@@ -12,7 +12,7 @@
  *
  * 5 条已冻结的语义约定（详见 docs/CONTRACT.md）：
  *   1. 坐标  x / y 是元素包围盒的【左上角】，世界坐标 px，不是屏幕坐标。
- *            屏幕坐标 = (世界坐标 + viewport) * zoom，只由渲染层换算。
+ *            屏幕坐标 = (世界坐标 - viewport) * zoom，只由渲染层换算。
  *   2. ID    只有 CanvasStore 能生成最终 ElementId。
  *            批量创建时用 { ref: "n1" } 做批内临时引用，由 store 解析成真实 ID。
  *   3. 校验  工具层做「业务校验」，store 做「结构校验」，两层都要有，
@@ -37,7 +37,7 @@ export interface Bounds {
   height: number;
 }
 
-/** 视口。世界坐标 → 屏幕坐标：screen = (world + viewport.xy) * zoom */
+/** 视口。世界坐标 → 屏幕坐标：screen = (world - viewport.xy) * zoom */
 export interface Viewport {
   x: number;
   y: number;

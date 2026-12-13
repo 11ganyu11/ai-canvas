@@ -5,7 +5,7 @@
 **技术栈**：TypeScript + React 19 + Vite 5 + Fabric-free 的纯 DOM/SVG 渲染层。
 **依赖**：生产依赖只有 `react` 与 `react-dom` —— 没有 tldraw / Excalidraw / react-flow / konva，也没有任何 LLM SDK（SSE 与 `tool_calls` 由 `src/agent/runtime/openai.ts` 自行解析）；测试用 Vitest 2 + `fake-indexeddb`，覆盖率用 `@vitest/coverage-v8`。
 **Agent**：自建 `AgentRuntime` 抽象，可插拔真实大模型（OpenAI 兼容协议）与本地 Mock。
-**测试**：1716 个用例 / 73 个文件，全绿。
+**测试**：1797 个用例 / 81 个文件，全绿。
 **仓库**：<https://github.com/11ganyu11/ai-canvas>
 
 ---
@@ -30,7 +30,7 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify     # 应该看到 Tests 1687 passed (71)
+npm run verify     # 应该看到 Tests 1797 passed (81)
 npm run dev        # 打开 http://localhost:5173/
 ```
 
@@ -314,8 +314,8 @@ type AgentEvent =
 
 | 技能 | 什么时候进来 | 里面讲什么 |
 | --- | --- | --- |
-| `flowchart` 流程图 | 说到「流程 / 审批 / 下单 / 支付 / 判断 / 分支」等，或画布上已经有连线 | 主干一条竖线、菱形只有两个出口标「是/否」、失败分支往右下、框里十来个字、层距统一 60–90、连线用 orthogonal |
-| `mindmap` 思维导图 | 说到「思维导图 / 脑图 / 大纲 / 拆解」 | 中心在左、一级横向展开、最多三层、连线用 curve |
+| `flowchart` 流程图 | 说到「流程 / 审批 / 下单 / 支付 / 判断 / 分支」等，或画布上已经有连线 | 主干一条竖线、菱形只有两个出口标「是/否」、失败分支往右下、框里十来个字、层距统一 60–90、连线一律直线 |
+| `mindmap` 思维导图 | 说到「思维导图 / 脑图 / 大纲 / 拆解」 | 中心在左、一级横向展开、最多四层、连线一律直线且无箭头 |
 | `architecture` 架构图 | 说到「架构 / 模块 / 目录 / 分层 / 站点」 | 分层、同层顶边对齐等距、层间距大于同层水平间距 |
 | `layout` 排版基础 | **只看状态**：空画布或元素超过 25 个 | 不重叠、间距取一个数一直用、同类对齐同一条边、四周留白 |
 | `tidy` 整理旧画布 | 说到「整理 / 排齐 / 乱 / 重叠」，或体检有结论 | 先 `review_canvas` 再 `arrange_elements` 一次做完；孤立节点不要擅自删 |
@@ -614,7 +614,7 @@ delete_elements: risk: 'high', requiresConfirmation: true
 - `.gitignore` 里有 `.env` / `.env.local`。
 - 请求走 **Vite 代理**：客户端打相对路径 `/llm/chat/completions`，`vite.config.ts` 把 `/llm` 转发到网关，**Key 由客户端放在 `Authorization` 头里由代理原样转发**。
 - 为什么必须走代理：**网关对浏览器是 CORS 封锁的**（实测 `TypeError: Failed to fetch`）。
-- 为什么不做后端：这是纯前端课程作业，代理的目标地址和前缀都可以用环境变量改（`LLM_PROXY_TARGET` / `LLM_PROXY_PREFIX`）。
+- 为什么不做后端：这是纯前端课程作业，代理的目标地址和前缀都可以用环境变量改（`LLM_PROXY_TARGET` / `LLM_PROXY_PREFIX`）。代理仅限本机开发/预览环境使用（`vite.config.ts` 只放行 `http:`/`https:` 协议），不应直接暴露在公网作为开放代理。
 - **一个代理够用两条路**：同一个网关同时提供 chat 和 embeddings 时，`/llm/chat/completions` 与 `/llm/embeddings` 走同一个前缀重写，不用为向量再开一条。
 - 演示跑法（阿里云实测）：`LLM_PROXY_TARGET=https://ws-xxxx.maas.aliyuncs.com LLM_PROXY_PREFIX=/compatible-mode/v1 npm run dev`，Key 填在设置面板里（只进 localStorage）。
 
@@ -671,7 +671,7 @@ interface ConnectorElement {
 | key | 内容 |
 | --- | --- |
 | `projects:index` | 清单：`[{ id, name, createdAt, updatedAt, elementCount }]`，外加 `currentId` 由 `ai-canvas.project.current` 单独记 |
-| `doc:<id>` / `log:<id>` | 每个项目一份画布、一份日志 |
+| `doc:<id>` / `log:<id>` / `chat:<id>` | 每个项目一份画布、一份操作日志、一份对话与 Agent 执行记录（切换项目按 `key={currentProjectId}` 严格隔离，刷新后完整恢复） |
 | `doc:current` / `log:current` | v1 时代的老 key，**只在第一次启动时读一次**做迁移（内容复制到 `doc:<id>`，老 key 留着当备份），之后不再写 |
 
 三条不显眼但重要的决定：

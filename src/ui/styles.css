@@ -217,7 +217,7 @@ button.ghost:hover:not(:disabled) {
   flex-wrap: wrap;
   gap: 4px;
   row-gap: 6px;
-  padding: 8px 18px;
+  padding: 6px 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
   z-index: 2;
@@ -246,8 +246,8 @@ button.ghost:hover:not(:disabled) {
   border-color: transparent;
   background: transparent;
   box-shadow: none;
-  /* 比通用按钮窄一点：工具从 5 个涨到 12 个，每家省 4px 才排得下不换行 */
-  padding: 5px 9px;
+  /* 紧凑一点，1440px 宽屏下一行刚好放得下全部工具与搜索框 */
+  padding: 5px 7px;
 }
 
 .tool-set button:hover:not(:disabled) {
@@ -282,7 +282,7 @@ button.ghost:hover:not(:disabled) {
 .chat-input button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .toolbar button svg,
@@ -299,7 +299,7 @@ button.ghost:hover:not(:disabled) {
 .toolbar-divider {
   width: 1px;
   height: 20px;
-  margin: 0 10px;
+  margin: 0 4px;
   background: var(--line-strong);
 }
 
@@ -553,29 +553,25 @@ button.ghost:hover:not(:disabled) {
 
 .canvas-shell {
   position: relative;
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-width: 0;
+  min-height: 0;
 }
 
-/* 画布体检提示：贴在画布顶部中间，不挡工具栏也不挡底部提示。
-   两档颜色分开 —— 「两个框叠住了」和「有个框没连线」不是一个严重程度，
-   用同一个颜色说，用户会把两类都当噪音。 */
+/* 画布体检提示：停靠在画布顶部文档流里（不再绝对定位浮在元素上面），
+   彻底避免挡住顶部元素和拦截点击。两档颜色区分 warn 与 info。 */
 .cv-health {
-  position: absolute;
-  top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
+  flex: none;
   z-index: 5;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  max-width: min(560px, calc(100% - 28px));
-  padding: 8px 10px 8px 12px;
-  border-radius: var(--r-pill);
+  padding: 7px 14px;
   background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(6px);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-md);
+  border-bottom: 1px solid var(--line);
   font-size: 12px;
   color: var(--text-2);
   animation: cv-health-in 160ms ease-out;
@@ -584,11 +580,11 @@ button.ghost:hover:not(:disabled) {
 @keyframes cv-health-in {
   from {
     opacity: 0;
-    transform: translate(-50%, -6px);
+    transform: translateY(-4px);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, 0);
+    transform: translateY(0);
   }
 }
 
@@ -613,6 +609,7 @@ button.ghost:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  flex: 1;
   min-width: 0;
   line-height: 1.35;
 }
@@ -692,8 +689,9 @@ button.ghost:hover:not(:disabled) {
 }
 
 .cv-viewport {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
   background-color: var(--surface);
   background-image: radial-gradient(circle, #cfd7e4 1px, transparent 1.1px);
@@ -2639,7 +2637,7 @@ button.ghost:hover:not(:disabled) {
 }
 
 .search-field input {
-  width: 168px;
+  width: 132px;
   border: none;
   outline: none;
   background: none;

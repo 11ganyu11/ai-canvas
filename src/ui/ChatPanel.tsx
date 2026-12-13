@@ -9,6 +9,14 @@ import { describePatch, type AgentEvent, type ContextBuilder, type ApprovalDecis
 import { createAgentSession, type AgentSession } from '../agent/session';
 import { createDefaultToolRegistry } from '../agent/tools/index';
 import { isConnector, type CanvasStoreApi } from '../types/canvas';
+import type { DocBackend } from '../canvas/persistence';
+import {
+  CHAT_STORAGE_VERSION,
+  nextBlockId,
+  saveChatState,
+  type ChatBlock,
+  type PersistedChatState,
+} from './chat-storage';
 import { acceptsResponse } from './interaction';
 import { ModelSettings } from './ModelSettings';
 import { RefreshIcon, SendIcon } from './icons';
@@ -23,7 +31,7 @@ import {
 import { parseInline } from './rich-text';
 import { planSurface } from '../agent/surface/plan-surface';
 import { parseSurface } from '../agent/surface/validate';
-import type { Surface, SurfaceAction } from '../agent/surface/catalog';
+import type { SurfaceAction } from '../agent/surface/catalog';
 import { RENDER_SURFACE_TOOL_NAME } from '../agent/tools/render-surface';
 import { SurfaceView } from './SurfaceView';
 import { isSubmitEnter } from './enter-key';
@@ -37,29 +45,7 @@ import {
   type SwitchableRuntime,
 } from './model-config';
 
-/**
- * 一个自增 id。
- *
- * 放在模块作用域而不是 useRef，是因为它只用来给 React 列表当 key。
- * 就算被 StrictMode 多调了几次（纯函数里不该有副作用，这里明知故犯），
- * 结果也只是 id 中间跳号，不影响任何行为。
- */
-let uid = 0;
-
-/**
- * `turn` 是第几轮对话（每次点发送 +1）。
- *
- * 加它是为了让气泡上的问号说得清「这一轮」用了什么：一轮里可能有
- * 好几段文字和好几个工具卡片，靠相邻关系猜是不可靠的 —— 中间可能
- * 插了错误提示或者审批卡片。
- */
-type Block =
-  | { kind: 'user'; id: number; turn: number; text: string }
-  | { kind: 'agent'; id: number; turn: number; text: string }
-  | { kind: 'error'; id: number; turn: number; text: string }
-  | { kind: 'note'; id: number; turn: number; text: string }
-  | { kind: 'surface'; id: number; turn: number; surface: Surface }
-  | { kind: 'tools'; id: number; turn: number; calls: ToolCallView[] };
+type Block = ChatBlock;
 
 const STATUS_LABEL: Record<ToolCallView['status'], string> = {
   pending_approval: '待确认',
@@ -121,6 +107,12 @@ function patchCall(blocks: Block[], callId: string, result: ToolResult): Block[]
 
 export interface ChatPanelProps {
   store: CanvasStoreApi;
+  /** 持久化后端：把当前项目的对话气泡与 Agent 执行记录落盘，刷新后可恢复。 */
+  backend?: DocBackend;
+  /** 当前项目 id：与 `key={projectId}` 配合，让每个项目的对话上下文严格隔离。 */
+  projectId?: string;
+  /** 启动或切项目时从本地存储读出的历史对话与执行记录。 */
+  initialChat?: PersistedChatState | null;
   /** 画布可视区尺寸（CSS 像素）。传给上下文构建器，模型才知道「屏幕外面」从哪开始。 */
   canvasSize?: { width: number; height: number };
   /** 收起侧栏。不给就不显示那个关闭按钮。 */
@@ -132,7 +124,20 @@ export interface ChatPanelProps {
   draft?: { text: string; token: number } | null;
 }
 
-export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps) {
+export function ChatPanel({
+  store,
+  backend,
+  projectId,
+  initialChat,
+  canvasSize,
+  onClose,
+  draft,
+}: ChatPanelProps) {
+  const uidRef = useRef(nextBlockId(initialChat?.blocks ?? []));
+  const nextUid = (): number => {
+    uidRef.current += 1;
+    return uidRef.current;
+  };
   const [config, setConfig] = useState<ModelConfig>(() => loadModelConfig());
   // Runtime 要能读到「最新」的配置，但它只能在挂载时造一次 ——
   // 所以用一个 ref 兜住配置，切换模型时手动 refresh，会话本身不重建（聊天记录不丢）。
@@ -184,13 +189,18 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
       // 不传的话会落到 session 的默认值。这里显式传，是因为用户可能
       // 上次就把上限调大过 —— 刷新一次又变回默认，他会以为设置没保存。
       maxToolSteps: loadStepLimit(),
+      initialMessages: initialChat?.messages,
+      initialHistory: initialChat?.history,
     }),
   );
+
+  // 切项目卸载时立刻停掉仍在跑的流，避免旧项目的工具调用回写到新项目画布。
+  useEffect(() => () => session.abort(), [session]);
 
   const [execMode, setExecMode] = useState<ExecutionMode>(() => loadExecutionMode());
   // 第几轮对话。用 ref 不用 state：事件回调里要读到「刚加过 1」的值，
   // state 在同一批事件里还是旧的。
-  const turnRef = useRef(0);
+  const turnRef = useRef(initialChat?.turn ?? 0);
   const [explainOpen, setExplainOpen] = useState<readonly number[]>([]);
   // 执行过程默认收起：跑完就没用了，摊在对话里会把真正要看的那段回答顶远。
   // 跑的时候自动展开（那会儿过程就是有用信息），跑完自动收回。
@@ -226,7 +236,8 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
     setEmbedding(next);
   }
 
-  const [blocks, setBlocks] = useState<Block[]>([]);
+  const [blocks, setBlocks] = useState<Block[]>(() => initialChat?.blocks ?? []);
+  const chatHydratedRef = useRef(false);
   const [plan, setPlan] = useState<PlanStep[]>([]);
   const [pending, setPending] = useState<PendingAction | null>(null);
   // 「改一下」：用户改的是参数的 JSON 文本，提交时才解析 —— 边打字边解析会把
@@ -272,6 +283,23 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
     node.scrollTop = node.scrollHeight;
   }, [blocks, doneReason, busy, plan]);
 
+  // 对话与 Agent 执行记录落盘：每轮结束或内容更新且空闲时写入当前项目 key，
+  // 刷新页面或切回该项目时原样恢复。
+  useEffect(() => {
+    if (!chatHydratedRef.current) {
+      chatHydratedRef.current = true;
+      return;
+    }
+    if (backend === undefined || projectId === undefined || busy) return;
+    void saveChatState(backend, projectId, {
+      version: CHAT_STORAGE_VERSION,
+      blocks,
+      messages: [...session.getMessages()],
+      history: [...session.getHistory()],
+      turn: turnRef.current,
+    });
+  }, [backend, projectId, blocks, busy, session]);
+
   async function pump(stream: AsyncIterable<AgentEvent>): Promise<void> {
     const turn = turnRef.current;
     setBusy(true);
@@ -285,10 +313,10 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
             setPlan(event.steps);
             break;
           case 'text_delta':
-            setBlocks((prev) => appendAgentText(prev, (uid += 1), turn, event.text));
+            setBlocks((prev) => appendAgentText(prev, nextUid(), turn, event.text));
             break;
           case 'tool_call':
-            setBlocks((prev) => upsertCall(prev, (uid += 1), turn, event.view));
+            setBlocks((prev) => upsertCall(prev, nextUid(), turn, event.view));
             break;
           case 'tool_result':
             setBlocks((prev) => patchCall(prev, event.callId, event.result));
@@ -300,7 +328,7 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
                 (event.result.data as { surface?: unknown } | null)?.surface ?? event.result.data;
               const parsed = parseSurface(payload);
               if (parsed.ok) {
-                setBlocks((prev) => [...prev, { kind: 'surface', id: (uid += 1), turn, surface: parsed.surface }]);
+                setBlocks((prev) => [...prev, { kind: 'surface', id: nextUid(), turn, surface: parsed.surface }]);
               }
             }
             break;
@@ -311,7 +339,7 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
             setPending(null);
             break;
           case 'error':
-            setBlocks((prev) => [...prev, { kind: 'error', id: (uid += 1), turn, text: event.error.message }]);
+            setBlocks((prev) => [...prev, { kind: 'error', id: nextUid(), turn, text: event.error.message }]);
             break;
           case 'done':
             setDoneReason(event.reason);
@@ -340,7 +368,7 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
     setDoneReason(null);
     turnRef.current += 1;
     const turn = turnRef.current;
-    setBlocks((prev) => [...prev, { kind: 'user', id: (uid += 1), turn, text }]);
+    setBlocks((prev) => [...prev, { kind: 'user', id: nextUid(), turn, text }]);
     void pump(session.send(text));
   }
 
@@ -361,7 +389,7 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
       if (busy) {
         setBlocks((prev) => [
           ...prev,
-          { kind: 'note', id: (uid += 1), turn: turnRef.current, text: '这一轮还没跑完，跑完再点。' },
+          { kind: 'note', id: nextUid(), turn: turnRef.current, text: '这一轮还没跑完，跑完再点。' },
         ]);
         return;
       }
@@ -370,7 +398,7 @@ export function ChatPanel({ store, canvasSize, onClose, draft }: ChatPanelProps)
     }
     const outcome = runCanvasAction(store, action);
     if (outcome.message === '') return;
-    setBlocks((prev) => [...prev, { kind: 'note', id: (uid += 1), turn: turnRef.current, text: outcome.message }]);
+    setBlocks((prev) => [...prev, { kind: 'note', id: nextUid(), turn: turnRef.current, text: outcome.message }]);
   }
 
   function respond(decision: ApprovalDecision): void {

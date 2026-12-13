@@ -81,9 +81,10 @@ function followUpText(messages: readonly AgentMessage[]): string {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const m = messages[i]!;
     if (m.role !== 'tool') continue;
-    return m.result.ok
-      ? `${m.result.message}。已经改好了，不满意可以点撤销。`
-      : `没改成：${m.result.error.message}`;
+    if (!m.result.ok) return `没改成：${m.result.error.message}`;
+    const body = m.result.message.replace(/[。！!]+$/u, '');
+    if (m.result.patch === null) return `${body}。`;
+    return `${body}。已经改好了，不满意可以点撤销。`;
   }
   return '';
 }

@@ -53,6 +53,10 @@ export interface AgentSessionOptions {
   maxToolSteps?: number;
   actor?: ActorId;
   now?: () => Date;
+  /** 从本地存储恢复的会话消息（刷新后继续多轮对话）。 */
+  initialMessages?: readonly AgentMessage[];
+  /** 从本地存储恢复的执行历史（刷新后继续保留 Agent 执行记录）。 */
+  initialHistory?: readonly ExecutionRecord[];
 }
 
 /**
@@ -135,6 +139,18 @@ async function* emptyEvents(): AsyncGenerator<AgentEvent> {
 
 /* ============================================================== 工厂 ==== */
 
+function maxRecordSeq(records: readonly ExecutionRecord[]): number {
+  let max = records.length;
+  for (const rec of records) {
+    const match = /^exec-(\d+)$/u.exec(rec.id);
+    if (match !== null) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > max) max = n;
+    }
+  }
+  return max;
+}
+
 export function createAgentSession(options: AgentSessionOptions): AgentSession {
   const { registry, store, runtime, builder } = options;
   let mode = options.mode ?? 'auto_with_rollback';
@@ -142,12 +158,12 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
   const actor = options.actor ?? 'agent:local';
   const now = options.now ?? ((): Date => new Date());
 
-  const messages: AgentMessage[] = [];
-  const history: ExecutionRecord[] = [];
+  const messages: AgentMessage[] = options.initialMessages ? [...options.initialMessages] : [];
+  const history: ExecutionRecord[] = options.initialHistory ? [...options.initialHistory] : [];
 
   let activeController: AbortController | null = null;
   let suspended: RunState | null = null;
-  let recordSeq = 0;
+  let recordSeq = maxRecordSeq(history);
   let actionSeq = 0;
 
   /* ------------------------------------------------------------ 小工具 --- */

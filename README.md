@@ -3,7 +3,7 @@
 支持 AI Agent 协作的画布产品 —— 人能画，Agent 能读懂、能改、能跟你聊，改了什么你看得见，改错了按一下撤销。
 
 > **当前状态：功能完整。**
-> **1716 个测试通过（73 个文件）**，`tsc --noEmit` 干净，`npm run build` 通过，10 步端到端验收脚本全过（真 Chrome），真实大模型链路已用 OpenAI 兼容接口验证。
+> **1797 个测试通过（81 个文件）**，`tsc --noEmit` 干净，`npm run build` 通过，10 步端到端验收脚本全过（真 Chrome），真实大模型链路已用 OpenAI 兼容接口验证。
 >
 > ✅ 4 种元素 + 拖拽缩放改字 · ✅ 11 个工具 · ✅ 真实大模型（可切换 Mock） · ✅ IndexedDB 持久化
 > ✅ 多个项目（左侧项目栏，各自存画布和日志）
@@ -19,7 +19,7 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify      # 应该看到 Tests 1716 passed (73)
+npm run verify      # 应该看到 Tests 1797 passed (81)
 npm run dev         # 打开 http://localhost:5173/
 ```
 

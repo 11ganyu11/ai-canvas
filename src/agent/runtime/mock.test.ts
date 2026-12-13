@@ -339,6 +339,41 @@ describe('createMockRuntime · 看到工具结果之后', () => {
     expect(deltas(events)).toContain('已创建 5 个元素：开始 → s-1');
   });
 
+  it('只读工具（patch 为 null）不误报「已经改好了」，也不拼出双句号', async () => {
+    const events = await collect(
+      mock(),
+      afterTool({ ok: true, data: { surface: {} }, patch: null, message: '画了一张卡片「画布体检」。' }),
+    );
+
+    const text = deltas(events);
+    expect(text).toBe('画了一张卡片「画布体检」。');
+    expect(text).not.toContain('。。');
+    expect(text).not.toContain('撤销');
+  });
+
+  it('真正改了画布（patch 非空）时才提示「已经改好了，不满意可以点撤销」', async () => {
+    const events = await collect(
+      mock(),
+      afterTool({
+        ok: true,
+        data: { count: 1 },
+        patch: {
+          id: 'patch-1',
+          source: 'agent',
+          actor: 'agent:mock',
+          createdAt: '2026-12-01T00:00:00.000Z',
+          summary: '新建 1 个元素',
+          ops: [],
+        },
+        message: '已创建 1 个元素。',
+      }),
+    );
+
+    const text = deltas(events);
+    expect(text).toBe('已创建 1 个元素。已经改好了，不满意可以点撤销。');
+    expect(text).not.toContain('。。');
+  });
+
   it('工具失败时把 error.message 原样转达，不吞错', async () => {
     const events = await collect(
       mock(),

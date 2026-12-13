@@ -52,6 +52,12 @@ function forward(req: IncomingMessage, res: ServerResponse): void {
     return;
   }
 
+  if (upstream.protocol !== 'http:' && upstream.protocol !== 'https:') {
+    res.statusCode = 400;
+    res.end(`不支持的代理协议：${upstream.protocol}`);
+    return;
+  }
+
   const isHttps = upstream.protocol === 'https:';
   const requestFn = isHttps ? httpsRequest : httpRequest;
 
