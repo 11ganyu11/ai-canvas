@@ -99,8 +99,22 @@ const SEL = {
 
 const results = [];
 
+/**
+ * 截图前把浮层动画等完：体检条有 160ms 淡入（opacity 0 → 1），
+ * 半透明那一帧截下来会透出底下的便签，验收图看着像层叠 bug。
+ */
+async function settleOverlays(page) {
+  await page
+    .waitForFunction(() => {
+      const bar = document.querySelector('.cv-health');
+      return !bar || getComputedStyle(bar).opacity === '1';
+    }, { timeout: 3000 })
+    .catch(() => {});
+}
+
 async function shot(page, name) {
   const file = resolve(SHOT_DIR, `${name}.png`);
+  await settleOverlays(page);
   await page.screenshot({ path: file });
   return file;
 }
