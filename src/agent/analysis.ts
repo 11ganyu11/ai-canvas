@@ -60,7 +60,7 @@ export interface CanvasStats {
   elementCount: number;
   geometricCount: number;
   connectorCount: number;
-  /** 孤立元素数（只算图形和便签 —— 标题文本本来就不连线）。 */
+  /** 孤立图形数（只算 shape —— 标题本来就不连线，便签常常本来就当说明贴着）。 */
   isolatedCount: number;
 }
 
@@ -115,30 +115,20 @@ function findIsolated(elements: readonly CanvasElement[]): Finding[] {
   if (loose.length === 0) return [];
 
   const findings: Finding[] = [];
-  // 只从图形和便签里取 —— 标题那种纯文本元素 0 度是正常的，说了只会变噪音。
-  // 注意这里没有单独的 `type !== 'text'` 判断：下面这两个分组天然把它排除了，
-  // 多写一道看起来像防线，其实谁也拦不住、也没人测得出来（变异测试证实过）。
-  // 图形和便签还要分开说：图形孤立基本是漏了连线，便签常常本来就是贴在旁边的说明。
-  for (const group of ['shape', 'note'] as const) {
-    const picked = loose.filter((el) => el.type === group);
-    if (picked.length === 0) continue;
-    const ids = picked.map((el) => el.id);
-    const noun = group === 'shape' ? '图形' : '便签';
+  // 只报图形 —— 标题那种纯文本元素 0 度是正常的，便签常常本来就贴在旁边当说明，
+  // 报出来只是噪音（实测：一张带 2 个便签的图，一打开就挂着「1 个便签没有连任何线」）。
+  const shapes = loose.filter((el) => el.type === 'shape');
+  if (shapes.length > 0) {
+    const ids = shapes.map((el) => el.id);
     findings.push({
       kind: 'isolated',
       severity: 'info',
       elementIds: ids,
-      title: `${ids.length} 个${noun}没有连任何线`,
+      title: `${ids.length} 个图形没有连任何线`,
       detail:
-        group === 'shape'
-          ? `涉及的 id：${describeList(ids)}。它们悬在画布上，既不是任何一条线的起点也不是终点。` +
-            '如果流程本来就走不到这里，那没问题；如果是漏了连线，读图的人会以为这段还没画完。'
-          : `涉及的 id：${describeList(ids)}。便签常常本来就是贴在旁边的说明，不一定要连线 ——` +
-            '提这一句只是让你确认一下，别漏了该接上的那条。',
-      suggestion:
-        group === 'shape'
-          ? '确认它们该接进流程的话，用 connect_elements 把前后串起来。'
-          : '如果它只是说明文字，忽略这条就行。',
+        `涉及的 id：${describeList(ids)}。它们悬在画布上，既不是任何一条线的起点也不是终点。` +
+        '如果流程本来就走不到这里，那没问题；如果是漏了连线，读图的人会以为这段还没画完。',
+      suggestion: '确认它们该接进流程的话，用 connect_elements 把前后串起来。',
     });
   }
   return findings;
@@ -149,6 +139,9 @@ function findIsolated(elements: readonly CanvasElement[]): Finding[] {
 function findDuplicates(elements: readonly CanvasElement[]): Finding[] {
   const buckets = new Map<string, CanvasElement[]>();
   for (const el of elements) {
+    // 连线的标签是分支词（「是」「否」「失败」），同一张图里天然重复，
+    // 而且重复是正常的 —— 把它们算进「内容重复」会一直误报（实测两条「是」就被报了一条 warn）。
+    if (el.type === 'connector') continue;
     const key = normalizeText(textOf(el));
     if (key === '') continue; // 「都是空的」不算重复内容，那是另一回事
     const bucket = buckets.get(key);
@@ -343,7 +336,7 @@ export function analyzeCanvas(elements: readonly CanvasElement[]): AnalysisRepor
   const connectors = elements.filter(isConnector);
   const degrees = computeDegrees(elements);
   const isolatedCount = geometric.filter(
-    (el) => el.type !== 'text' && (degrees.get(el.id) ?? 0) === 0,
+    (el) => el.type === 'shape' && (degrees.get(el.id) ?? 0) === 0,
   ).length;
 
   const findings: Finding[] = [

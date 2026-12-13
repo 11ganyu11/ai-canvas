@@ -74,7 +74,10 @@ export function ProjectPanel({
 
   const ordered = sortForDisplay(projects);
 
-  useEffect(() => () => deferred.dispose(), [deferred]);
+  // 只取消攒着的那次，**不能 dispose**：StrictMode 在开发环境会把挂载时的 effect
+  // 跑一遍再清理一遍，而 useMemo 造出来的这个实例还会继续用 —— dispose 之后
+  // 每次 `later()` 都直接返回，整个项目栏就点不动了（真机上表现为「切项目没反应」）。
+  useEffect(() => () => deferred.cancel(), [deferred]);
 
   function beginRename(meta: ProjectMeta): void {
     deferred.cancel();

@@ -150,13 +150,10 @@ describe('review_canvas · 执行', () => {
     expect(data.findings[0]!.kind).toBe('duplicate');
   });
 
-  it('fixture 里那个孤立便签会被点出来，但标题文本不会', async () => {
+  it('孤立便签和标题文本都不算问题 —— 一张正常的图不该一打开就挂一条提示', async () => {
     const data = dataOf(await call(fixtureStore(), {}));
-    // 缩略图夹具里 n1（便签）确实一条线都没连 —— 这是真结论，不是噪音。
-    // t1（标题文本）同样是 0 度，但它不该被算成问题。
-    expect(data.findings).toHaveLength(1);
-    expect(data.findings[0]!.kind).toBe('isolated');
-    expect(data.findings[0]!.elementIds).toEqual(['n1']);
+    // 缩略图夹具里 n1（便签）一条线都没连、t1 是标题 —— 两个都是正常构图，不该报。
+    expect(data.findings).toEqual([]);
   });
 
   it('统计数字对得上 fixture', async () => {
@@ -165,8 +162,8 @@ describe('review_canvas · 执行', () => {
       elementCount: 7,
       geometricCount: 5,
       connectorCount: 2,
-      // 只算图形和便签：t1 是标题文本，它不连线是正常的
-      isolatedCount: 1,
+      // 只算图形：t1 是标题、n1 是便签，它们不连线都正常
+      isolatedCount: 0,
     });
   });
 
@@ -289,10 +286,10 @@ describe('review_canvas · 统计数字', () => {
     if (!r.ok) return;
     // 夹具里没有重复内容，所以筛完一条结论都没有……
     expect(r.data.findings).toEqual([]);
-    // ……但统计不能跟着变成 0：画布上确实有 7 个元素、确实有 1 个孤立便签。
+    // ……但统计不能跟着变成 0：画布上确实有 7 个元素。
     // 让 stats 跟着筛选走，模型会以为「画布干净得很」，那是最坏的一种错。
     expect(r.data.stats.elementCount).toBe(7);
-    expect(r.data.stats.isolatedCount).toBe(1);
+    expect(r.data.stats.isolatedCount).toBe(0);
   });
 
   it('report 说的是筛过的那部分（模型要的是它问的那一类），和 stats 分工不同', async () => {

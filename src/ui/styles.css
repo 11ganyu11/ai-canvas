@@ -212,12 +212,13 @@ button.ghost:hover:not(:disabled) {
 .toolbar {
   display: flex;
   align-items: center;
-  /* 工具从 5 个涨到 9 个之后，窄一点的窗口一行放不下。
-     允许换行 —— 挤成一团或者被裁掉都比换行难看。 */
+  /* 工具从 5 个涨到 10 个之后，窄一点的窗口一行放不下。
+     允许换行 —— 挤成一团或者被裁掉都比换行难看。
+     留的余量按 1422px 算过（1440 屏减去滚动条）：下调间距后一行还放得下。 */
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 3px;
   row-gap: 6px;
-  padding: 6px 12px;
+  padding: 6px 10px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
   z-index: 2;
@@ -233,10 +234,10 @@ button.ghost:hover:not(:disabled) {
 .tool-set {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   /* 整组一起换行，不让里面几个按钮被压扁 */
   flex: none;
-  padding: 2px;
+  padding: 1px;
   border-radius: var(--r-lg);
   background: var(--surface-3);
   border: 1px solid var(--line);
@@ -299,7 +300,7 @@ button.ghost:hover:not(:disabled) {
 .toolbar-divider {
   width: 1px;
   height: 20px;
-  margin: 0 4px;
+  margin: 0 3px;
   background: var(--line-strong);
 }
 
@@ -562,16 +563,23 @@ button.ghost:hover:not(:disabled) {
 
 /* 画布体检提示：停靠在画布顶部文档流里（不再绝对定位浮在元素上面），
    彻底避免挡住顶部元素和拦截点击。两档颜色区分 warn 与 info。 */
+/* 悬浮在画布右上角，不占文档流 —— 之前放在文档流里，提示条一出现/消失
+   画布就上下跳几十像素，正画到一半的图会跟着抖。 */
 .cv-health {
-  flex: none;
-  z-index: 5;
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  z-index: 8;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 7px 14px;
-  background: rgba(255, 255, 255, 0.96);
-  border-bottom: 1px solid var(--line);
+  max-width: min(520px, calc(100% - 120px));
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: var(--shadow-md);
   font-size: 12px;
   color: var(--text-2);
   animation: cv-health-in 160ms ease-out;
@@ -2486,6 +2494,8 @@ button.ghost:hover:not(:disabled) {
   font-size: 11.5px;
   color: var(--text-2);
   letter-spacing: 0.04em;
+  /* 不换行：侧边栏窄的时候「文字」会被压成竖排两行（实测 13px 宽） */
+  white-space: nowrap;
 }
 
 .tsb-step {
@@ -3018,3 +3028,51 @@ button.ghost:hover:not(:disabled) {
 .cv-viewport { user-select: none; -webkit-user-select: none; }
 .cv-el-text[contenteditable='true'],
 .cv-label-input { user-select: text; -webkit-user-select: text; }
+
+/* ============================================================== 窄屏 ==== */
+/* 之前一条 @media 都没有：1024px 时画布只剩 456px，720px 时只剩 152px，
+   而侧栏死死占着 360px。分两档：先把侧栏收窄，再让它浮到画布上面 ——
+   画布保住整宽，侧栏按需滑出，不再挤压主工作区。 */
+
+@media (max-width: 1180px) {
+  .side-panel {
+    width: 320px;
+  }
+  .proj-panel {
+    width: 184px;
+  }
+}
+
+@media (max-width: 980px) {
+  .app-body {
+    position: relative;
+  }
+  /* 抽屉式：侧栏不再占列宽，盖在画布右边；收起时整块 display:none，一点不占 */
+  .side-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(360px, 86vw);
+    z-index: 40;
+    box-shadow: -12px 0 32px rgba(15, 23, 42, 0.12);
+  }
+  .cv-health {
+    right: 10px;
+    max-width: calc(100% - 60px);
+  }
+}
+
+@media (max-width: 760px) {
+  .proj-panel {
+    width: 168px;
+  }
+  .cv-health {
+    font-size: 11.5px;
+    padding: 6px 6px 6px 10px;
+  }
+  /* 窄屏只留一问：点「看一下」会在对话里展开细节 */
+  .cv-health-detail {
+    display: none;
+  }
+}

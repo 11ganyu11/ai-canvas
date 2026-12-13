@@ -83,11 +83,12 @@ function findOne(findings: readonly Finding[], kind: FindingKind, id: string): F
 describe('analyzeCanvas · 统计', () => {
   it('分类数元素个数，连线不算几何元素', () => {
     const report = analyzeCanvas([shape('s1', 0, 0), conn('c1', 's1', 's1'), note('n1', 400, 0)]);
+    // 孤立数只算图形：n1 是便签，不算「没接线的图形」
     expect(report.stats).toEqual({
       elementCount: 3,
       geometricCount: 2,
       connectorCount: 1,
-      isolatedCount: 1,
+      isolatedCount: 0,
     });
   });
 
@@ -129,13 +130,13 @@ describe('analyzeCanvas · 孤立节点', () => {
     expect(kindsOf(report.findings, 'isolated')).toEqual([]);
   });
 
-  it('孤立的便签也算 —— 但它和图形是两码事，分开说', () => {
+  it('孤立的便签不报 —— 它常常本来就是贴在旁边当说明，报了只是噪音', () => {
     const report = analyzeCanvas([note('n1', 0, 0, '提醒'), shape('s2', 0, 300)]);
-    const shapes = findOne(report.findings, 'isolated', 's2');
-    const notes = findOne(report.findings, 'isolated', 'n1');
-    expect(shapes.elementIds).toEqual(['s2']);
-    expect(notes.elementIds).toEqual(['n1']);
-    expect(shapes.detail).not.toBe(notes.detail);
+    // 形状照报（s2 确实没连线），便签不出现
+    expect(findOne(report.findings, 'isolated', 's2').elementIds).toEqual(['s2']);
+    for (const f of kindsOf(report.findings, 'isolated')) {
+      expect(f.elementIds).not.toContain('n1');
+    }
   });
 
   it('标题文本不算孤立 —— 它本来就不该连线，说了只会变噪音', () => {
@@ -200,7 +201,7 @@ describe('analyzeCanvas · 重复内容', () => {
     expect(idsOf(dup)).toEqual([['s1', 's2'], ['s3', 's4']]);
   });
 
-  it('连线上的重复标签也算 —— 两条线都写「是」，通常有一条是抄错了', () => {
+  it('连线上的重复标签不算 —— 「是」「否」这种分支词天然重复，不是内容重复', () => {
     const report = analyzeCanvas([
       shape('s1', 0, 0),
       shape('s2', 0, 200),
@@ -208,8 +209,7 @@ describe('analyzeCanvas · 重复内容', () => {
       conn('c1', 's1', 's2', '是'),
       conn('c2', 's2', 's3', '是'),
     ]);
-    const found = findOne(report.findings, 'duplicate', 'c1');
-    expect([...found.elementIds].sort()).toEqual(['c1', 'c2']);
+    expect(kindsOf(report.findings, 'duplicate')).toEqual([]);
   });
 
   it('文字不同但位置也不同的时候，不硬凑成重复', () => {

@@ -588,10 +588,9 @@ describe('ContextBuilder · 体检结论', () => {
   it('上下文里直接带着结论，模型不用先调工具就能知道画布有什么毛病', () => {
     const ctx = createContextBuilder().build({ store: fixtureStore() });
     expect(ctx.analysis).toBeDefined();
-    // 夹具里的 n1（便签）一条线都没连 —— 真结论，不是编的。
+    // 夹具里只有 n1（便签）是 0 度 —— 便签当说明贴很正常，不该算成问题。
     const iso = ctx.analysis!.findings.filter((f) => f.kind === 'isolated');
-    expect(iso).toHaveLength(1);
-    expect(iso[0]!.elementIds).toEqual(['n1']);
+    expect(iso).toHaveLength(0);
   });
 
   it('统计数字覆盖整张画布，不是裁剪之后的那部分', () => {
@@ -604,12 +603,14 @@ describe('ContextBuilder · 体检结论', () => {
   });
 
   it('画布被改过之后结论跟着变 —— 不是建一次就冻住', () => {
-    const store = fixtureStore();
+    const store = createCanvasStore({
+      doc: docWith([shapeEl('s1', 1, 0, 0, '起点'), shapeEl('s2', 2, 0, 200, '终点')]),
+    });
     const builder = createContextBuilder();
     expect(builder.build({ store }).analysis!.findings).toHaveLength(1);
 
-    // 把那个孤立的便签连上去，问题就该消失 —— 体检读的是当下的画布。
-    store.createElements([{ type: 'connector', from: { id: 's3' }, to: { id: 'n1' } }], 'user');
+    // 把两个孤立的图形接起来，问题就该消失 —— 体检读的是当下的画布。
+    store.createElements([{ type: 'connector', from: { id: 's1' }, to: { id: 's2' } }], 'user');
     expect(builder.build({ store }).analysis!.findings).toEqual([]);
     expect(builder.build({ store }).analysis!.stats.isolatedCount).toBe(0);
   });

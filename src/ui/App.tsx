@@ -116,6 +116,9 @@ const MENU_PADDING = 16;
 
 const ZOOM_STEP = 1.25;
 
+/** 窄屏（≤980px）侧栏变成浮在画布上的抽屉，默认收起，点「对话」再拉开。 */
+const NARROW_PANEL_QUERY = '(max-width: 980px)';
+
 /** 会新建元素的那些模式，按工具栏上的顺序。 */
 /**
  * 工具栏「新建元素」那一组按什么顺序排。
@@ -223,8 +226,21 @@ export function App({
   // 连线是两拍：第一下选起点，第二下选终点。起点先存在这里，
   // 中途切模式、按 Esc、点空白都要把它放掉，否则下次进连线模式
   // 会莫名其妙带着一个上一轮的起点。
-  // 侧栏开合。默认开着，但用户可以收起它让画布占满窗口。
-  const [panelOpen, setPanelOpen] = useState(true);
+  // 侧栏开合。宽屏默认开着；窄屏它是抽屉、会盖住画布，所以默认收起。
+  const [panelOpen, setPanelOpen] = useState(
+    () => typeof window.matchMedia === 'function' ? !window.matchMedia(NARROW_PANEL_QUERY).matches : true,
+  );
+
+  // 窗口缩到窄屏就自动收起抽屉；拉宽不自动展开（用户刚收起可能是故意的）。
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(NARROW_PANEL_QUERY);
+    const onChange = () => {
+      if (mq.matches) setPanelOpen(false);
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const [connectFrom, setConnectFrom] = useState<ElementId | null>(null);
 
   // 能调文字的元素（文本 / 便签 / 图形）。连线不算 —— 它的字贴着线画，
@@ -1459,30 +1475,36 @@ export function App({
                   ))}
                 </>
               )}
-              <span className="tsb-sep" />
-              {TEXT_COLORS.map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  className={`tsb-color${color === textStyle.color ? ' is-active' : ''}`}
-                  style={{ background: color }}
-                  aria-label={`文字颜色 ${color}`}
-                  title={`文字颜色 ${color}`}
-                  onClick={() => applyTextStyle({ color })}
-                />
-              ))}
-              <span className="tsb-sep" />
-              <button
-                type="button"
-                className={`tsb-bold${textStyle.fontWeight === 'bold' ? ' is-active' : ''}`}
-                aria-pressed={textStyle.fontWeight === 'bold'}
-                title="加粗"
-                onClick={() =>
-                  applyTextStyle({ fontWeight: textStyle.fontWeight === 'bold' ? 'normal' : 'bold' })
-                }
-              >
-                B
-              </button>
+              {/* 颜色和加粗只对文字元素有意义：连线没有文字，按钮点了不会有任何反应。
+                  之前这两个按钮对连线也渲染出来，于是「点了没反应」，比不显示更难查。 */}
+              {textTargets.length > 0 && (
+                <>
+                  <span className="tsb-sep" />
+                  {TEXT_COLORS.map((color) => (
+                    <button
+                      key={color}
+                      type="button"
+                      className={`tsb-color${color === textStyle.color ? ' is-active' : ''}`}
+                      style={{ background: color }}
+                      aria-label={`文字颜色 ${color}`}
+                      title={`文字颜色 ${color}`}
+                      onClick={() => applyTextStyle({ color })}
+                    />
+                  ))}
+                  <span className="tsb-sep" />
+                  <button
+                    type="button"
+                    className={`tsb-bold${textStyle.fontWeight === 'bold' ? ' is-active' : ''}`}
+                    aria-pressed={textStyle.fontWeight === 'bold'}
+                    title="加粗"
+                    onClick={() =>
+                      applyTextStyle({ fontWeight: textStyle.fontWeight === 'bold' ? 'normal' : 'bold' })
+                    }
+                  >
+                    B
+                  </button>
+                </>
+              )}
               {connectorTargets.length > 0 && (
                 <>
                   <span className="tsb-sep" />
