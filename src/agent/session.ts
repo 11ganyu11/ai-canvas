@@ -1,4 +1,4 @@
-import type { ActorId, CanvasStoreApi } from '../types/canvas';
+import { isConnector, type ActorId, type CanvasStoreApi } from '../types/canvas';
 import { selectSkills } from './skills';
 import { SET_PLAN_TOOL_NAME, planStepsOf } from './tools/set-plan';
 import type {
@@ -194,6 +194,33 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
     return def === undefined ? `调用 ${call.name}` : `调用「${def.title}」`;
   }
 
+  /** 估算本次高风险工具实际会影响多少处（删节点时连同会被级联删除的连线一起算）。 */
+  function estimateCallOps(call: ToolCall): number {
+    const args = call.arguments;
+    if (args !== null && typeof args === 'object') {
+      if ('ids' in args && Array.isArray(args.ids)) {
+        const ids = args.ids.filter((id): id is string => typeof id === 'string' && id !== '');
+        if (call.name === 'delete_elements' && ids.length > 0) {
+          const doomed = new Set(ids);
+          for (const el of store.listElements()) {
+            if (!isConnector(el)) continue;
+            const a = el.from.kind === 'element' ? el.from.elementId : undefined;
+            const b = el.to.kind === 'element' ? el.to.elementId : undefined;
+            if ((a !== undefined && doomed.has(a)) || (b !== undefined && doomed.has(b))) {
+              doomed.add(el.id);
+            }
+          }
+          return Math.max(1, doomed.size);
+        }
+        return Math.max(1, ids.length);
+      }
+      if ('elements' in args && Array.isArray(args.elements)) return Math.max(1, args.elements.length);
+      if ('updates' in args && Array.isArray(args.updates)) return Math.max(1, args.updates.length);
+      if ('connections' in args && Array.isArray(args.connections)) return Math.max(1, args.connections.length);
+    }
+    return 1;
+  }
+
   function makePendingAction(call: ToolCall): PendingAction {
     actionSeq += 1;
     const def = registry.get(call.name);
@@ -207,7 +234,7 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
         risk: def?.risk ?? 'medium',
       },
       preview: describeCall(call),
-      estimatedOps: 1,
+      estimatedOps: estimateCallOps(call),
       createdAt: now().toISOString(),
     };
   }

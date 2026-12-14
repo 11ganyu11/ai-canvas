@@ -13,24 +13,40 @@ import type { ElementStyle } from '../types/canvas';
  * 菱形/三角形/六边形/圆柱是用 SVG 画的，走 CSS 变量 `--el-fill` / `--el-stroke`，
  * 所以这里同时把变量挂上去，渲染层不用关心是哪种画法。
  */
-export function elementPaintStyle(style: ElementStyle | undefined): CSSProperties {
+export interface ElementPaintOptions {
+  /**
+   * 菱形/三角形/六边形/圆柱这类 SVG 轮廓图形：
+   * 外层 div 必须保持透明无边框，只挂 `--el-*` CSS 变量给内部 SVG，
+   * 不能输出内联 `background`/`border*`，否则内联样式优先级高于 CSS 会透出一层矩形方框。
+   */
+  svgShape?: boolean;
+}
+
+export function elementPaintStyle(
+  style: ElementStyle | undefined,
+  options?: ElementPaintOptions,
+): CSSProperties {
   if (style === undefined) return {};
+  const svgShape = options?.svgShape === true;
   const paint: CSSProperties & Record<string, string | number | undefined> = {};
   if (style.fill !== undefined) {
-    paint.background = style.fill;
+    if (!svgShape) paint.background = style.fill;
     paint['--el-fill'] = style.fill;
   }
   if (style.stroke !== undefined) {
-    paint.borderColor = style.stroke;
+    if (!svgShape) paint.borderColor = style.stroke;
     paint['--el-stroke'] = style.stroke;
   }
   if (style.strokeWidth !== undefined) {
     // 宽度给 0 等于「要边框但看不见」，那不如明确成没有边框。
     if (style.strokeWidth <= 0) {
-      paint.borderStyle = 'none';
+      if (!svgShape) paint.borderStyle = 'none';
+      paint['--el-stroke-width'] = 0;
     } else {
-      paint.borderStyle = 'solid';
-      paint.borderWidth = style.strokeWidth;
+      if (!svgShape) {
+        paint.borderStyle = 'solid';
+        paint.borderWidth = style.strokeWidth;
+      }
       paint['--el-stroke-width'] = style.strokeWidth;
     }
   }

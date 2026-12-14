@@ -116,6 +116,45 @@ describe('toSvg · 导出的是一张完整的图', () => {
     // 没有箭头时不该多出三角形：只剩那条线的 path
     expect(svg.match(/<path /gu)?.length).toBe(svg.match(/fill="none" stroke="#8b97a8"/gu)?.length);
   });
+
+  it('连线标签、虚线样式与直线双箭头都能正确导出', () => {
+    const a = shape('a', { x: 0, y: 0 });
+    const b = shape('b', { x: 300, y: 0 });
+    const c = {
+      id: 'c1',
+      type: 'connector',
+      from: { kind: 'element', elementId: 'a', anchor: 'right' },
+      to: { kind: 'element', elementId: 'b', anchor: 'left' },
+      routing: 'straight',
+      label: '校验 & 放行',
+      z: 9,
+      style: { strokeStyle: 'dashed', arrowStart: true, arrowEnd: true },
+      meta: { createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' },
+    } as CanvasElement;
+    const svg = toSvg(doc([a, b, c])).svg;
+    expect(svg).toContain('stroke-dasharray="7 5"');
+    expect(svg).toContain('校验 &amp; 放行');
+    // 线身 1 条 + 起点箭头 1 条 + 终点箭头 1 条
+    expect(svg.match(/<path /gu)?.length).toBe(3);
+  });
+
+  it('几何元素的旋转、透明度、自定义圆角、水平对齐与背景色转义全部保留', () => {
+    const box = shape('a', {
+      x: 10,
+      y: 20,
+      width: 120,
+      height: 60,
+      rotation: 30,
+      text: '左对齐文字',
+      style: { opacity: 0.6, cornerRadius: 16, textAlign: 'left' },
+    });
+    const svg = toSvg(doc([box]), { background: '#fff" onload="evil()' }).svg;
+    expect(svg).toContain('transform="rotate(30 70 50)"');
+    expect(svg).toContain('opacity="0.6"');
+    expect(svg).toContain('rx="16"');
+    expect(svg).toContain('text-anchor="start"');
+    expect(svg).toContain('fill="#fff&quot; onload=&quot;evil()"');
+  });
 });
 
 describe('toJson · 导出的就是数据本身', () => {

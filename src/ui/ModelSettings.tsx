@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ExecutionMode } from '../agent/protocol';
 import { describeExecutionMode } from './execution-mode';
 import { MODEL_OPTIONS, describeModel, probeChatModel, type ChatProbe, type ModelConfig } from './model-config';
@@ -54,9 +54,33 @@ export function ModelSettings({
   const [chatProbing, setChatProbing] = useState(false);
   /** 「试一下」成功后拿到的真实模型清单，用来把固定下拉换成真列表。 */
   const [detectedModels, setDetectedModels] = useState<string[] | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  const probeSeqRef = useRef(0);
   /** 表单浮在哪个高度（视口坐标）。null 表示还没量过。 */
   const [top, setTop] = useState<number | null>(null);
+
+  // 展开浮层时支持按 Esc 或点击面板外部收起，无需每次再去找「收起 / 取消」按钮。
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setOpen(false);
+      }
+    };
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target;
+      if (target instanceof Node && rootRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, [open]);
 
   /** 检测成功过就用真列表，否则用固定的几个常用模型。 */
   const modelSuggestions =
@@ -65,9 +89,12 @@ export function ModelSettings({
   function expand(): void {
     // 每次展开都从「当前真正生效的配置」重新开始，
     // 免得上次改了一半没保存的内容阴魂不散。
+    probeSeqRef.current += 1;
     setDraft(config);
     setProbe(null);
+    setProbing(false);
     setChatProbe(null);
+    setChatProbing(false);
     setDetectedModels(null);
     // 贴着「设置」按钮的下沿出来 —— 它是个浮层，位置得自己算，
     // 交给 CSS 猜的话侧栏一滚动就又对不上了。
@@ -81,19 +108,27 @@ export function ModelSettings({
     setOpen(false);
   }
 
+  const modeClass = config.useMock ? 'is-mock' : 'is-real';
+
   return (
-    <div className="model-settings">
+    <div className="model-settings" ref={rootRef}>
       <div className="model-bar" ref={barRef}>
-        <span className="model-label">
+        <span className={`model-label ${modeClass}`}>
           模型：
-          <strong className={config.useMock ? 'is-mock' : 'is-real'}>{describeModel(config)}</strong>
+          <strong className={modeClass}>{describeModel(config)}</strong>
           <span className="model-sub">
             {/* 用「30 步」不是「最多 30 步」：这一行还挂着模型名，
                 360px 的侧栏里多两个字就会被截成「最多 10…」。 */}
             {execMode === 'auto_with_rollback' ? '自动执行' : '先确认'} · {stepLimit} 步
           </span>
         </span>
-        <button type="button" className="ghost" onClick={() => (open ? setOpen(false) : expand())}>
+        <button
+          type="button"
+          className="ghost"
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          onClick={() => (open ? setOpen(false) : expand())}
+        >
           {open ? '收起' : '设置'}
         </button>
       </div>
@@ -101,6 +136,8 @@ export function ModelSettings({
       {open && (
         <div
           className="model-form"
+          role="dialog"
+          aria-label="模型与执行设置"
           style={{
             top: top ?? undefined,
             right: 16,
@@ -184,9 +221,11 @@ export function ModelSettings({
                   className="ghost"
                   disabled={chatProbing}
                   onClick={() => {
+                    const seq = (probeSeqRef.current += 1);
                     setChatProbing(true);
                     setChatProbe(null);
                     void probeChatModel(draft).then((result) => {
+                      if (probeSeqRef.current !== seq) return;
                       setChatProbing(false);
                       setChatProbe(result);
                       if (result.models.length > 0) setDetectedModels(result.models);
@@ -238,9 +277,11 @@ export function ModelSettings({
                     className="ghost"
                     disabled={probing}
                     onClick={() => {
+                      const seq = (probeSeqRef.current += 1);
                       setProbing(true);
                       setProbe(null);
                       void probeEmbedding(draft, embedding).then((result) => {
+                        if (probeSeqRef.current !== seq) return;
                         setProbing(false);
                         setProbe(result.ok ? `连上了 · ${result.dims} 维` : `没连上：${result.message}`);
                       });

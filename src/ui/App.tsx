@@ -751,9 +751,14 @@ export function App({
     autosaveRef.current?.setKey(currentProjectId);
   }, [currentProjectId]);
 
-  // 元素数会变：列表里那行「12 个元素」不能停在打开时的那一刻。
-  // 防抖 600ms —— 拖一次滑块会连着改很多次，没必要每次都写一遍清单。
+  // 元素数或标题变了才更新项目清单（平移/缩放只改 doc.viewport，不该触发整份项目索引写盘
+  // 与左侧 ProjectPanel 重读所有项目缩略图）。
+  const projectSyncMountRef = useRef(true);
   useEffect(() => {
+    if (projectSyncMountRef.current) {
+      projectSyncMountRef.current = false;
+      return;
+    }
     const timer = setTimeout(() => {
       setProjects((prev) => {
         const now = new Date().toISOString();
@@ -766,7 +771,7 @@ export function App({
       });
     }, 600);
     return () => clearTimeout(timer);
-  }, [doc, backend, currentProjectId]);
+  }, [doc.elements, doc.title, backend, currentProjectId]);
 
   // Agent 改完画布，如果它画到可视区外面去了，就把视野拉过去。
   //

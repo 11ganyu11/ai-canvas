@@ -1039,3 +1039,71 @@ describe('toOpenAIMessages · tool_calls 必须条条有回执', () => {
     expect(out.filter((m) => m.role === 'tool')).toHaveLength(1);
   });
 });
+
+describe('P1 回归 · SSE 尾部 flush、自动重试、空闲超时与连线可见性', () => {
+  it('SSE 最后一帧缺少结尾空行时，EOF flush 仍完整输出尾字', async () => {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`data: ${delta('前半段')}\n\n`));
+        controller.enqueue(encoder.encode(`data: ${delta('尾字不带空行', 'stop')}`));
+        controller.close();
+      },
+    });
+    const response = new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    const { events } = await run(response);
+    expect(textOf(events)).toBe('前半段尾字不带空行');
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'complete' });
+  });
+
+  it('首次遇到 429 限流会自动退避重试，第二次成功时照常完成', async () => {
+    let attempts = 0;
+    const fetchImpl = (async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return new Response('rate limited', { status: 429, headers: { 'retry-after': '0' } });
+      }
+      return sse(delta('重试后成功', 'stop'));
+    }) as unknown as typeof fetch;
+
+    const runtime = createOpenAIRuntime(CONFIG, { fetchImpl, maxRetries: 1, retryDelayMs: 5 });
+    const events = await collect(runtime.run(makeInput()));
+    expect(attempts).toBe(2);
+    expect(textOf(events)).toBe('重试后成功');
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'complete' });
+  });
+
+  it('流式响应中途挂死超过 idleTimeoutMs 会报错并结束，不会永久卡住', async () => {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`data: ${delta('卡住前')}\n\n`));
+      },
+      cancel() {},
+    });
+    const response = new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    const runtime = createOpenAIRuntime(CONFIG, {
+      fetchImpl: spyFetch(response).impl,
+      idleTimeoutMs: 40,
+      maxRetries: 0,
+    });
+
+    const events = await collect(runtime.run(makeInput()));
+    expect(textOf(events)).toBe('卡住前');
+    expect(errorOf(events)?.code).toBe('MODEL_ERROR');
+    expect(errorOf(events)?.message).toContain('超时');
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'aborted' });
+  });
+
+  it('buildSystemPrompt 会列出进入预算的连线 ID、起止与标签，让模型能直接引用连线', () => {
+    const ctx = makeContext({}, {}, {
+      connectors: [
+        { id: 'c1', from: 's1', to: 's2', label: '' },
+        { id: 'c2', from: 's2', to: 's3', label: '是' },
+      ],
+    });
+    const prompt = buildSystemPrompt(ctx);
+    expect(prompt).toContain('[c1] 连线 s1→s2');
+    expect(prompt).toContain('[c2] 连线 s2→s3「是」');
+  });
+});

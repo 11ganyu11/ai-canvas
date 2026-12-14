@@ -63,6 +63,19 @@ const DONE_LABEL: Record<string, string> = {
   awaiting_approval: '等你确认',
 };
 
+const RUN_STATUS_LABEL: Record<string, string> = {
+  idle: '准备中',
+  thinking: '思考中',
+  calling_tool: '调用工具中',
+  streaming: '回复中',
+};
+
+const RISK_LABEL: Record<string, string> = {
+  low: '低',
+  medium: '中',
+  high: '高',
+};
+
 /** 把 `**粗体**` / `` `代码` `` 渲染成真元素，别让星号原样出现在气泡里。 */
 function renderInline(text: string): ReactNode[] {
   return parseInline(text).map((span, index) => {
@@ -278,10 +291,10 @@ export function ChatPanel({
   }, [draft]);
   const [doneReason, setDoneReason] = useState<string | null>(null);
 
-  // 对话区自己滚到底。不做这件事的话，回答一长就停在顶部：
-  // 新消息、执行轨迹、挂在回答下面的「下一步建议」全在视口外面，
-  // 看上去像「它没回我」。
+  // 对话区智能跟底：用户本来在底部时才跟着流式输出滚到底；
+  // 如果用户正在往上翻看历史记录，不再强行拽回底部打断阅读。
   const chatLogRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
 
   /**
    * 「试试这几句」的种子。用打开时间当起点 —— **每次刷新页面都换一批**，
@@ -297,7 +310,7 @@ export function ChatPanel({
   const lastSuggestionsRef = useRef<readonly string[]>([]);
   useEffect(() => {
     const node = chatLogRef.current;
-    if (node === null) return;
+    if (node === null || !stickToBottomRef.current) return;
     node.scrollTop = node.scrollHeight;
   }, [blocks, doneReason, busy, plan]);
 
@@ -382,6 +395,7 @@ export function ChatPanel({
   function sendText(raw: string): void {
     const text = raw.trim();
     if (text === '' || busy) return;
+    stickToBottomRef.current = true;
     setInput('');
     setPlan([]);
     setDoneReason(null);
@@ -560,13 +574,18 @@ export function ChatPanel({
       (sum, patch) => sum + patch.ops.filter((op) => op.kind === 'add').length,
       0,
     );
+    const elements = store.listElements();
+    let connectorCount = 0;
+    for (const el of elements) {
+      if (isConnector(el)) connectorCount += 1;
+    }
     return suggestFollowUps({
       toolNames: toolNamesOf(calls),
       changeCount: touched.length,
       addedCount: added,
-      elementCount: store.listElements().length,
-      connectorCount: store.listElements().filter((el) => isConnector(el)).length,
-      findingCount: analyzeCanvas(store.listElements()).findings.length,
+      elementCount: elements.length,
+      connectorCount,
+      findingCount: analyzeCanvas(elements).findings.length,
     });
   }
 
@@ -653,7 +672,14 @@ export function ChatPanel({
         onEmbedding={applyEmbedding}
       />
 
-      <div className="chat-log" ref={chatLogRef}>
+      <div
+        className="chat-log"
+        ref={chatLogRef}
+        onScroll={(event) => {
+          const node = event.currentTarget;
+          stickToBottomRef.current = node.scrollHeight - node.scrollTop - node.clientHeight <= 48;
+        }}
+      >
         {blocks.length === 0 && (
           // 每条提示单独一行并且能点。原来三个例子挤成一段用 / 分隔，
           // 在 320px 宽的侧栏里会断在词中间（「记得改密 / 码」）。
@@ -782,21 +808,26 @@ export function ChatPanel({
                   )}
                 </div>
                 {open && <div className="explain-box">{explainFor(block.turn)}</div>}
-                {lastTextOfTurn(block) && followUpsFor(block.turn).length > 0 && (
-                  <div className="follow-ups" role="group" aria-label="接下来可以做什么">
-                    {followUpsFor(block.turn).map((suggestion) => (
-                      <button
-                        key={suggestion}
-                        type="button"
-                        className="follow-up"
-                        title="点一下直接发出去"
-                        onClick={() => sendText(suggestion)}
-                      >
-                        {suggestion}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                {(() => {
+                  if (!lastTextOfTurn(block)) return null;
+                  const followUps = followUpsFor(block.turn);
+                  if (followUps.length === 0) return null;
+                  return (
+                    <div className="follow-ups" role="group" aria-label="接下来可以做什么">
+                      {followUps.map((suggestion) => (
+                        <button
+                          key={suggestion}
+                          type="button"
+                          className="follow-up"
+                          title="点一下直接发出去"
+                          onClick={() => sendText(suggestion)}
+                        >
+                          {suggestion}
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
             );
           }
@@ -813,7 +844,9 @@ export function ChatPanel({
           <div className="approval-card">
             <strong>需要你确认：{pending.tool.title}</strong>
             <div className="muted">{pending.preview}</div>
-            <div className="muted">这条操作会影响 {pending.estimatedOps} 处，风险等级 {pending.tool.risk}。</div>
+            <div className="muted">
+              这条操作会影响 {pending.estimatedOps} 处，风险等级 {RISK_LABEL[pending.tool.risk] ?? pending.tool.risk}。
+            </div>
             {approvalDraft !== null && (
               <div className="approval-edit">
                 <div className="muted">
@@ -871,7 +904,11 @@ export function ChatPanel({
       </div>
 
       <div className="chat-status">
-        {busy ? `运行中 · ${status}` : doneReason !== null ? DONE_LABEL[doneReason] ?? doneReason : '待命'}
+        {busy
+          ? `运行中 · ${RUN_STATUS_LABEL[status] ?? status}`
+          : doneReason !== null
+            ? DONE_LABEL[doneReason] ?? doneReason
+            : '待命'}
         {busy && <WaitTimer since={runStart} />}
         {busy && (
           <button type="button" className="ghost" onClick={() => session.abort()}>

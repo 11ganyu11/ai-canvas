@@ -116,7 +116,13 @@ export function createRetrieverFor(
   let memo: { signature: string; embedder: EmbeddingProvider } | null = null;
 
   function signatureOf(model: ModelConfig, settings: EmbeddingSettings): string {
-    return [model.useMock ? 'mock' : 'real', model.baseUrl, model.apiKey, settings.model].join('\u0000');
+    return [
+      model.useMock ? 'mock' : 'real',
+      model.baseUrl,
+      model.apiKey,
+      settings.enabled ? 'on' : 'off',
+      settings.model,
+    ].join('\u0000');
   }
 
   function embedderNow(): EmbeddingProvider | null {
@@ -132,11 +138,11 @@ export function createRetrieverFor(
 
   return {
     kind: 'hybrid',
-    async search(query, store, limit) {
+    async search(query, store, limit, signal) {
       const embedder = embedderNow();
       // 没有向量时也要保留同义词扩展 —— 纯关键词在「付款 / 支付」这类说法差异上查不到。
       const retriever = embedder === null ? createHybridRetriever() : createHybridRetriever({ embedder });
-      return retriever.search(query, store, limit);
+      return retriever.search(query, store, limit, signal);
     },
   };
 }

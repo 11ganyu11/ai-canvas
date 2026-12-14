@@ -146,6 +146,28 @@ describe('createRetrieverFor · 关键词、同义词、向量三档', () => {
     embedding = ON;
     expect((await retriever.search('账号进不去', store)).map((hit) => hit.id)).toEqual(['e1']);
     expect(calls).toBe(1);
+
+    // 关掉开关后必须立刻失效，不能继续命中旧缓存发向量请求。
+    embedding = { ...ON, enabled: false };
+    expect((await retriever.search('账号进不去', store)).map((hit) => hit.id)).toEqual([]);
+    expect(calls).toBe(1);
+  });
+
+  it('透传 AbortSignal：已中止时不再继续检索或回退关键词', async () => {
+    const store = storeOf([text('e1', '登录失败')]);
+    const controller = new AbortController();
+    controller.abort();
+    const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
+      if (init?.signal?.aborted) {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        throw err;
+      }
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const retriever = createRetrieverFor(() => ({ model: REAL, embedding: ON }), { fetchImpl });
+    await expect(retriever.search('登录', store, 5, controller.signal)).rejects.toThrow();
   });
 });
 

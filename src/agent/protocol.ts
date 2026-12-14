@@ -117,6 +117,8 @@ export interface CanvasContext {
   nearby: NearbyElements;
   tree: ElementTree;
   budget: ContextBudget;
+  /** 本轮进入预算的连线清单（含 id、起止与标签），确保占了预算的连线模型也真的看得见。 */
+  connectors?: Array<{ id: ElementId; from: string; to: string; label: string }>;
   /**
    * 画布体检结论（P1「主动发现孤立节点、重复内容、层级混乱」）。
    *

@@ -341,9 +341,12 @@ export function CanvasView({
   // 文字装不下就把框放高。
   //
   // 用 layout effect：改完立刻重排，用户不会看到「先溢出一下再跳回来」。
-  // 依赖只看 doc —— 选中态、拖动预览这些渲染不该触发重新测量。
+  // 依赖只看 doc.elements —— 平移/缩放（只改 doc.viewport）和选中态、拖动预览
+  // 都不该触发 DOM Range 测量与强制同步重排。
   //
   // 只看文本元素。图形上的文字是标签，框是用户画的形状，不该被几个字撑变形。
+  const zoomRef = useRef(doc.viewport.zoom);
+  zoomRef.current = doc.viewport.zoom;
   useLayoutEffect(() => {
     const root = viewportRef.current;
     if (root === null) return;
@@ -367,7 +370,7 @@ export function CanvasView({
       // padding 是 CSS 值（getComputedStyle 给的是未缩放的布局值），不用除。
       const contentHeight = worldContentHeight(
         range.getBoundingClientRect().height,
-        doc.viewport.zoom,
+        zoomRef.current,
         padding,
       );
       const next = fitTextBox(
@@ -378,10 +381,12 @@ export function CanvasView({
     }
     // 一次性提交：三个文本框同时溢出就是一条记录，不是三条。
     if (patches.length > 0) store.updateElements(patches, 'system');
-  }, [doc, store]);
+  }, [doc.elements, store]);
 
   const selected = new Set(selection);
-  const lookup = (id: ElementId): CanvasElement | undefined => store.getElement(id);
+  const elementById = new Map(doc.elements.map((el) => [el.id, el]));
+  const lookup = (id: ElementId): CanvasElement | undefined => elementById.get(id);
+  const dragById = drag === null ? null : new Map(drag.group.map((entry) => [entry.id, entry]));
 
   const connectors = doc.elements.filter(isConnector);
   // 端点被删掉的连线交给 `endpointPoint` 的既有兜底（画在原点），
@@ -393,11 +398,11 @@ export function CanvasView({
   // 少一个都不行 —— 直线要朝框心求交（aimAtOutline），端点按新盒子算、
   // 求交却按旧盒子算的话，线在拖动过程中会离开框，松手才「啪」地跳回来。
   const lookupForRender = (id: ElementId): GeometricElement | undefined => {
-    const base = doc.elements.find((el) => el.id === id);
+    const base = elementById.get(id);
     if (base === undefined || !isGeometric(base)) return undefined;
     if (resize !== null && resize.id === id) return { ...base, ...resize.box };
-    if (drag !== null) {
-      const item = drag.group.find((entry) => entry.id === id);
+    if (drag !== null && dragById !== null) {
+      const item = dragById.get(id);
       if (item !== undefined) {
         return { ...base, x: item.x + drag.dx + drag.snapDx, y: item.y + drag.dy + drag.snapDy };
       }
@@ -422,10 +427,8 @@ export function CanvasView({
           };
         });
   const ends = assignEndpoints(drawnConnectors, lookupForRender);
-  // 端点挂哪条边也按这一帧的盒子算 —— 否则拖到一半还按老位置选边，
-  // 一松手边就换了，用户看到的是「停下之后箭头突然转向」。
-  const lookupSides = lookupForRender;
-  const sideEnds = drag === null ? ends : assignEndpoints(drawnConnectors, lookupSides);
+  // 端点挂哪条边与端点坐标共用同一帧盒子计算结果，避免重复跑第二遍 assignEndpoints。
+  const sideEnds = ends;
   const fallbackEnds = (connector: ConnectorElement): { start: Point; end: Point } => ({
     start: endpointPoint(connector.from, lookupForRender),
     end: endpointPoint(connector.to, lookupForRender),
@@ -1102,28 +1105,32 @@ export function CanvasView({
             const labelPoint = (offset: number, along = 0.5) =>
               connectorLabelOnPath(d, offset, along) ??
               connectorLabelPoint(fromLifted, toLifted, offset, connector.routing as ConnectorRouting);
-            const hitsElement = (point: { x: number; y: number }): boolean =>
-              store.listElements().some((other) => {
-                if (!isGeometric(other)) return false;
-                const box = getElementBounds(other);
-                const pad = 4;
-                return (
-                  point.x > box.x - pad &&
-                  point.x < box.x + box.width + pad &&
-                  point.y > box.y - pad &&
-                  point.y < box.y + box.height + pad
-                );
-              });
-            // 先把「沿线的位置」也一起试：短线段上光往外让是让不开的
-            // （菱形到子节点那段只有几十像素，往外 36px 仍然在框里）。
             let label = labelPoint(12);
-            for (const along of [0.5, 0.35, 0.65, 0.25, 0.75]) {
-              let found = false;
-              for (const offset of [12, 20, 28, 36]) {
-                const candidate = labelPoint(offset, along);
-                if (!hitsElement(candidate)) { label = candidate; found = true; break; }
+            // 没有标签文字时跳过 20 次全表避让扫描，仅在真正有标签时再避让元素。
+            if (connector.label !== '') {
+              const hitsElement = (point: { x: number; y: number }): boolean =>
+                shapes.some((other) => {
+                  const box = getElementBounds(other);
+                  const pad = 4;
+                  return (
+                    point.x > box.x - pad &&
+                    point.x < box.x + box.width + pad &&
+                    point.y > box.y - pad &&
+                    point.y < box.y + box.height + pad
+                  );
+                });
+              for (const along of [0.5, 0.35, 0.65, 0.25, 0.75]) {
+                let found = false;
+                for (const offset of [12, 20, 28, 36]) {
+                  const candidate = labelPoint(offset, along);
+                  if (!hitsElement(candidate)) {
+                    label = candidate;
+                    found = true;
+                    break;
+                  }
+                }
+                if (found) break;
               }
-              if (found) break;
             }
             const active = selected.has(connector.id);
             return (
@@ -1242,10 +1249,13 @@ export function CanvasView({
                 zIndex: el.z,
                 transform: el.rotation === 0 ? undefined : `rotate(${el.rotation}deg)`,
                 // 样式字段（fill / stroke / strokeWidth / cornerRadius / opacity）在契约里
-                // 一直都有，但只有内联写出来才看得见。菱形等用 SVG 画的外观走
-                // CSS 变量，DOM 画的外观走 background / border。
-                ...elementPaintStyle(el.style),
-                ...(el.style?.cornerRadius === undefined
+                // 一直都有，但只有内联写出来才看得见。菱形等 SVG 轮廓图形只挂 CSS 变量，
+                // 不写外层 background/border/borderRadius，避免外层透出矩形方框。
+                ...elementPaintStyle(el.style, {
+                  svgShape: el.type === 'shape' && SHAPE_OUTLINES[el.shape] !== undefined,
+                }),
+                ...(el.style?.cornerRadius === undefined ||
+                (el.type === 'shape' && SHAPE_OUTLINES[el.shape] !== undefined)
                   ? {}
                   : { borderRadius: el.style.cornerRadius }),
                 ...(el.style?.opacity === undefined ? {} : { opacity: el.style.opacity }),

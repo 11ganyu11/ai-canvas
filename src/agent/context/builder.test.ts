@@ -502,8 +502,17 @@ describe('createContextBuilder · budget 与裁剪', () => {
 
     expect(collectIds(b.tree.roots)).toEqual(['s1']);
     expect(b.nearby.items).toEqual([]);
+    expect(b.connectors).toEqual([]);
     expect(b.summary.textDigest).toContain('开始');
     expect(b.summary.textDigest).not.toContain('凭证有效');
+  });
+
+  it('进入预算的连线会带在 context.connectors 里（含 id 与标签）', () => {
+    const b = createContextBuilder().build({ store: fixtureStore() });
+    expect(b.connectors).toEqual([
+      { id: 'c1', from: 's1', to: 's2', label: '' },
+      { id: 'c2', from: 's2', to: 's3', label: '是' },
+    ]);
   });
 });
 
@@ -547,6 +556,7 @@ describe('createContextBuilder · 纯函数与快照', () => {
     expect(Object.keys(b).sort()).toEqual([
       'analysis',
       'budget',
+      'connectors',
       'nearby',
       'selected',
       'summary',

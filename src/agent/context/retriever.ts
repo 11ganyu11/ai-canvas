@@ -165,7 +165,8 @@ export function createHybridRetriever(options: HybridRetrieverOptions = {}): Ele
       scored.sort((a, b) => b.score - a.score || a.el.id.localeCompare(b.el.id));
       const chosen = max > 0 ? scored.slice(0, max) : scored;
       const degrees = computeDegrees(elements);
-      const lookup = (id: ElementId): CanvasElement | undefined => elements.find((el) => el.id === id);
+      const byId = new Map(elements.map((el) => [el.id, el]));
+      const lookup = (id: ElementId): CanvasElement | undefined => byId.get(id);
       return chosen.map((item) =>
         toDigest(item.el, { bounds: getElementBounds(item.el, lookup), degree: degrees.get(item.el.id) ?? 0 }),
       );

@@ -124,6 +124,12 @@ function renderElementList(context: CanvasContext): string[] {
     seen.add(element.id);
     lines.push(`- ${digestBody(element)}`);
   }
+  for (const conn of context.connectors ?? []) {
+    if (seen.has(conn.id)) continue;
+    seen.add(conn.id);
+    const labelPart = conn.label === '' ? '' : `「${conn.label}」`;
+    lines.push(`- [${conn.id}] 连线 ${conn.from}→${conn.to}${labelPart}`);
+  }
 
   if (context.tree.hasCycle) {
     lines.push('（有的连线绕成了环，上面的缩进没有把所有关系都表达出来）');
@@ -492,7 +498,9 @@ function applyDelta(state: DeltaState, delta: unknown): string {
   if (Array.isArray(delta.tool_calls)) {
     for (const raw of delta.tool_calls) {
       if (!isRecord(raw)) continue;
-      const index = typeof raw.index === 'number' ? raw.index : 0;
+      const index = typeof raw.index === 'number' && Number.isInteger(raw.index) ? raw.index : 0;
+      // 防止畸形分片把 drafts 数组撑爆或写到负数下标
+      if (index < 0 || index > 64) continue;
       while (state.drafts.length <= index) state.drafts.push({ id: '', name: '', argsText: '' });
       const draft = state.drafts[index]!;
 
@@ -616,9 +624,76 @@ function describe(err: unknown): string {
 
 /* ======================================================== Runtime ==== */
 
+const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
+const DEFAULT_MAX_RETRIES = 1;
+const DEFAULT_RETRY_DELAY_MS = 300;
+const MAX_RETRY_AFTER_MS = 5_000;
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || status === 502 || status === 503 || status === 504;
+}
+
+function retryDelayFromResponse(response: Response, attempt: number, baseMs: number): number {
+  const header = response.headers.get('retry-after');
+  if (header !== null && header.trim() !== '') {
+    const seconds = Number(header.trim());
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(MAX_RETRY_AFTER_MS, Math.round(seconds * 1000));
+    }
+  }
+  return Math.min(MAX_RETRY_AFTER_MS, baseMs * 2 ** attempt);
+}
+
+/** 可中断的延时等待：用户点停止时立刻唤醒退出。 */
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted === true) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+class StreamIdleTimeoutError extends Error {
+  constructor(ms: number) {
+    super(`模型响应超时（超过 ${Math.max(1, Math.round(ms / 1000))} 秒未收到新数据）`);
+    this.name = 'StreamIdleTimeoutError';
+  }
+}
+
+async function readChunkWithTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  idleTimeoutMs: number,
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  if (idleTimeoutMs <= 0) return reader.read();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      reader.read(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new StreamIdleTimeoutError(idleTimeoutMs)), idleTimeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export interface OpenAIRuntimeOptions {
   /** 换掉 fetch，测试用。 */
   fetchImpl?: typeof fetch;
+  /** 首包或流式两块之间的最大空闲毫秒数（默认 60s；0 表示不限）。 */
+  idleTimeoutMs?: number;
+  /** 对 429/502/503/504 与网络瞬断的最大自动重试次数（默认 1）。 */
+  maxRetries?: number;
+  /** 重试退避基础延时毫秒数（默认 300ms）。 */
+  retryDelayMs?: number;
 }
 
 /**
@@ -633,6 +708,9 @@ export function createOpenAIRuntime(
 ): AgentRuntime {
   const doFetch = options.fetchImpl ?? globalThis.fetch;
   const baseUrl = config.baseUrl ?? DEFAULT_BASE_URL;
+  const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+  const maxRetries = Math.max(0, options.maxRetries ?? DEFAULT_MAX_RETRIES);
+  const retryDelayMs = Math.max(0, options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS);
   const runtimeSeq = { n: 0 };
 
   return {
@@ -676,30 +754,73 @@ export function createOpenAIRuntime(
 
       const body = buildRequestBody(input, config, buildSystemPrompt(input.context, input.maxToolSteps, input.actor, input.skills));
       const endpoint = upstreamFor(baseUrl, '/chat/completions');
+      const requestInitBase: RequestInit = {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'text/event-stream',
+          authorization: `Bearer ${apiKey}`,
+          ...endpoint.headers,
+        },
+        body: JSON.stringify(body),
+      };
 
-      let response: Response;
-      try {
-        response = await doFetch(endpoint.url, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            accept: 'text/event-stream',
-            authorization: `Bearer ${apiKey}`,
-            ...endpoint.headers,
-          },
-          body: JSON.stringify(body),
-          signal: input.signal,
-        });
-      } catch (err) {
+      let response: Response | null = null;
+      let lastFetchError: unknown = null;
+
+      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
         if (aborted()) {
           yield { type: 'done', reason: 'aborted' };
           return;
         }
+        const reqController = new AbortController();
+        const forwardAbort = (): void => reqController.abort();
+        input.signal?.addEventListener('abort', forwardAbort, { once: true });
+        let timedOut = false;
+        const timeoutTimer =
+          idleTimeoutMs > 0
+            ? setTimeout(() => {
+                timedOut = true;
+                reqController.abort();
+              }, idleTimeoutMs)
+            : undefined;
+        try {
+          const candidate = await doFetch(endpoint.url, {
+            ...requestInitBase,
+            signal: reqController.signal,
+          });
+          if (candidate.ok || !isRetryableStatus(candidate.status) || attempt >= maxRetries) {
+            response = candidate;
+            break;
+          }
+          const delay = retryDelayFromResponse(candidate, attempt, retryDelayMs);
+          void candidate.body?.cancel().catch(() => undefined);
+          await sleepWithSignal(delay, input.signal);
+        } catch (err) {
+          if (aborted()) {
+            yield { type: 'done', reason: 'aborted' };
+            return;
+          }
+          lastFetchError = timedOut ? new StreamIdleTimeoutError(idleTimeoutMs) : err;
+          if (attempt >= maxRetries) break;
+          await sleepWithSignal(Math.min(MAX_RETRY_AFTER_MS, retryDelayMs * 2 ** attempt), input.signal);
+        } finally {
+          if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
+          input.signal?.removeEventListener('abort', forwardAbort);
+        }
+      }
+
+      if (aborted()) {
+        yield { type: 'done', reason: 'aborted' };
+        return;
+      }
+
+      if (response === null) {
         for (const event of fail({
           code: 'MODEL_ERROR',
-          message: `连不上模型服务（${describe(err)}）。检查网络，或者确认 baseUrl 写对了。`,
+          message: `连不上模型服务（${describe(lastFetchError)}）。检查网络，或者确认 baseUrl 写对了。`,
           recoverable: true,
-          cause: err,
+          cause: lastFetchError,
         })) {
           yield event;
         }
@@ -721,6 +842,27 @@ export function createOpenAIRuntime(
 
       const state: DeltaState = { content: '', drafts: [] };
       let sawDone = false;
+
+      const consumePayloads = (payloads: readonly string[]): string[] => {
+        const deltas: string[] = [];
+        for (const payload of payloads) {
+          if (payload === '[DONE]') {
+            sawDone = true;
+            break;
+          }
+          let chunk: unknown;
+          try {
+            chunk = JSON.parse(payload) as unknown;
+          } catch {
+            continue; // 单帧坏了不影响后面的帧
+          }
+          const choice = firstChoice(chunk);
+          if (choice === null) continue;
+          const added = applyDelta(state, choice.delta);
+          if (added !== '') deltas.push(added);
+        }
+        return deltas;
+      };
 
       const contentType = response.headers.get('content-type') ?? '';
       const streamable = contentType.includes('text/event-stream') && response.body !== null;
@@ -753,6 +895,7 @@ export function createOpenAIRuntime(
         const reader = response.body!.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
+        let streamError: unknown = null;
 
         try {
           for (;;) {
@@ -764,39 +907,49 @@ export function createOpenAIRuntime(
               return;
             }
 
-            const { done, value } = await reader.read();
+            const { done, value } = await readChunkWithTimeout(reader, idleTimeoutMs);
             if (done) break;
 
             buffer += decoder.decode(value, { stream: true });
             const { events, rest } = splitSSE(buffer);
             buffer = rest;
 
-            for (const payload of events) {
-              if (payload === '[DONE]') {
-                sawDone = true;
-                break;
-              }
-              let chunk: unknown;
-              try {
-                chunk = JSON.parse(payload) as unknown;
-              } catch {
-                continue; // 单帧坏了不影响后面的帧
-              }
-              const choice = firstChoice(chunk);
-              if (choice === null) continue;
-
-              const added = applyDelta(state, choice.delta);
-              if (added !== '') yield { type: 'text_delta', text: added };
+            for (const text of consumePayloads(events)) {
+              yield { type: 'text_delta', text };
             }
 
             if (sawDone) break;
           }
+
+          // EOF 时 flush TextDecoder 尾部字节，并解析未以空行结尾的残留帧，防止尾字或工具参数截断。
+          if (!sawDone && !aborted()) {
+            buffer += decoder.decode();
+            if (buffer.trim() !== '') {
+              const { events } = splitSSE(`${buffer}\n\n`);
+              for (const text of consumePayloads(events)) {
+                yield { type: 'text_delta', text };
+              }
+            }
+          }
+        } catch (err) {
+          streamError = err;
         } finally {
           void reader.cancel().catch(() => undefined);
         }
 
         if (aborted()) {
           yield { type: 'done', reason: 'aborted' };
+          return;
+        }
+        if (streamError !== null) {
+          for (const event of fail({
+            code: 'MODEL_ERROR',
+            message: `流式读取中断（${describe(streamError)}）。`,
+            recoverable: true,
+            cause: streamError,
+          })) {
+            yield event;
+          }
           return;
         }
       }

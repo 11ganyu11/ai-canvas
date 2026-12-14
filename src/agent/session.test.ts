@@ -1085,4 +1085,19 @@ describe('P0 回归 · 步数提示、工具署名时机、审批校验与并发
     holder.release?.();
     await firstIter.return?.();
   });
+
+  it('审批卡 estimatedOps 按真实影响元素数量计算，不再写死为 1', async () => {
+    const { session } = harness({
+      mode: 'plan_then_execute',
+      rules: [wipeRule(['s1', 's2', 'n1'])],
+      tools: (r) => r.register(makeWipeTool()),
+    });
+
+    const events = await collect(session, '清空它');
+    const pending = events.find((e) => e.type === 'pending_approval');
+    expect(pending?.type).toBe('pending_approval');
+    if (pending?.type === 'pending_approval') {
+      expect(pending.action.estimatedOps).toBe(3);
+    }
+  });
 });

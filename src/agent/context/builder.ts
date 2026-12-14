@@ -421,12 +421,24 @@ export function createContextBuilder(): ContextBuilder {
         strategy,
       };
 
+      const describeEnd = (end: ConnectorElement['from']): string =>
+        end.kind === 'element' ? end.elementId : `(${Math.round(end.x)},${Math.round(end.y)})`;
+      const includedConnectors = connectors
+        .filter((el) => includedSet.has(el.id))
+        .map((el) => ({
+          id: el.id,
+          from: describeEnd(el.from),
+          to: describeEnd(el.to),
+          label: el.label,
+        }));
+
       return {
         summary,
         selected,
         nearby,
         tree,
         budget: contextBudget,
+        connectors: includedConnectors,
         analysis: analyzeCanvas(elements),
         visibleBounds: worldRect,
       };
