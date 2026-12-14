@@ -15,12 +15,13 @@ const connector = (
   id: string,
   from: LooseEnd,
   to: LooseEnd,
+  routing: ConnectorElement['routing'] = 'straight',
 ): ConnectorElement => ({
   id,
   type: 'connector',
   from: end(from),
   to: end(to),
-  routing: 'elbow',
+  routing,
   label: '',
   z: 10,
   style: {},
@@ -137,5 +138,44 @@ describe('assignEndpoints · 每条连线该从哪一点出发', () => {
     expect(ends.toSide).toBe('left');
     expect(ends.start).toEqual({ x: 200, y: 30 });
     expect(ends.end).toEqual({ x: 400, y: 20 });
+  });
+
+  it('共干圆角折线（elbow）：一父同侧多子分支汇聚到边正中点成树杈，避免错位交叉', () => {
+    const root = { id: 'r', x: 0, y: 100, width: 120, height: 60 };
+    const k1 = { id: 'k1', x: 240, y: 0, width: 120, height: 50 };
+    const k2 = { id: 'k2', x: 240, y: 105, width: 120, height: 50 };
+    const k3 = { id: 'k3', x: 240, y: 210, width: 120, height: 50 };
+    const treeLookup = (id: string) => [root, k1, k2, k3].find((el) => el.id === id) as never;
+    const links = [k1, k2, k3].map((k, i) => ({
+      ...connector(`e${i}`, { kind: 'element', elementId: 'r', anchor: 'right' }, { kind: 'element', elementId: k.id, anchor: 'left' }, 'elbow'),
+      style: { manualRoute: true },
+    }));
+    const ends = assignEndpoints(links, treeLookup);
+    const starts = links.map((l) => ends.get(l.id)!.start);
+    // 三条分支起点全部汇集在父节点右边中点 (120, 130)
+    expect(starts).toEqual([
+      { x: 120, y: 130 },
+      { x: 120, y: 130 },
+      { x: 120, y: 130 },
+    ]);
+  });
+
+  it('无 manualRoute 的横向思维导图（4 个上下跨度很大的子节点）：整组仍统一 right → left 共干树杈，绝不拐到上下边穿框', () => {
+    const root = { id: 'root', x: 0, y: 300, width: 160, height: 60 };
+    const b1 = { id: 'b1', x: 260, y: 0, width: 160, height: 60 };
+    const b2 = { id: 'b2', x: 260, y: 200, width: 160, height: 60 };
+    const b3 = { id: 'b3', x: 260, y: 400, width: 160, height: 60 };
+    const b4 = { id: 'b4', x: 260, y: 600, width: 160, height: 60 };
+    const treeLookup = (id: string) => [root, b1, b2, b3, b4].find((el) => el.id === id) as never;
+    const links = [b1, b2, b3, b4].map((b, i) =>
+      connector(`m${i}`, { kind: 'element', elementId: 'root' }, { kind: 'element', elementId: b.id }, 'elbow'),
+    );
+    const ends = assignEndpoints(links, treeLookup);
+    for (const l of links) {
+      const info = ends.get(l.id)!;
+      expect(info.fromSide).toBe('right');
+      expect(info.toSide).toBe('left');
+      expect(info.start).toEqual({ x: 160, y: 330 });
+    }
   });
 });

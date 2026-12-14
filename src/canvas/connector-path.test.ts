@@ -72,6 +72,14 @@ describe('connectorPath · curve', () => {
   it('是三次贝塞尔（C），不是二次（Q）—— 三次才能做出 S 形', () => {
     expect(connectorPath(FROM, { x: 40, y: 90 }, 'curve')).toContain(' C ');
   });
+
+  it('给了 right → left 侧边时，哪怕上下跨度很大（|dy| >> |dx|）也坚持水平切线，绝不拧成麻花', () => {
+    const d = connectorPath({ x: 100, y: 300 }, { x: 180, y: 0 }, 'curve', {
+      fromSide: 'right',
+      toSide: 'left',
+    });
+    expect(d).toBe('M 100 300 C 140 300 140 0 180 0');
+  });
 });
 
 describe('connectorLabelPoint', () => {
@@ -284,8 +292,8 @@ describe('connectorPath · 圆角折线（elbow）', () => {
     // 先横出去一段（y 还是 100），再在 mid 处竖着走到 260，最后横着进
     expect(d).toContain(' 100 ');
     expect(d).toContain('260');
-    // 竖段在 mid 那条 x 上，横段在 y2 那条 y 上
-    expect(d).toMatch(/Q 128 100 128 110/);
+    // 竖段在 mid（x1 + 48 = 148）那条 x 上，横段在 y2 那条 y 上
+    expect(d).toMatch(/Q 148 100 148 112/);
     expect(d).toContain('260');
   });
 
@@ -307,8 +315,8 @@ describe('connectorPath · 圆角折线（elbow）', () => {
 
   it('竖着连（|dy| 更大）时先下、再横、再下', () => {
     const d = connectorPath({ x: 100, y: 100 }, { x: 160, y: 400 }, 'elbow');
-    // 先竖着出一段（x 还是 100），再在 mid 处横着走到 160，最后竖着进
-    expect(d).toMatch(/Q 100 128 110 128/);
+    // 先竖着出一段（x 还是 100），再在 mid（y1 + 48 = 148）处横着走到 160，最后竖着进
+    expect(d).toMatch(/Q 100 148 112 148/);
     expect(d).toContain('160');
     expect(d.endsWith('160 400')).toBe(true);
   });
@@ -336,7 +344,7 @@ describe('elbow · 知道两端挂在哪条边上时按法线进出', () => {
     expect(d.startsWith('M 328 201 L ')).toBe(true);
     // 最后一段必须是水平的（y 不变），不是顺着 x=219 往上爬
     expect(d.endsWith('L 219 91.5')).toBe(true);
-    expect(d).toMatch(/Q 300 91\.5 .* 91\.5/);
+    expect(d).toMatch(/Q 280 91\.5 .* 91\.5/);
   });
 
   it('两端都在上下边上：竖着出、横着走、竖着进', () => {
@@ -574,5 +582,27 @@ describe('arrowHeadAt · 箭头按边画，不看最后一段怎么拐', () => {
 
   it('gap 可以调 —— 贴边画时给 0，尖就落在边框上', () => {
     expect(arrowHeadAt({ x: 100, y: 50 }, 'right', { gap: 0 })).toBe('M 100 50 L 108 54 L 108 46 Z');
+  });
+});
+
+describe('connectorPath · 同侧外绕（right → right / left → left）', () => {
+  it('right → right 向右推出外道再向下绕行，不退化成直穿中间框的竖线', () => {
+    const d = connectorPath({ x: 200, y: 50 }, { x: 200, y: 350 }, 'elbow', {
+      fromSide: 'right',
+      toSide: 'right',
+    });
+    expect(d).toContain('242');
+    expect(d).toMatch(/Q 242 50 242 60/);
+    expect(d).toMatch(/Q 242 350 232 350/);
+  });
+
+  it('left → left 向左推出外道，并支持传入更靠外的 bypassX 避开中间更宽节点', () => {
+    const d = connectorPath({ x: 100, y: 350 }, { x: 100, y: 50 }, 'elbow', {
+      fromSide: 'left',
+      toSide: 'left',
+      bypassX: 20,
+    });
+    expect(d).toContain('Q 20 350 20 340');
+    expect(d).toContain('Q 20 50 30 50');
   });
 });

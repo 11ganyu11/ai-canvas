@@ -45,9 +45,13 @@ function n(value: number): number {
  * 而且每条弧度都不一样，读不出「这些是同一层的」。折线 + 圆角读起来是
  * 一个干净的树杈：先横出去、再竖着走到孩子的行、最后横着进孩子。
  */
-const ELBOW_STUB = 28;
+const ELBOW_STUB = 48;
+/** 两端在任一轴上距离短于这个值时（没有传侧边），退化成直连避免在极窄缝里硬拐两个弯。 */
+const ELBOW_MIN_SPAN = 56;
 /** 转弯处切掉多少做圆弧。尖角在 1.5px 的细线上会显得毛，圆角没有。 */
 const ELBOW_RADIUS = 10;
+/** 对称树杈圆角半径：在有足够臂长时拐角更柔和。 */
+const TREE_ELBOW_RADIUS = 12;
 /** 两个方向差得这么小就当成对齐了，退化成一条直线 —— 平地上硬拐两个弯更难看。 */
 const ELBOW_SAME_ROW = 8;
 
@@ -102,7 +106,7 @@ function elbowPath(x1: number, y1: number, x2: number, y2: number, options: Elbo
    * 那个框的右边框往上爬，看起来像连到了角上，还跟边框重合。
    */
   if (fromSide !== undefined && toSide !== undefined) {
-    return sidePath(x1, y1, x2, y2, fromSide, toSide, true);
+    return sidePath(x1, y1, x2, y2, fromSide, toSide, true, options.bypassX);
   }
 
   const dx = x2 - x1;
@@ -113,7 +117,7 @@ function elbowPath(x1: number, y1: number, x2: number, y2: number, options: Elbo
   // 两个节点挨得很近时（比如父节点右边缘到孩子左边缘只有 30px），
   // 折线得在这么短的一段里拐两个 90 度弯，看着像被揉皱的线。
   // 这种距离直接斜着连一条直线更干净。
-  if (Math.abs(dx) < ELBOW_STUB * 2 || Math.abs(dy) < ELBOW_STUB * 2) {
+  if (Math.abs(dx) < ELBOW_MIN_SPAN || Math.abs(dy) < ELBOW_MIN_SPAN) {
     return `M ${x1} ${y1} L ${x2} ${y2}`;
   }
 
@@ -137,11 +141,17 @@ function sidePath(
   fromSide: AnchorSide,
   toSide: AnchorSide,
   rounded: boolean,
+  bypassX?: number,
 ): string {
   const fromHoriz = fromSide === 'left' || fromSide === 'right';
   const toHoriz = toSide === 'left' || toSide === 'right';
 
   if (fromHoriz === toHoriz) {
+    // 同侧外绕（例如流程图右侧跨层长线 right → right、左侧回边 left → left）：
+    // 必须先向外侧推出一条干净的外道再转弯，绝不能退化成直穿中间方框的竖线。
+    if (fromHoriz && fromSide === toSide) {
+      return sameSideBypassH(x1, y1, x2, y2, fromSide, rounded, bypassX);
+    }
     return fromHoriz ? pathH(x1, y1, x2, y2, rounded) : pathV(x1, y1, x2, y2, rounded);
   }
 
@@ -178,6 +188,45 @@ function sidePath(
   return pathH(x1, y1, x2, y2, rounded);
 }
 
+/** 同侧外绕轨道（right → right 走右侧外道，left → left 走左侧外道），用于跨层长边与回边避让中间节点。 */
+function sameSideBypassH(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  side: 'left' | 'right',
+  rounded: boolean,
+  bypassX?: number,
+): string {
+  const dy = y2 - y1;
+  if (Math.abs(dy) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
+  const outDir = side === 'right' ? 1 : -1;
+  const sy = dy >= 0 ? 1 : -1;
+  const bypass = 42;
+  const fallbackX = side === 'right' ? Math.max(x1, x2) + bypass : Math.min(x1, x2) - bypass;
+  const outerX = n(
+    bypassX === undefined
+      ? fallbackX
+      : side === 'right'
+        ? Math.max(fallbackX, bypassX)
+        : Math.min(fallbackX, bypassX),
+  );
+  const arm1 = Math.abs(outerX - x1);
+  const arm2 = Math.abs(outerX - x2);
+  const r = n(Math.min(ELBOW_RADIUS, arm1 / 2, arm2 / 2, Math.abs(dy) / 2));
+  if (!rounded || r < 1) {
+    return `M ${x1} ${y1} L ${outerX} ${y1} L ${outerX} ${y2} L ${x2} ${y2}`;
+  }
+  return [
+    `M ${x1} ${y1}`,
+    `L ${n(outerX - outDir * r)} ${y1}`,
+    `Q ${outerX} ${y1} ${outerX} ${n(y1 + sy * r)}`,
+    `L ${outerX} ${n(y2 - sy * r)}`,
+    `Q ${outerX} ${y2} ${n(outerX - outDir * r)} ${y2}`,
+    `L ${x2} ${y2}`,
+  ].join(' ');
+}
+
 /** 横 → 竖 → 横（两端都挂在左右边上时用这个） */
 function pathH(x1: number, y1: number, x2: number, y2: number, rounded: boolean): string {
   const dx = x2 - x1;
@@ -190,9 +239,10 @@ function pathH(x1: number, y1: number, x2: number, y2: number, rounded: boolean)
   if (Math.abs(dx) < ELBOW_SAME_ROW) return `M ${x1} ${y1} L ${x2} ${y2}`;
   const sx = dx >= 0 ? 1 : -1;
   const sy = dy >= 0 ? 1 : -1;
-  // 先横到 mid、竖着走到 y2、再横进孩子
+  // 先横到 mid、竖着走到 y2、再横进孩子。
+  // 常见列间距（<= 96px）时 mid 正好落在父子正中 50%，左右 1:1 对称，不再左短右长。
   const mid = n(x1 + sx * Math.min(ELBOW_STUB, Math.abs(dx) / 2));
-    const r = n(Math.min(ELBOW_RADIUS, Math.abs(mid - x1) / 2, Math.abs(dy) / 2));
+  const r = n(Math.min(TREE_ELBOW_RADIUS, Math.abs(mid - x1) / 2, Math.abs(dy) / 2));
   if (!rounded) return `M ${x1} ${y1} L ${mid} ${y1} L ${mid} ${y2} L ${x2} ${y2}`;
   return [
     `M ${x1} ${y1}`,
@@ -214,7 +264,7 @@ function pathV(x1: number, y1: number, x2: number, y2: number, rounded: boolean)
   const sx = dx >= 0 ? 1 : -1;
   const sy = dy >= 0 ? 1 : -1;
   const mid = n(y1 + sy * Math.min(ELBOW_STUB, Math.abs(dy) / 2));
-  const r = n(Math.min(ELBOW_RADIUS, Math.abs(mid - y1) / 2, Math.abs(dx) / 2));
+  const r = n(Math.min(TREE_ELBOW_RADIUS, Math.abs(mid - y1) / 2, Math.abs(dx) / 2));
   if (!rounded) return `M ${x1} ${y1} L ${x1} ${mid} L ${x2} ${mid} L ${x2} ${y2}`;
   return [
     `M ${x1} ${y1}`,
@@ -239,6 +289,8 @@ export interface ElbowOptions {
   arrowStart?: boolean;
   /** 同上，终点那一端。 */
   arrowEnd?: boolean;
+  /** 同侧外绕（right→right / left→left）时的外道 X 坐标，用于避开中间更宽节点并错开多条外绕线。 */
+  bypassX?: number;
 }
 
 /**
@@ -269,9 +321,32 @@ export function connectorPath(
   if (routing === 'elbow') return elbowPath(x1, y1, x2, y2, options);
 
   if (routing === 'curve') {
+    const { fromSide, toSide } = options;
+    // 知道两端挂在哪条边时，严格按边的外法线方向推控制点：
+    // 横向树（right → left）永远纯水平切线 C midX y1 midX y2 x2 y2，
+    // 数学上保证同一父节点的有序子分支严格单调、绝不交缠（XMind / 飞书风格）。
+    if (fromSide !== undefined && toSide !== undefined) {
+      const fromH = fromSide === 'left' || fromSide === 'right';
+      const toH = toSide === 'left' || toSide === 'right';
+      if (fromH && toH) {
+        const midX = n((x1 + x2) / 2);
+        return `${start} C ${midX} ${y1} ${midX} ${y2} ${end}`;
+      }
+      if (!fromH && !toH) {
+        const midY = n((y1 + y2) / 2);
+        return `${start} C ${x1} ${midY} ${x2} ${midY} ${end}`;
+      }
+      const n1 = outwardNormal(fromSide);
+      const n2 = outwardNormal(toSide);
+      const dist = Math.max(24, Math.hypot(x2 - x1, y2 - y1) * 0.45);
+      const c1 = n1 === null ? { x: x1, y: y1 } : { x: n(x1 + n1.x * dist), y: n(y1 + n1.y * dist) };
+      const c2 = n2 === null ? { x: x2, y: y2 } : { x: n(x2 + n2.x * dist), y: n(y2 + n2.y * dist) };
+      return `${start} C ${c1.x} ${c1.y} ${c2.x} ${c2.y} ${end}`;
+    }
+
     const dx = x2 - x1;
     const dy = y2 - y1;
-    // 沿主轴推出控制点：竖着连就推 y，横着连就推 x。
+    // 老调用点没传侧边时，沿主轴推出控制点：竖着连就推 y，横着连就推 x。
     const vertical = Math.abs(dy) >= Math.abs(dx);
     const c1 = vertical ? { x: x1, y: n(y1 + dy * 0.4) } : { x: n(x1 + dx * 0.4), y: y1 };
     const c2 = vertical ? { x: x2, y: n(y2 - dy * 0.4) } : { x: n(x2 - dx * 0.4), y: y2 };
@@ -280,7 +355,7 @@ export function connectorPath(
 
   if (routing === 'orthogonal') {
     if (options.fromSide !== undefined && options.toSide !== undefined) {
-      return sidePath(x1, y1, x2, y2, options.fromSide, options.toSide, false);
+      return sidePath(x1, y1, x2, y2, options.fromSide, options.toSide, false, options.bypassX);
     }
     // 已经对齐就直接画一条，别输出三段重叠的路径。
     if (x1 === x2 || y1 === y2) return `${start} L ${end}`;

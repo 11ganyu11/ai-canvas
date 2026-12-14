@@ -86,15 +86,91 @@ function centerOf(bounds: Bounds): { x: number; y: number } {
  * 写着哪条边就哪条边，盒子再动也不改 —— 不然拖完线一松手就被几何纠正回去，
  * 看着像拖动没生效。
  */
+/**
+ * 判断显式锚点方向与目标盒子是否「正向相对」（目标确实落在该边外侧，而非背向）。
+ * 例如 `anchor === 'right'` 时，目标左边缘在起点右边缘右侧（容差 8px）即算正向。
+ */
+function anchorFacesTarget(anchor: AnchorSide, box: Bounds, other: Bounds): boolean {
+  const tol = 8;
+  switch (anchor) {
+    case 'right':
+      return other.x >= box.x + box.width - tol;
+    case 'left':
+      return other.x + other.width <= box.x + tol;
+    case 'bottom':
+      return other.y >= box.y + box.height - tol;
+    case 'top':
+      return other.y + other.height <= box.y + tol;
+    default:
+      return false;
+  }
+}
+
 function resolvedSide(
   anchor: AnchorSide | undefined,
   manual: boolean,
+  routing: ConnectorElement['routing'],
   box: Bounds,
   other: Bounds,
 ): AnchorSide {
   if (manual && sideOf(anchor) === 'explicit') return anchor as AnchorSide;
+  // 圆角折线（elbow）与柔和分支曲线（curve）若显式声明了锚点且目标确实位于该边外侧，直接尊重它，
+  // 避免宽扁方框上下跨度大时被射线误拐到顶/底边导致连线穿过中间的兄弟节点。
+  if (
+    (routing === 'elbow' || routing === 'curve') &&
+    sideOf(anchor) === 'explicit' &&
+    anchorFacesTarget(anchor as AnchorSide, box, other)
+  ) {
+    return anchor as AnchorSide;
+  }
   // 两个盒心重合时没有方向可言，退回「上下」这个稳妥的默认
   return sideToward(box, centerOf(other)) ?? 'bottom';
+}
+
+/**
+ * 扇出组方向统一：当同一个父节点发出多条 `elbow` 线，且所有子节点都在父节点的
+ * 同一个外侧半平面（例如横向思维导图里所有子节点都在父节点右侧，或竖向流程图里全在下方）时，
+ * 整组统一走该主方向（`right → left` / `bottom → top`），避免上下最远的两条被宽扁框拐到顶底边穿框。
+ */
+function detectFanOutAxis(
+  connectors: readonly ConnectorElement[],
+  lookup: (id: ElementId) => CanvasElement | undefined,
+): Map<ElementId, { fromSide: AnchorSide; toSide: AnchorSide }> {
+  const byParent = new Map<ElementId, Array<{ connector: ConnectorElement; fromBox: Bounds; toBox: Bounds }>>();
+  for (const connector of connectors) {
+    if ((connector.routing !== 'elbow' && connector.routing !== 'curve') || connector.style?.manualRoute === true) {
+      continue;
+    }
+    if (connector.from.kind !== 'element' || connector.to.kind !== 'element') continue;
+    const fromEl = lookup(connector.from.elementId);
+    const toEl = lookup(connector.to.elementId);
+    if (fromEl === undefined || toEl === undefined || isConnector(fromEl) || isConnector(toEl)) continue;
+    const list = byParent.get(fromEl.id);
+    const item = { connector, fromBox: boundsOf(fromEl, lookup), toBox: boundsOf(toEl, lookup) };
+    if (list === undefined) byParent.set(fromEl.id, [item]);
+    else list.push(item);
+  }
+
+  const overrides = new Map<ElementId, { fromSide: AnchorSide; toSide: AnchorSide }>();
+  const tol = 8;
+  for (const items of byParent.values()) {
+    if (items.length < 2) continue;
+    const allRight = items.every((i) => i.toBox.x >= i.fromBox.x + i.fromBox.width - tol);
+    const allLeft = items.every((i) => i.toBox.x + i.toBox.width <= i.fromBox.x + tol);
+    const allBelow = items.every((i) => i.toBox.y >= i.fromBox.y + i.fromBox.height - tol);
+    const allAbove = items.every((i) => i.toBox.y + i.toBox.height <= i.fromBox.y + tol);
+
+    let pair: { fromSide: AnchorSide; toSide: AnchorSide } | null = null;
+    if (allRight && !allBelow && !allAbove) pair = { fromSide: 'right', toSide: 'left' };
+    else if (allLeft && !allBelow && !allAbove) pair = { fromSide: 'left', toSide: 'right' };
+    else if (allBelow && !allRight && !allLeft) pair = { fromSide: 'bottom', toSide: 'top' };
+    else if (allAbove && !allRight && !allLeft) pair = { fromSide: 'top', toSide: 'bottom' };
+
+    if (pair !== null) {
+      for (const item of items) overrides.set(item.connector.id, pair);
+    }
+  }
+  return overrides;
 }
 
 function boundsOf(el: CanvasElement, lookup: (id: ElementId) => CanvasElement | undefined): Bounds {
@@ -114,10 +190,12 @@ export function assignEndpoints(
     connectorId: ElementId;
     which: 'start' | 'end';
     side: AnchorSide;
+    routing: ConnectorElement['routing'];
     /** 同一个元素同一侧一起排序时用的坐标（另一端的中心，沿边的方向） */
     sortKey: number;
   }
 
+  const fanOut = detectFanOutAxis(connectors, lookup);
   const slots: Slot[] = [];
   const resolved = new Map<ElementId, { fromEl: CanvasElement; toEl: CanvasElement; fromSide: AnchorSide; toSide: AnchorSide }>();
 
@@ -131,8 +209,11 @@ export function assignEndpoints(
     const fromBox = boundsOf(fromEl, lookup);
     const toBox = boundsOf(toEl, lookup);
     const manual = connector.style?.manualRoute === true;
-    const fromSide = resolvedSide(connector.from.anchor, manual, fromBox, toBox);
-    const toSide = resolvedSide(connector.to.anchor, manual, toBox, fromBox);
+    const fan = fanOut.get(connector.id);
+    const fromSide =
+      fan !== undefined ? fan.fromSide : resolvedSide(connector.from.anchor, manual, connector.routing, fromBox, toBox);
+    const toSide =
+      fan !== undefined ? fan.toSide : resolvedSide(connector.to.anchor, manual, connector.routing, toBox, fromBox);
 
     resolved.set(connector.id, { fromEl, toEl, fromSide, toSide });
     const vertical = fromSide === 'top' || fromSide === 'bottom';
@@ -140,6 +221,7 @@ export function assignEndpoints(
       connectorId: connector.id,
       which: 'start',
       side: fromSide,
+      routing: connector.routing,
       sortKey: vertical ? toBox.x + toBox.width / 2 : toBox.y + toBox.height / 2,
     });
     const toVertical = toSide === 'top' || toSide === 'bottom';
@@ -147,6 +229,7 @@ export function assignEndpoints(
       connectorId: connector.id,
       which: 'end',
       side: toSide,
+      routing: connector.routing,
       sortKey: toVertical ? fromBox.x + fromBox.width / 2 : fromBox.y + fromBox.height / 2,
     });
   }
@@ -171,10 +254,18 @@ export function assignEndpoints(
     if (element === undefined) continue;
     const bounds = boundsOf(element, lookup);
     const sorted = [...list].sort((a, b) => a.sortKey - b.sortKey || a.connectorId.localeCompare(b.connectorId));
+    // 共干树杈 / 同源曲线扇出：当同元素同侧发出的全部是 elbow 或 curve 起点时，
+    // 统一从边正中点出发，避免错位交叉；直线（straight）与入边终点仍按序分散。
+    const busOrigin =
+      sorted.length > 1 &&
+      sorted.every((slot) => slot.which === 'start' && (slot.routing === 'elbow' || slot.routing === 'curve'));
     for (const [index, slot] of sorted.entries()) {
+      const rawPoint = busOrigin
+        ? spreadPoint(bounds, side, 0, 1)
+        : spreadPoint(bounds, side, index, sorted.length);
       // 椭圆/菱形这类形状，包围盒上的点落在形状外面 —— 收回到轮廓上，
       // 不然线进来以后箭头悬在空白里（用户说的「箭头出去了」）。
-      const point = projectOntoOutline(bounds, element, spreadPoint(bounds, side, index, sorted.length));
+      const point = projectOntoOutline(bounds, element, rawPoint);
       points.set(`${slot.connectorId}\u0000${slot.which}`, point);
     }
   }

@@ -133,17 +133,11 @@ function normalizeDoc(input: CanvasDoc): CanvasDoc {
 }
 
 /**
- * 老文档里的折线一律改直。
- *
- * 2026-12-01 起新画的线都是直线，但之前存下来的 `orthogonal` / `elbow` / `curve`
- * 还在 —— 用户看到的就是「AI 画的线和我手动画的不一样」。既然画布已经没有
- * 折线的入口（工具、技能、默认值全改了），留着这些值只会让同一种元素有两种样子。
- * 只改 routing，不动几何：端点本来就在边上，变直不会把线穿回框里。
+ * 加载文档时按 z 升序归一化，保留合法的连线走线方式（直线 / 圆角折线等），
+ * 不再强行把 `elbow` 等折线抹成 `straight`，确保刷新前后走线一致。
  */
 function normalizeElements(elements: readonly CanvasElement[]): CanvasElement[] {
-  return [...elements]
-    .sort(byZ)
-    .map((el) => (isConnector(el) && el.routing !== 'straight' ? { ...el, routing: 'straight' as const } : el));
+  return [...elements].sort(byZ);
 }
 
 function describeTypes(elements: CanvasElement[]): string {

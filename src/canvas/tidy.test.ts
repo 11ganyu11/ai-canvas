@@ -7,6 +7,8 @@ import {
   TIDY_CLUSTER_GAP,
   TIDY_GAP_Y,
   connectorAnchors,
+  planCompactSizes,
+  planHierarchyStyles,
   planPolish,
   planTidy,
 } from './tidy';
@@ -307,6 +309,147 @@ describe('planTidy · 去交叉（重心法）', () => {
     for (let i = 1; i < xs.length; i += 1) expect(xs[i]! - xs[i - 1]!).toBeGreaterThanOrEqual(150);
     const ys = kids.map((kid) => after(plan, kid).y);
     expect(new Set(ys).size).toBe(1);
+  });
+});
+
+describe('planTidy · 思维导图横向树形排版与分层现代配色', () => {
+  it('无箭头单根树自动采用横向树形布局：父节点严格居中、同级左对齐、连线右出左进圆角折线', () => {
+    const noArrowConn = (id: string, from: string, to: string): ConnectorElement => ({
+      ...connector(id, from, to),
+      routing: 'straight',
+      style: { arrowEnd: false },
+    });
+    const root = shape('root', 50, 50, 1, '计算机系统导论');
+    const b1 = shape('b1', 200, 10, 2, '数据表示');
+    const b2 = shape('b2', 200, 300, 3, '操作系统');
+    const l1 = shape('l1', 420, 0, 4, '二进制');
+    const l2 = shape('l2', 420, 90, 5, '编码校验');
+    const l3 = shape('l3', 420, 280, 6, '进程线程');
+
+    const els: CanvasElement[] = [
+      root, b1, b2, l1, l2, l3,
+      noArrowConn('e1', 'root', 'b1'),
+      noArrowConn('e2', 'root', 'b2'),
+      noArrowConn('e3', 'b1', 'l1'),
+      noArrowConn('e4', 'b1', 'l2'),
+      noArrowConn('e5', 'b2', 'l3'),
+    ];
+
+    const plan = planTidy(els);
+    const placed = applyMoves(els, plan.moves).filter((el) => el.type !== 'connector') as ShapeElement[];
+    expect(overlaps(placed)).toEqual([]);
+
+    const pos = new Map(placed.map((el) => [el.id, el]));
+    // 同层左边缘严格对齐
+    expect(pos.get('b1')!.x).toBe(pos.get('b2')!.x);
+    expect(pos.get('l1')!.x).toBe(pos.get('l2')!.x);
+    expect(pos.get('l2')!.x).toBe(pos.get('l3')!.x);
+    // 每一级都在上一级右侧
+    expect(pos.get('b1')!.x).toBeGreaterThan(pos.get('root')!.x + root.width);
+    expect(pos.get('l1')!.x).toBeGreaterThan(pos.get('b1')!.x + b1.width);
+    // b1 垂直居中于其两个子节点 l1 和 l2
+    const b1Center = pos.get('b1')!.y + b1.height / 2;
+    const kidsMid = (pos.get('l1')!.y + pos.get('l2')!.y + l2.height) / 2;
+    expect(Math.abs(b1Center - kidsMid)).toBeLessThanOrEqual(1);
+
+    // 所有连线都设为 right -> left + curve（水平切线零交叉柔和曲线）+ manualRoute
+    expect(plan.anchors.length).toBe(5);
+    for (const anchor of plan.anchors) {
+      expect(anchor.from.kind === 'element' && anchor.from.anchor).toBe('right');
+      expect(anchor.to.kind === 'element' && anchor.to.anchor).toBe('left');
+      expect(anchor.routing).toBe('curve');
+      expect(anchor.manualRoute).toBe(true);
+    }
+  });
+
+  it('planHierarchyStyles 为无箭头思维导图分配莫兰迪四色一级分支，连线主干深末梢浅', () => {
+    const noArrowConn = (id: string, from: string, to: string): ConnectorElement => ({
+      ...connector(id, from, to),
+      style: { arrowEnd: false },
+    });
+    const root = shape('r', 0, 0, 1, '主题');
+    const b1 = shape('b1', 200, 0, 2, '分支一');
+    const b2 = shape('b2', 200, 100, 3, '分支二');
+    const leaf = shape('l1', 400, 0, 4, '明细');
+    const judge: ShapeElement = { ...shape('d1', 400, 100, 5, '判断'), shape: 'diamond' };
+    const els: CanvasElement[] = [
+      root, b1, b2, leaf, judge,
+      noArrowConn('c1', 'r', 'b1'),
+      noArrowConn('c2', 'r', 'b2'),
+      noArrowConn('c3', 'b1', 'l1'),
+      noArrowConn('c4', 'b2', 'd1'),
+    ];
+    const styles = new Map(planHierarchyStyles(els).map((u) => [u.id, u.style]));
+    expect(styles.get('r')?.fill).toBe('#1e293b');
+    expect(styles.get('r')?.color).toBe('#ffffff');
+    expect(styles.get('b1')?.fill).not.toBe(styles.get('b2')?.fill);
+    expect(styles.get('l1')?.fill).toBe('#ffffff');
+    expect(styles.get('d1')?.fill).toBe('#f9f6f0');
+    // 主干线深且略粗，末梢线浅且略细，色调克制统一
+    expect(styles.get('c1')?.stroke).toBe('#94a3b8');
+    expect(styles.get('c1')?.strokeWidth).toBe(1.8);
+    expect(styles.get('c3')?.stroke).toBe('#b8c4d4');
+    expect(styles.get('c3')?.strokeWidth).toBe(1.5);
+  });
+
+  it('planHierarchyStyles 为带箭头流程图使用统一白底步骤 + 深色入口 + 雾霾蓝终点，跨层直连不会让中途节点突兀变色', () => {
+    const start = shape('s', 0, 0, 1, '用户提问');
+    const step1 = shape('p1', 0, 100, 2, '问题向量化');
+    const step2 = shape('p2', 0, 200, 3, '拼接 Prompt');
+    const end = shape('e', 0, 300, 4, '返回答案');
+    const els: CanvasElement[] = [
+      start, step1, step2, end,
+      connector('c1', 's', 'p1'),
+      connector('c2', 'p1', 'p2'),
+      connector('c3', 's', 'p2'),
+      connector('c4', 'p2', 'e'),
+    ];
+    const styles = new Map(planHierarchyStyles(els).map((u) => [u.id, u.style]));
+    expect(styles.get('s')?.fill).toBe('#1e293b');
+    expect(styles.get('p1')?.fill).toBe('#ffffff');
+    expect(styles.get('p2')?.fill).toBe('#ffffff');
+    expect(styles.get('e')?.fill).toBe('#f1f5fb');
+  });
+
+  it('竖向流程图跨多层遮挡长边自动切右侧外道（right → right），且主干居中对齐不因虚拟节点歪扭', () => {
+    const a = shape('a', 0, 0, 1, '入口');
+    const b = shape('b', 0, 100, 2, '中间步骤一');
+    const c = shape('c', 0, 200, 3, '中间步骤二');
+    const d = shape('d', 0, 300, 4, '汇合');
+    const els: CanvasElement[] = [
+      a, b, c, d,
+      connector('e1', 'a', 'b'),
+      connector('e2', 'b', 'c'),
+      connector('e3', 'c', 'd'),
+      connector('skip', 'a', 'd'),
+    ];
+    const plan = planTidy(els);
+    const placed = applyMoves(els, plan.moves).filter((el) => el.type !== 'connector') as ShapeElement[];
+    const xs = new Set(placed.map((el) => el.x));
+    // 四个等宽主干节点严格同列居中，不被虚拟节点推歪
+    expect(xs.size).toBe(1);
+    // 跨多层被遮挡的长边切到 right -> right 外绕 + manualRoute
+    const skipAnchor = plan.anchors.find((item) => item.id === 'skip');
+    expect(skipAnchor?.from).toMatchObject({ anchor: 'right' });
+    expect(skipAnchor?.to).toMatchObject({ anchor: 'right' });
+    expect(skipAnchor?.routing).toBe('elbow');
+    expect(skipAnchor?.manualRoute).toBe(true);
+  });
+
+  it('planCompactSizes 按层级收缩宽高：根 > 一级 > 叶子，短文字叶子紧贴内容不留大空白', () => {
+    const root = { ...shape('r', 0, 0, 1, '计算机网络'), width: 240, height: 60 };
+    const b1 = { ...shape('b1', 260, 0, 2, '网络设备'), width: 240, height: 60 };
+    const leafShort = { ...shape('l1', 520, 0, 3, '交换机'), width: 240, height: 60 };
+    const els: CanvasElement[] = [
+      root, b1, leafShort,
+      connector('c1', 'r', 'b1'),
+      connector('c2', 'b1', 'l1'),
+    ];
+    const sizes = new Map(planCompactSizes(els).map((s) => [s.id, s]));
+    expect(sizes.get('r')!.height).toBe(48);
+    expect(sizes.get('b1')!.height).toBe(40);
+    expect(sizes.get('l1')!.height).toBe(36);
+    expect(sizes.get('l1')!.width).toBeLessThan(130);
   });
 });
 

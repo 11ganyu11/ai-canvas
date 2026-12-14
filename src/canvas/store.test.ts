@@ -89,8 +89,8 @@ function plainLine(id: string, routing: ConnectorElement['routing']): ConnectorE
   };
 }
 
-describe('normalizeDoc · 老文档里的折线一律改直', () => {
-  it('orthogonal / elbow / curve 打开就变 straight', () => {
+describe('normalizeDoc · 保留合法连线走线方式', () => {
+  it('orthogonal / elbow / curve 打开后保持原 routing，不再强行改直', () => {
     const store = createCanvasStore({
       doc: {
         ...createEmptyDoc(),
@@ -98,7 +98,7 @@ describe('normalizeDoc · 老文档里的折线一律改直', () => {
       },
     });
     const routings = store.listElements().map((el) => (el.type === 'connector' ? el.routing : null));
-    expect(routings).toEqual(['straight', 'straight', 'straight']);
+    expect(routings).toEqual(['orthogonal', 'elbow', 'curve']);
   });
 
   it('已经是直线的连线一个字段都不动', () => {

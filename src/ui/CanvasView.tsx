@@ -133,8 +133,8 @@ interface PanState {
   originY: number;
 }
 
-/** 连线标签的默认字号。样式条里改过就按元素自己的来。 */
-const CONNECTOR_LABEL_FONT_SIZE = 13;
+/** 连线标签的默认字号（比节点正文轻一档，一眼区分线上标注与实体节点）。样式条里改过就按元素自己的来。 */
+const CONNECTOR_LABEL_FONT_SIZE = 11.5;
 
 interface ResizeState {
   id: ElementId;
@@ -222,17 +222,34 @@ function capture(node: Element, pointerId: number): void {
  * 描边一律带 `vector-effect: non-scaling-stroke`，否则拉开之后线会跟着变粗。
  */
 const SHAPE_OUTLINES: Partial<Record<ShapeKind, ReactElement>> = {
-  diamond: <polygon points="50,1 99,50 50,99 1,50" vectorEffect="non-scaling-stroke" />,
-  triangle: <polygon points="50,2 98,98 2,98" vectorEffect="non-scaling-stroke" />,
-  hexagon: <polygon points="25,2 75,2 98,50 75,98 25,98 2,50" vectorEffect="non-scaling-stroke" />,
+  // 菱形、三角形、六边形均使用 C¹ 切线连续微圆角路径，消除生硬尖角，与圆角矩形卡片保持统一现代质感。
+  diamond: (
+    <path
+      d="M 44,8 Q 50,2 56,8 L 92,44 Q 98,50 92,56 L 56,92 Q 50,98 44,92 L 8,56 Q 2,50 8,44 Z"
+      vectorEffect="non-scaling-stroke"
+    />
+  ),
+  triangle: (
+    <path
+      d="M 46.7,10.4 Q 50,4 53.3,10.4 L 93.7,89.6 Q 97,96 90.4,96 L 9.6,96 Q 3,96 6.3,89.6 Z"
+      vectorEffect="non-scaling-stroke"
+    />
+  ),
+  hexagon: (
+    <path
+      d="M 30,3 L 70,3 Q 75,3 77.3,7.7 L 95.7,45.3 Q 98,50 95.7,54.7 L 77.3,92.3 Q 75,97 70,97 L 30,97 Q 25,97 22.7,92.3 L 4.3,54.7 Q 2,50 4.3,45.3 L 22.7,7.7 Q 25,3 30,3 Z"
+      vectorEffect="non-scaling-stroke"
+    />
+  ),
   cylinder: (
     <>
       <path
-        d="M1 14 A49 12 0 0 1 99 14 V86 A49 12 0 0 1 1 86 Z"
+        d="M 2,15 A 48,11 0 0 1 98,15 V 85 A 48,11 0 0 1 2,85 Z"
         vectorEffect="non-scaling-stroke"
       />
-      {/* 顶盖的下半弧：不填充，只描一条线，看起来才是个立体的筒 */}
-      <path className="cv-shape-arc" d="M1 14 A49 12 0 0 0 99 14" vectorEffect="non-scaling-stroke" />
+      {/* 顶盖叠一层极淡阴影椭圆 + 前弧线，呈现立体磨砂圆柱质感 */}
+      <ellipse className="cv-shape-cap" cx="50" cy="15" rx="48" ry="11" vectorEffect="non-scaling-stroke" />
+      <path className="cv-shape-arc" d="M 2,15 A 48,11 0 0 0 98,15" vectorEffect="non-scaling-stroke" />
     </>
   ),
 };
@@ -967,7 +984,41 @@ export function CanvasView({
     >
       <div className="cv-world" style={worldStyle}>
         <svg className="cv-connectors">
-          {drawnConnectors.map((connector) => {
+          {(() => {
+            // 为同侧外绕连线（right→right 跨层长边 / left→left 回边）分配无遮挡外道 X 坐标：
+            // 扫描纵向区间内所有元素，短跨度走内道、长跨度走外道，避免穿框或双线重叠。
+            const bypassById = new Map<ElementId, number>();
+            for (const side of ['right', 'left'] as const) {
+              const items: Array<{ id: ElementId; minY: number; maxY: number; edgeX: number }> = [];
+              for (const connector of drawnConnectors) {
+                const s = sideEnds.get(connector.id);
+                if (s === undefined || s.fromSide !== side || s.toSide !== side) continue;
+                const minY = Math.min(s.start.y, s.end.y);
+                const maxY = Math.max(s.start.y, s.end.y);
+                let edgeX = side === 'right' ? Math.max(s.start.x, s.end.x) : Math.min(s.start.x, s.end.x);
+                for (const shape of shapes) {
+                  const box = lookupForRender(shape.id) ?? getElementBounds(shape);
+                  if (box.y + box.height > minY - 8 && box.y < maxY + 8) {
+                    edgeX = side === 'right' ? Math.max(edgeX, box.x + box.width) : Math.min(edgeX, box.x);
+                  }
+                }
+                items.push({ id: connector.id, minY, maxY, edgeX });
+              }
+              items.sort((a, b) => (a.maxY - a.minY) - (b.maxY - b.minY));
+              const placedLanes: Array<{ minY: number; maxY: number; laneX: number }> = [];
+              for (const item of items) {
+                const overlapping = placedLanes.filter(
+                  (lane) => lane.maxY > item.minY - 12 && lane.minY < item.maxY + 12,
+                );
+                let laneX = side === 'right' ? item.edgeX + 42 : item.edgeX - 42;
+                for (const prev of overlapping) {
+                  laneX = side === 'right' ? Math.max(laneX, prev.laneX + 46) : Math.min(laneX, prev.laneX - 46);
+                }
+                placedLanes.push({ minY: item.minY, maxY: item.maxY, laneX });
+                bypassById.set(item.id, laneX);
+              }
+            }
+            return drawnConnectors.map((connector) => {
             // 同一个元素同一条边上挂了好几条线时，端点要沿边分散 ——
             // 否则一个父节点连三个孩子，三条线从同一个点出发，挤成一束。
             // 拖动中用「按拖动后位置算出来的端点」（它挂在新的那条边上），
@@ -1071,6 +1122,7 @@ export function CanvasView({
               straight && toBox === null ? toLifted : (straight ? aimAtOutline(aimedFrom, toBox!) ?? toLifted : toLifted);
             const d = connectorPath(aimedFrom, aimedTo, connector.routing as ConnectorRouting, {
               ...(sides === undefined ? {} : { fromSide: sides.fromSide, toSide: sides.toSide }),
+              ...(bypassById.has(connector.id) ? { bypassX: bypassById.get(connector.id) } : {}),
               // 有箭头的端要让出边框（箭头身子在尖端后面，顶在边上会被框盖住）。
               // 直线自己已经退到框外了（aimAtCenter），别再沿法线挪一次。
               arrowStart: !straight && connector.style?.arrowStart === true,
@@ -1105,31 +1157,45 @@ export function CanvasView({
             const labelPoint = (offset: number, along = 0.5) =>
               connectorLabelOnPath(d, offset, along) ??
               connectorLabelPoint(fromLifted, toLifted, offset, connector.routing as ConnectorRouting);
-            let label = labelPoint(12);
-            // 没有标签文字时跳过 20 次全表避让扫描，仅在真正有标签时再避让元素。
+            let label = labelPoint(0);
+            // 没有标签文字时跳过避让扫描；有标签时优先居中骑在线上（配白底胶囊干净遮线），
+            // 只在撞到节点框时沿路径微调，避免在窄缝里歪到一边压线或贴框。
+            const labelFontSize = connector.style?.fontSize ?? CONNECTOR_LABEL_FONT_SIZE;
+            let labelBoxW = 0;
+            let labelBoxH = 0;
             if (connector.label !== '') {
+              let textW = 0;
+              for (const ch of connector.label) {
+                textW += /[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/u.test(ch)
+                  ? labelFontSize * 1.05
+                  : labelFontSize * 0.62;
+              }
+              // 上下留足 ~7px 擦线呼吸缝、左右留 ~6px，避免竖线紧顶文字顶部显得局促。
+              labelBoxW = Math.max(22, Math.ceil(textW + 12));
+              labelBoxH = Math.ceil(labelFontSize * 1.35 + 10);
+              const halfW = labelBoxW / 2 + 3;
+              const halfH = labelBoxH / 2 + 3;
               const hitsElement = (point: { x: number; y: number }): boolean =>
                 shapes.some((other) => {
                   const box = getElementBounds(other);
-                  const pad = 4;
                   return (
-                    point.x > box.x - pad &&
-                    point.x < box.x + box.width + pad &&
-                    point.y > box.y - pad &&
-                    point.y < box.y + box.height + pad
+                    point.x + halfW > box.x &&
+                    point.x - halfW < box.x + box.width &&
+                    point.y + halfH > box.y &&
+                    point.y - halfH < box.y + box.height
                   );
                 });
-              for (const along of [0.5, 0.35, 0.65, 0.25, 0.75]) {
-                let found = false;
-                for (const offset of [12, 20, 28, 36]) {
+              let placed = false;
+              for (const offset of [0, 14, -14, 24]) {
+                for (const along of [0.5, 0.42, 0.58, 0.32, 0.68]) {
                   const candidate = labelPoint(offset, along);
                   if (!hitsElement(candidate)) {
                     label = candidate;
-                    found = true;
+                    placed = true;
                     break;
                   }
                 }
-                if (found) break;
+                if (placed) break;
               }
             }
             const active = selected.has(connector.id);
@@ -1199,23 +1265,33 @@ export function CanvasView({
                   />
                 )}
                 {connector.label !== '' && labelEdit?.id !== connector.id && (
-                  // 标签是普通 <text> 放在线的侧方，不是 textPath。
-                  // 排在线上的话文字会跟着线的方向躺倒，而且线正好从字中间穿过去。
-                  <text
-                    className="cv-connector-label"
-                    // 连线标签的字号也归样式条管（用户要求能改）。
-                    fontSize={connector.style?.fontSize ?? CONNECTOR_LABEL_FONT_SIZE}
-                    x={label.x}
-                    y={label.y}
-                    textAnchor="middle"
-                    dominantBaseline="middle"
-                  >
-                    {connector.label}
-                  </text>
+                  // 无框断线标注：只用画布底色轻轻擦断背后的线段，一眼区分线上过程文字与实体节点框。
+                  <g className="cv-connector-label-group">
+                    <rect
+                      className="cv-connector-label-bg"
+                      x={label.x - labelBoxW / 2}
+                      y={label.y - labelBoxH / 2}
+                      width={labelBoxW}
+                      height={labelBoxH}
+                      rx={3}
+                    />
+                    <text
+                      className={active ? 'cv-connector-label is-selected' : 'cv-connector-label'}
+                      // 连线标签的字号也归样式条管（用户要求能改）。
+                      fontSize={labelFontSize}
+                      x={label.x}
+                      y={label.y}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                    >
+                      {connector.label}
+                    </text>
+                  </g>
                 )}
               </g>
             );
-          })}
+          });
+          })()}
         </svg>
 
         {shapes.map((el) => {

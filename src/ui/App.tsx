@@ -6,7 +6,7 @@ import { buildHealthNotice, loadDismissedSignature, saveDismissedSignature } fro
 import { actorIdFor, loadActorName, saveActorName } from './identity';
 import { buildMenu, clampMenuPosition, selectionAfterContextMenu, type MenuItem } from './context-menu';
 import { duplicateSpecs, reorderZ, zSpecs } from '../canvas/element-ops';
-import { recenterAnchors } from '../canvas/tidy';
+import { buildBeautifySpecs, recenterAnchors } from '../canvas/tidy';
 import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/viewport';
 import { findFreeSpot } from '../canvas/placement';
 import { clearDoc, type DocBackend } from '../canvas/persistence';
@@ -273,6 +273,7 @@ export function App({
   ]);
   const firstPaint = paintTargets[0]?.style;
   const connectorWidth = connectorTargets[0]?.style?.strokeWidth ?? 1;
+  const connectorRouting = connectorTargets[0]?.routing ?? 'straight';
   /** 连线标签的字号（没设过就用默认 13），样式条上显示哪个看选中的是什么。 */
   const currentFontSize = textTargets.length > 0 ? textStyle.fontSize : (connectorTargets[0]?.style?.fontSize ?? 13);
   function cycleArrow(): void {
@@ -283,6 +284,32 @@ export function App({
       connectorTargets.map((el) => ({ id: el.id, patch: { style: { ...el.style, ...arrowStyleOf(next) } } })),
       'user',
     );
+  }
+
+  /** 在「柔和曲线 / 圆角折线 / 直线」之间循环切换选中的连线。 */
+  function toggleConnectorRouting(): void {
+    if (connectorTargets.length === 0) return;
+    const next =
+      connectorRouting === 'curve'
+        ? ('elbow' as const)
+        : connectorRouting === 'elbow'
+          ? ('straight' as const)
+          : ('curve' as const);
+    store.updateElements(
+      connectorTargets.map((el) => ({ id: el.id, patch: { routing: next } })),
+      'user',
+    );
+  }
+
+  /** 一键整理美化：紧凑贴合文字尺寸 + 确定性排版 + 丝滑曲线/圆角折线 + 6 色分支配色，单条 patch 可一步撤销。 */
+  function tidyAndBeautify(): void {
+    const { specs } = buildBeautifySpecs(store.listElements());
+    if (specs.length === 0) {
+      setFileNote('当前画布已经整齐，无需调整');
+      return;
+    }
+    store.updateElements(specs, 'user');
+    setFileNote('已整理并美化（紧凑卡片 + 丝滑分支线 + 彩色层次），按 Ctrl+Z 可一步撤销');
   }
 
   /** 线宽按一下往下一档（1 → 2 → 3 → 1）。连线才用得上。 */
@@ -1262,6 +1289,14 @@ export function App({
           
           <button
             type="button"
+            onClick={tidyAndBeautify}
+            disabled={doc.elements.length === 0}
+            title="一键排版并美化：确定性对齐 + 共干圆角折线 + 分层配色（可 Ctrl+Z 撤销）"
+          >
+            整理美化
+          </button>
+          <button
+            type="button"
             onClick={() => {
               deleteSelected();
             }}
@@ -1514,6 +1549,18 @@ export function App({
               {connectorTargets.length > 0 && (
                 <>
                   <span className="tsb-sep" />
+                  <button
+                    type="button"
+                    className="tsb-arrow"
+                    title="在柔和曲线、圆角折线、直线之间切换"
+                    onClick={toggleConnectorRouting}
+                  >
+                    {connectorRouting === 'curve'
+                      ? '〰 柔和曲线'
+                      : connectorRouting === 'elbow'
+                        ? '⤴ 圆角折线'
+                        : '╱ 直线'}
+                  </button>
                   <button
                     type="button"
                     className="tsb-arrow"

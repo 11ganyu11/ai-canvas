@@ -6,7 +6,9 @@ import {
   type ConnectorElement,
   type ConnectorEndpoint,
   type ElementId,
+  type ElementStyle,
   type GeometricElement,
+  type UpdateElementSpec,
 } from '../types/canvas';
 import { edgeAnchors } from './connector-path';
 import { sideToward } from './reroute';
@@ -54,8 +56,21 @@ export interface TidyAnchor {
   id: ElementId;
   from: ConnectorEndpoint;
   to: ConnectorEndpoint;
-  /** 顺带把「一条斜线穿过去」的走线改成直角折线。 */
+  /** 顺带把「一条斜线穿过去」的走线改成圆角折线。 */
   routing?: ConnectorElement['routing'];
+  /** 锁定整理算出的规范进出边（例如横向树固定 right → left），避免渲染层按盒心射线误拐到上下边。 */
+  manualRoute?: boolean;
+}
+
+export interface TidyStyleUpdate {
+  id: ElementId;
+  style: ElementStyle;
+}
+
+export interface TidySizeUpdate {
+  id: ElementId;
+  width: number;
+  height: number;
 }
 
 export interface TidyPlan {
@@ -125,6 +140,163 @@ function unionFind(ids: readonly ElementId[]): {
     if (ra !== rb) parent.set(ra, rb);
   };
   return { find, union };
+}
+
+/**
+ * 判断一个连线簇是否属于「横向树形 / 思维导图」结构：
+ * - 节点数 ≥ 4，且拓扑为严格单根树（恰有 1 个入度为 0 的根，其余节点入度均为 1，无环无合流）；
+ * - 并且满足：大多数边无箭头（思维导图/归属结构）或原本布局明显横向向右展开。
+ */
+function detectHorizontalTree(
+  members: readonly GeometricElement[],
+  allElements: readonly CanvasElement[],
+): { root: ElementId; children: Map<ElementId, ElementId[]> } | null {
+  if (members.length < 4) return null;
+  const byId = new Map(members.map((el) => [el.id, el]));
+  const indeg = new Map<ElementId, number>(members.map((el) => [el.id, 0]));
+  const children = new Map<ElementId, ElementId[]>(members.map((el) => [el.id, []]));
+
+  const edges: ConnectorElement[] = [];
+  for (const el of allElements) {
+    if (!isConnector(el)) continue;
+    const from = el.from.kind === 'element' ? el.from.elementId : null;
+    const to = el.to.kind === 'element' ? el.to.elementId : null;
+    if (from === null || to === null || from === to) continue;
+    if (!byId.has(from) || !byId.has(to)) continue;
+    edges.push(el);
+    children.get(from)!.push(to);
+    indeg.set(to, (indeg.get(to) ?? 0) + 1);
+  }
+
+  // 严格单根树：边数 === 节点数 - 1，且恰有 1 个根、其余入度全为 1
+  if (edges.length !== members.length - 1) return null;
+  const roots = members.filter((el) => (indeg.get(el.id) ?? 0) === 0);
+  if (roots.length !== 1) return null;
+  for (const el of members) {
+    if (el.id !== roots[0]!.id && indeg.get(el.id) !== 1) return null;
+  }
+
+  // 验连通性（防孤立环 + 单根）
+  const seen = new Set<ElementId>();
+  const stack: ElementId[] = [roots[0]!.id];
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (seen.has(id)) return null;
+    seen.add(id);
+    for (const next of children.get(id) ?? []) stack.push(next);
+  }
+  if (seen.size !== members.length) return null;
+
+  // 触发条件：无箭头边占多数（思维导图典型特征），或当前画布本来就是以向右横向展开为主轴
+  const noArrowCount = edges.filter((e) => e.style?.arrowEnd === false).length;
+  const rightwardCount = edges.filter((e) => {
+    const f = byId.get((e.from as { elementId: ElementId }).elementId)!;
+    const t = byId.get((e.to as { elementId: ElementId }).elementId)!;
+    const dx = t.x + t.width / 2 - (f.x + f.width / 2);
+    const dy = t.y + t.height / 2 - (f.y + f.height / 2);
+    return dx > 24 && dx >= Math.abs(dy);
+  }).length;
+
+  if (noArrowCount * 2 >= edges.length || rightwardCount * 2 > edges.length) {
+    return { root: roots[0]!.id, children };
+  }
+  return null;
+}
+
+/**
+ * 确定性横向树形布局（Reingold-Tilford 自底向上子树高度算法）：
+ * - 同层左边缘严格对齐，层间水平留足 76px 空间给共干圆角折线树杈；
+ * - 每个父节点严格垂直居中于它的整棵子树；
+ * - 一级分支之间留出更宽的呼吸空隙，层次一眼分明、零重叠。
+ */
+function horizontalTreeLayout(
+  members: readonly GeometricElement[],
+  root: ElementId,
+  rawChildren: ReadonlyMap<ElementId, ElementId[]>,
+  gapX: number,
+  gapY: number,
+): Map<ElementId, { x: number; y: number }> {
+  const byId = new Map(members.map((el) => [el.id, el]));
+  // 64px 列距配合 48px 拐点上限 → 竖干精确落在父子正中 32px（1:1 对称）。
+  const colGap = Math.max(gapX, 64);
+  const siblingGap = Math.max(12, Math.min(18, Math.round(gapY * 0.4)));
+  const branchGap = siblingGap + 18;
+
+  // 按当前 y（再按 z）稳定排列同父子节点，保留用户/模型原本的上下语序
+  const children = new Map<ElementId, ElementId[]>();
+  for (const [parent, list] of rawChildren) {
+    children.set(
+      parent,
+      [...list].sort((a, b) => {
+        const ea = byId.get(a)!;
+        const eb = byId.get(b)!;
+        return ea.y - eb.y || ea.z - eb.z;
+      }),
+    );
+  }
+
+  // 计算每层深度与列宽
+  const depthOf = new Map<ElementId, number>();
+  const colWidth: number[] = [];
+  const walkDepth = (id: ElementId, depth: number): void => {
+    depthOf.set(id, depth);
+    const el = byId.get(id)!;
+    colWidth[depth] = Math.max(colWidth[depth] ?? 0, el.width);
+    for (const child of children.get(id) ?? []) walkDepth(child, depth + 1);
+  };
+  walkDepth(root, 0);
+
+  const colX: number[] = [];
+  let cursorX = 0;
+  for (let d = 0; d < colWidth.length; d += 1) {
+    colX[d] = cursorX;
+    cursorX += Math.round((colWidth[d] ?? 0) + colGap);
+  }
+
+  // 自底向上算每棵子树占用的总高度
+  const spanHeight = new Map<ElementId, number>();
+  const measure = (id: ElementId, depth: number): number => {
+    const el = byId.get(id)!;
+    const kids = children.get(id) ?? [];
+    if (kids.length === 0) {
+      spanHeight.set(id, el.height);
+      return el.height;
+    }
+    const gap = depth === 0 ? branchGap : siblingGap;
+    let total = 0;
+    for (let i = 0; i < kids.length; i += 1) {
+      if (i > 0) total += gap;
+      total += measure(kids[i]!, depth + 1);
+    }
+    const h = Math.max(el.height, total);
+    spanHeight.set(id, h);
+    return h;
+  };
+  measure(root, 0);
+
+  // 自顶向下落坐标：父节点严格垂直居中于整棵子树
+  const placed = new Map<ElementId, { x: number; y: number }>();
+  const place = (id: ElementId, topY: number, depth: number): void => {
+    const el = byId.get(id)!;
+    const span = spanHeight.get(id) ?? el.height;
+    const x = colX[depth] ?? 0;
+    const y = Math.round(topY + (span - el.height) / 2);
+    placed.set(id, { x, y });
+
+    const kids = children.get(id) ?? [];
+    if (kids.length === 0) return;
+    const gap = depth === 0 ? branchGap : siblingGap;
+    const kidsTotal = kids.reduce((sum, kid, i) => sum + (i > 0 ? gap : 0) + (spanHeight.get(kid) ?? 0), 0);
+    let cursorY = topY + Math.max(0, (span - kidsTotal) / 2);
+    for (const kid of kids) {
+      const kidSpan = spanHeight.get(kid) ?? byId.get(kid)!.height;
+      place(kid, cursorY, depth + 1);
+      cursorY += kidSpan + gap;
+    }
+  };
+  place(root, 0, 0);
+
+  return placed;
 }
 
 /**
@@ -277,8 +449,12 @@ function layeredLayout(
     for (let layer = layers.length - 2; layer >= 0; layer -= 1) sortByBarycenter(layer, layer + 1);
   }
 
-  // ⑤ 落坐标：每层按顺序横向排，整层相对画布居中
-  const rowWidth = layers.map((bucket) =>
+  // ⑤ 落坐标：虚拟节点只参与第 ④ 步排顺序，实际落位时过滤掉，
+  // 避免虚拟节点凭空占一个 gapX 把主干单节点推偏中轴线（造成竖线歪扭）。
+  const realLayers = layers.map((bucket) =>
+    bucket.filter((key) => nodes.get(key)?.element !== null),
+  );
+  const rowWidth = realLayers.map((bucket) =>
     bucket.reduce((sum, key) => sum + (nodes.get(key)?.width ?? 0), 0) + gapX * Math.max(0, bucket.length - 1),
   );
   const widest = Math.max(1, ...rowWidth);
@@ -286,20 +462,18 @@ function layeredLayout(
   // 便签通常 100px 高，写死的话下一层直接压在它身上。
   const rowTop: number[] = [];
   let rowY = 0;
-  layers.forEach((bucket, layer) => {
+  realLayers.forEach((bucket, layer) => {
     rowTop[layer] = rowY;
     const tallest = bucket.reduce((max, key) => Math.max(max, nodes.get(key)?.height ?? 0), 0);
     rowY += Math.round(tallest + gapY);
   });
   const placed = new Map<ElementId, { x: number; y: number }>();
-  layers.forEach((bucket, layer) => {
+  realLayers.forEach((bucket, layer) => {
     let cursor = Math.round((widest - (rowWidth[layer] ?? 0)) / 2);
     for (const key of bucket) {
       const node = nodes.get(key);
-      if (node === undefined) continue;
-      if (node.element !== null) {
-        placed.set(node.element.id, { x: cursor, y: rowTop[layer] ?? 0 });
-      }
+      if (node === undefined || node.element === null) continue;
+      placed.set(node.element.id, { x: cursor, y: rowTop[layer] ?? 0 });
       cursor += node.width + gapX;
     }
   });
@@ -483,6 +657,8 @@ export function planTidy(
   const moves: TidyMove[] = [];
   const clusters: TidyCluster[] = [];
   const nextAt = new Map<ElementId, { x: number; y: number }>();
+  /** 记录采用横向树形布局的成员 ID，后续给它们的连线统一设 right → left。 */
+  const horizontalTreeMembers = new Set<ElementId>();
   let cursorY = originY;
 
   for (const cluster of rawClusters) {
@@ -495,7 +671,16 @@ export function planTidy(
     });
 
     if (hasEdges) {
-      const placed = layeredLayout(cluster, elements, gapX, gapY);
+      const hTree = detectHorizontalTree(cluster, elements);
+      // 竖向流程图默认给更舒展的层距（64px），给箭头与连线标注上下留足呼吸空间。
+      const flowGapY = Math.max(gapY, 64);
+      const placed =
+        hTree !== null
+          ? horizontalTreeLayout(cluster, hTree.root, hTree.children, gapX, gapY)
+          : layeredLayout(cluster, elements, gapX, flowGapY);
+      if (hTree !== null) {
+        for (const el of cluster) horizontalTreeMembers.add(el.id);
+      }
       for (const el of cluster) {
         const target = placed.get(el.id);
         if (target === undefined) continue;
@@ -602,23 +787,53 @@ export function planTidy(
     if (fromEl === undefined || toEl === undefined) continue;
     const fromBox = boxAt(fromEl);
     const toBox = boxAt(toEl);
-    // 往回指的边（目标在源上面）：两头都走**左边**，让它绕到整列外侧上去。
-    // 否则它会从源的下边出去、再从目标的上边进来，中间那一层就被它横穿一刀 ——
-    // 用户截图里「重试」那条线横切过「安装 App」就是这个原因。
-    const sides =
-      toBox.y + toBox.height <= fromBox.y + 1
+    const inHorizontalTree = horizontalTreeMembers.has(fromId) && horizontalTreeMembers.has(toId);
+    // 竖向流程图中，如果一条向下的跨层长边中间被其他节点挡住直通路径，
+    // 改为走右侧外道（right → right）优雅绕过，避免竖线穿肠而过多个中间框。
+    const blockedInBetween =
+      !inHorizontalTree &&
+      toBox.y > fromBox.y + fromBox.height + 16 &&
+      shapes.some((mid) => {
+        if (mid.id === fromId || mid.id === toId) return false;
+        const mb = boxAt(mid);
+        const betweenY = mb.y + mb.height > fromBox.y + fromBox.height + 4 && mb.y < toBox.y - 4;
+        if (!betweenY) return false;
+        const minX = Math.min(fromBox.x, toBox.x);
+        const maxX = Math.max(fromBox.x + fromBox.width, toBox.x + toBox.width);
+        return mb.x + mb.width > minX && mb.x < maxX;
+      });
+
+    // 横向思维导图统一右出左进 + 水平切线柔和贝塞尔曲线（curve，数学零交叉、像飞书/XMind）；
+    // 竖向流程图：回边走左侧外道，跨层被遮挡的长边走右侧外道，普通向下边统一底出顶进 + 圆角折线（elbow）。
+    const sides = inHorizontalTree
+      ? { from: 'right' as const, to: 'left' as const }
+      : toBox.y + toBox.height <= fromBox.y + 1
         ? { from: 'left' as const, to: 'left' as const }
-        : edgeAnchors(fromBox, toBox);
-    const changed = el.from.kind === 'element' && el.to.kind === 'element'
-      && el.from.anchor === sides.from && el.to.anchor === sides.to && el.routing === 'elbow';
-    if (changed) continue;
+        : blockedInBetween
+          ? { from: 'right' as const, to: 'right' as const }
+          : toBox.y >= fromBox.y + fromBox.height - 1
+            ? { from: 'bottom' as const, to: 'top' as const }
+            : edgeAnchors(fromBox, toBox);
+    const targetRouting: ConnectorElement['routing'] = inHorizontalTree ? 'curve' : 'elbow';
+    const lockSide =
+      inHorizontalTree ||
+      blockedInBetween ||
+      toBox.y >= fromBox.y + fromBox.height - 1 ||
+      toBox.y + toBox.height <= fromBox.y + 1;
+    const alreadySynced =
+      el.from.kind === 'element' &&
+      el.to.kind === 'element' &&
+      el.from.anchor === sides.from &&
+      el.to.anchor === sides.to &&
+      el.routing === targetRouting &&
+      (!lockSide || el.style?.manualRoute === true);
+    if (alreadySynced) continue;
     anchors.push({
       id: el.id,
       from: { kind: 'element', elementId: fromId, anchor: sides.from },
       to: { kind: 'element', elementId: toId, anchor: sides.to },
-      // 斜线在整理后的图里几乎一定会穿过别的框（用户截图里的那几条长斜线）。
-      // 整理顺手把走线改成直角折线：它只走横竖两段，绕得过就绕得过。
-      ...(el.routing === 'elbow' ? {} : { routing: 'elbow' as const }),
+      ...(el.routing === targetRouting ? {} : { routing: targetRouting }),
+      ...(lockSide ? { manualRoute: true } : {}),
     });
   }
 
@@ -765,4 +980,308 @@ export function planPolish(elements: readonly CanvasElement[], options: TidyOpti
     geoms.map((el) => [el.id, { x: lefts.get(el.id)!, y: lefts.get(`${el.id}:y` as ElementId)! }]),
   );
   return { moves, clusters: [], anchors: connectorAnchors(elements, at) };
+}
+
+/** 莫兰迪低饱和四色同调调色盘：明度与灰度统一，与深石板主节点气质协调、耐看克制。 */
+const BRANCH_PALETTE: ReadonlyArray<{
+  fill: string;
+  stroke: string;
+  color: string;
+  leafStroke: string;
+}> = [
+  { fill: '#f1f5fb', stroke: '#b4c6df', color: '#1e3a5f', leafStroke: '#d8e1ee' }, // 雾霾蓝
+  { fill: '#f1f7f5', stroke: '#aed1c6', color: '#1f4e43', leafStroke: '#d5e5df' }, // 青灰绿
+  { fill: '#f4f3fa', stroke: '#c2bddf', color: '#3b3366', leafStroke: '#dfdcf0' }, // 烟灰紫
+  { fill: '#f9f6f0', stroke: '#d8c7a8', color: '#5c4523', leafStroke: '#ebe2d1' }, // 暖沙金
+];
+
+/** 计算连线图表中每个节点的层级（depth）、出度、入度与所属一级分支索引（branch）。 */
+function analyzeTreeHierarchy(elements: readonly CanvasElement[]): {
+  depthOf: Map<ElementId, number>;
+  branchOf: Map<ElementId, number>;
+  indeg: Map<ElementId, number>;
+  outdeg: Map<ElementId, number>;
+  connectors: ConnectorElement[];
+} {
+  const byId = new Map(elements.map((el) => [el.id, el]));
+  const indeg = new Map<ElementId, number>();
+  const outdeg = new Map<ElementId, number>();
+  const children = new Map<ElementId, ElementId[]>();
+  const connectors: ConnectorElement[] = [];
+
+  for (const el of elements) {
+    if (!isConnector(el)) continue;
+    connectors.push(el);
+    const from = el.from.kind === 'element' ? el.from.elementId : null;
+    const to = el.to.kind === 'element' ? el.to.elementId : null;
+    if (from === null || to === null || from === to) continue;
+    if (!byId.has(from) || !byId.has(to)) continue;
+    indeg.set(to, (indeg.get(to) ?? 0) + 1);
+    outdeg.set(from, (outdeg.get(from) ?? 0) + 1);
+    const list = children.get(from);
+    if (list === undefined) children.set(from, [to]);
+    else list.push(to);
+  }
+
+  const depthOf = new Map<ElementId, number>();
+  const branchOf = new Map<ElementId, number>();
+  if (connectors.length === 0) return { depthOf, branchOf, indeg, outdeg, connectors };
+
+  const roots = elements.filter(
+    (el) => isGeometric(el) && (indeg.get(el.id) ?? 0) === 0 && (children.get(el.id)?.length ?? 0) > 0,
+  );
+  const queue: ElementId[] = [];
+  for (const r of roots) {
+    depthOf.set(r.id, 0);
+    queue.push(r.id);
+  }
+
+  let head = 0;
+  let branchSeq = 0;
+  while (head < queue.length) {
+    const id = queue[head++]!;
+    const d = depthOf.get(id) ?? 0;
+    const kids = [...(children.get(id) ?? [])].sort((a, b) => {
+      const ea = byId.get(a);
+      const eb = byId.get(b);
+      if (ea === undefined || eb === undefined || !isGeometric(ea) || !isGeometric(eb)) return 0;
+      return ea.y - eb.y || ea.x - eb.x;
+    });
+    for (const kid of kids) {
+      if (depthOf.has(kid)) continue;
+      depthOf.set(kid, d + 1);
+      if (d === 0) {
+        branchOf.set(kid, branchSeq);
+        branchSeq += 1;
+      } else if (branchOf.has(id)) {
+        branchOf.set(kid, branchOf.get(id)!);
+      }
+      queue.push(kid);
+    }
+  }
+
+  return { depthOf, branchOf, indeg, outdeg, connectors };
+}
+
+/** 估算单行文本的像素宽度（留出轻微安全余量，避免短词被挤成尴尬的两行）。 */
+function measureSingleLineWidth(text: string, fontSize: number): number {
+  const cjk = /[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/u;
+  let maxLine = 0;
+  for (const line of text.split('\n')) {
+    let w = 0;
+    for (const ch of line) w += cjk.test(ch) ? fontSize * 1.08 : fontSize * 0.64;
+    if (w > maxLine) maxLine = w;
+  }
+  return maxLine;
+}
+
+/**
+ * 为树形/逻辑图的 shape 节点计算「有轻重梯度、贴合文字」的紧凑尺寸：
+ * 根节点饱满（48px 高）、一级分类中等（40px 高）、二级及更深叶子轻盈紧凑（36px 高），
+ * 算足卡片左右内边距（28px）与边框余量，让短词舒展单行显示、多行文字上下留足呼吸空间。
+ */
+export function planCompactSizes(elements: readonly CanvasElement[]): TidySizeUpdate[] {
+  const { depthOf, connectors } = analyzeTreeHierarchy(elements);
+  if (connectors.length === 0) return [];
+
+  // .cv-el-shape 左右 padding 14*2 + 边框 ~3px = 31px；再加少量视觉余量防误折行
+  const INNER_PAD_X = 32;
+  const updates: TidySizeUpdate[] = [];
+  for (const el of elements) {
+    if (el.type !== 'shape') continue;
+    // 菱形/三角形/圆柱等异形需要保留原有比例装字，只压缩矩形与圆角矩形卡片。
+    if (el.shape !== 'rect' && el.shape !== 'rounded') continue;
+    const depth = depthOf.get(el.id);
+    if (depth === undefined) continue;
+
+    const paragraphs = el.text.split('\n');
+    const fontSize = depth === 0 ? 15 : depth === 1 ? 14 : 13;
+    const lineW = measureSingleLineWidth(el.text, fontSize);
+
+    let width: number;
+    let baseH: number;
+    if (depth === 0) {
+      width = Math.max(140, Math.min(280, Math.ceil(lineW + 52)));
+      baseH = 48;
+    } else if (depth === 1) {
+      width = Math.max(116, Math.min(250, Math.ceil(lineW + 44)));
+      baseH = 40;
+    } else {
+      width = Math.max(92, Math.min(280, Math.ceil(lineW + 40)));
+      baseH = 36;
+    }
+
+    const availW = Math.max(48, width - INNER_PAD_X);
+    let wrappedLines = 0;
+    for (const para of paragraphs) {
+      const pw = measureSingleLineWidth(para, fontSize);
+      wrappedLines += Math.max(1, Math.ceil(pw / availW));
+    }
+    const height =
+      wrappedLines <= 1 ? baseH : Math.max(baseH, Math.ceil(wrappedLines * fontSize * 1.55 + 18));
+    if (Math.round(el.width) !== width || Math.round(el.height) !== height) {
+      updates.push({ id: el.id, width, height });
+    }
+  }
+  return updates;
+}
+
+/**
+ * 为连线图表计算 XMind / 飞书风分层配色：
+ * - 根节点深靛蓝主题锚点 + 纯白粗字；
+ * - 一级分支独立 6 色淡彩卡片；
+ * - 二级及更深叶子清爽白底 + 同分支极细柔和描边；
+ * - 分支树杈连线跟着所属一级分支同步着色，整张图层次分明、轻盈通透。
+ */
+export function planHierarchyStyles(elements: readonly CanvasElement[]): TidyStyleUpdate[] {
+  const { depthOf, branchOf, indeg, outdeg, connectors } = analyzeTreeHierarchy(elements);
+  if (connectors.length === 0) return [];
+
+  // 区分「无箭头思维导图」与「带箭头流程图」：
+  // - 思维导图：莫兰迪 4 色区分一级分支，叶子白底浅边；
+  // - 流程图：深石板蓝入口 → 清爽白底步骤 → 暖沙判断菱形 → 柔和雾霾蓝终点，
+  //   避免跨层直连把中途某个步骤意外算成 depth 1 而突兀变色。
+  const noArrowCount = connectors.filter((c) => c.style?.arrowEnd === false).length;
+  const isMindmap = noArrowCount * 2 >= connectors.length;
+
+  const updates: TidyStyleUpdate[] = [];
+  for (const el of elements) {
+    if (el.type === 'shape') {
+      const depth = depthOf.get(el.id);
+      if (depth === undefined) continue;
+      const swatch = BRANCH_PALETTE[(branchOf.get(el.id) ?? 0) % BRANCH_PALETTE.length]!;
+      const isTerminal = !isMindmap && (indeg.get(el.id) ?? 0) > 0 && (outdeg.get(el.id) ?? 0) === 0;
+
+      let nextStyle: ElementStyle;
+      if (el.shape === 'diamond') {
+        nextStyle = {
+          ...el.style,
+          fill: '#f9f6f0',
+          stroke: '#cbb58c',
+          strokeWidth: 1.4,
+          color: '#5c4523',
+          fontWeight: 'bold',
+        };
+      } else if (depth === 0) {
+        nextStyle = {
+          ...el.style,
+          fill: '#1e293b',
+          stroke: '#0f172a',
+          strokeWidth: 1.5,
+          color: '#ffffff',
+          fontWeight: 'bold',
+          fontSize: 15,
+          cornerRadius: el.shape === 'rect' || el.shape === 'rounded' ? 12 : el.style?.cornerRadius,
+        };
+      } else if (isTerminal) {
+        nextStyle = {
+          ...el.style,
+          fill: '#f1f5fb',
+          stroke: '#b4c6df',
+          strokeWidth: 1.4,
+          color: '#1e3a5f',
+          fontWeight: 'bold',
+          fontSize: 14,
+          cornerRadius: el.shape === 'rect' || el.shape === 'rounded' ? 10 : el.style?.cornerRadius,
+        };
+      } else if (isMindmap && depth === 1) {
+        nextStyle = {
+          ...el.style,
+          fill: swatch.fill,
+          stroke: swatch.stroke,
+          strokeWidth: 1.4,
+          color: swatch.color,
+          fontWeight: 'bold',
+          fontSize: 14,
+          cornerRadius: el.shape === 'rect' || el.shape === 'rounded' ? 10 : el.style?.cornerRadius,
+        };
+      } else {
+        nextStyle = {
+          ...el.style,
+          fill: '#ffffff',
+          stroke: isMindmap ? swatch.leafStroke : '#cbd5e1',
+          strokeWidth: 1.25,
+          color: '#1e293b',
+          fontWeight: 'normal',
+          fontSize: 13,
+          cornerRadius: el.shape === 'rect' || el.shape === 'rounded' ? 10 : el.style?.cornerRadius,
+        };
+      }
+      updates.push({ id: el.id, style: nextStyle });
+    } else if (isConnector(el)) {
+      const fromId = el.from.kind === 'element' ? el.from.elementId : null;
+      const fromDepth = fromId !== null ? depthOf.get(fromId) : undefined;
+      // 统一克制的冷灰蓝连线，主干略深略粗、末梢渐浅渐细，呼应深石板主节点，不抢视觉焦点。
+      const isTrunk = fromDepth === 0;
+      updates.push({
+        id: el.id,
+        style: {
+          ...el.style,
+          stroke: isTrunk ? '#94a3b8' : '#b8c4d4',
+          strokeWidth: isTrunk ? 1.8 : 1.5,
+        },
+      });
+    }
+  }
+  return updates;
+}
+
+/**
+ * 组合「紧凑贴合文字尺寸 + 确定性排版 + 丝滑曲线/圆角折线 + 6 色分支配色」为单批更新 spec。
+ * 供界面「整理美化」与 Agent `tidy_canvas` 工具共用，确保手动点击与 AI 整理出图完全一致。
+ */
+export function buildBeautifySpecs(elements: readonly CanvasElement[]): {
+  specs: UpdateElementSpec[];
+  plan: TidyPlan;
+} {
+  if (elements.length === 0) return { specs: [], plan: { moves: [], clusters: [], anchors: [] } };
+  const sizes = planCompactSizes(elements);
+  const sizeMap = new Map(sizes.map((s) => [s.id, s]));
+  const sizedElements = elements.map((el) => {
+    if (!isGeometric(el)) return el;
+    const s = sizeMap.get(el.id);
+    return s === undefined ? el : { ...el, width: s.width, height: s.height };
+  });
+
+  const plan = planTidy(sizedElements);
+  const themes = planHierarchyStyles(sizedElements);
+
+  const byId = new Map(sizedElements.map((el) => [el.id, el]));
+  const merged = new Map<ElementId, Record<string, unknown>>();
+  const touch = (id: ElementId): Record<string, unknown> => {
+    let entry = merged.get(id);
+    if (entry === undefined) {
+      entry = {};
+      merged.set(id, entry);
+    }
+    return entry;
+  };
+
+  for (const s of sizes) {
+    const p = touch(s.id);
+    p.width = s.width;
+    p.height = s.height;
+  }
+  for (const move of plan.moves) {
+    const p = touch(move.id);
+    p.x = move.x;
+    p.y = move.y;
+  }
+  for (const themed of themes) {
+    const p = touch(themed.id);
+    p.style = { ...(p.style as ElementStyle | undefined), ...themed.style };
+  }
+  for (const anchor of plan.anchors) {
+    const p = touch(anchor.id);
+    p.from = anchor.from;
+    p.to = anchor.to;
+    if (anchor.routing !== undefined) p.routing = anchor.routing;
+    if (anchor.manualRoute === true) {
+      const baseStyle = (p.style as ElementStyle | undefined) ?? byId.get(anchor.id)?.style ?? {};
+      p.style = { ...baseStyle, manualRoute: true };
+    }
+  }
+
+  const specs: UpdateElementSpec[] = [...merged.entries()].map(([id, patch]) => ({ id, patch }));
+  return { specs, plan };
 }

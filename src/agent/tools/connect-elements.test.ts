@@ -198,18 +198,17 @@ describe('connect_elements · 执行', () => {
     expect(line.to).toMatchObject({ kind: 'element', elementId: 's3' });
   });
 
-  it('带上 label 落进数据；模型就算写了 routing 也按直线画', async () => {
+  it('带上 label 与显式 routing（如圆角折线 elbow）如实落进数据', async () => {
     const store = fixtureStore();
     const r = expectOk(
-      await call(store, { connections: [conn('s1', 's3', { label: '直接进', routing: 'curve' })] }),
+      await call(store, { connections: [conn('s1', 's3', { label: '直接进', routing: 'elbow' })] }),
     );
 
     const id = (r.data as { created: Array<{ id: string }> }).created[0]!.id;
     const line = store.getElement(id);
     if (line?.type !== 'connector') throw new Error('建出来的不是连线');
     expect(line.label).toBe('直接进');
-    // 2026-12-01：新画的线统一直线，routing 参数只为兼容旧调用保留。
-    expect(line.routing).toBe('straight');
+    expect(line.routing).toBe('elbow');
   });
 
   it('AI 连的线和手动画的线，存下来的形状一模一样', async () => {

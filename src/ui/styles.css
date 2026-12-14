@@ -71,8 +71,8 @@ body,
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
-    'Microsoft YaHei', sans-serif;
+  font-family: 'PingFang SC', 'Microsoft YaHei UI', 'Hiragino Sans GB', -apple-system, BlinkMacSystemFont,
+    'Segoe UI', sans-serif;
   font-size: 14px;
   line-height: 1.5;
   color: var(--text);
@@ -890,17 +890,25 @@ button.ghost:hover:not(:disabled) {
   fill: var(--accent);
 }
 
-/* paint-order + 白描边：线从字后面过的时候把字抠出来，两者不串 */
+/* 连线过程标注：无边框纯画布色擦线底，把底下的线轻轻断开一段，一眼区分「线上标注」与「实体节点」 */
+.cv-connector-label-bg {
+  fill: var(--surface);
+  stroke: none;
+  pointer-events: none;
+}
+
 .cv-connector-label {
-  fill: var(--text-2);
-  font-size: 12px;
+  fill: #64748b;
+  font-size: 11.5px;
   font-weight: 500;
-  paint-order: stroke;
-  stroke: #fff;
-  stroke-width: 4px;
-  stroke-linejoin: round;
+  letter-spacing: 0.02em;
   pointer-events: none;
   user-select: none;
+  transition: fill 130ms ease;
+}
+
+.cv-connector-label.is-selected {
+  fill: var(--accent);
 }
 
 .cv-el {
@@ -996,20 +1004,25 @@ button.ghost:hover:not(:disabled) {
 
 .cv-el-shape {
   /* 用户设过 fill / stroke 时由内联样式覆盖（elementPaintStyle），没设就用这套默认 */
+  padding: 6px 14px;
   background: var(--surface);
-  border: 1.5px solid #aab4c4;
-  box-shadow: var(--shadow-sm);
+  border: 1.25px solid #d5dce6;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.04);
+  transition: box-shadow 140ms ease, border-color 140ms ease;
 }
 
 .cv-el-shape:hover {
-  border-color: #8b96a8;
+  border-color: #b6c2d4;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08), 0 6px 16px rgba(15, 23, 42, 0.06);
 }
 
 .cv-el-shape .cv-el-text {
   border: none;
   padding: 0;
   font-weight: 500;
+  line-height: 1.45;
   color: var(--text);
+  -webkit-font-smoothing: antialiased;
 }
 
 .cv-el-shape-rounded {
@@ -1018,9 +1031,10 @@ button.ghost:hover:not(:disabled) {
 
 .cv-el-shape-ellipse {
   border-radius: 50%;
+  padding: 8px 20px;
 }
 
-/* SVG 画的四种形状：CSS 那层背景和边框要让开，不然会透出一个方框 */
+/* SVG 画的四种形状：CSS 那层背景和边框要让开，改由 .cv-shape-body 的真实轮廓投影承担质感 */
 .cv-el-shape-diamond,
 .cv-el-shape-triangle,
 .cv-el-shape-hexagon,
@@ -1030,50 +1044,103 @@ button.ghost:hover:not(:disabled) {
   box-shadow: none;
 }
 
-/* 菱形/三角形/六边形/圆柱的轮廓用 SVG 画：CSS clip-path 会把 border 一起裁掉 */
+.cv-el-shape-diamond:hover,
+.cv-el-shape-triangle:hover,
+.cv-el-shape-hexagon:hover,
+.cv-el-shape-cylinder:hover {
+  box-shadow: none;
+}
+
+/* 菱形/三角形/六边形/圆柱的轮廓用 SVG 画：沿真实轮廓投射双层柔和弥散阴影，与矩形卡片质感统一 */
 .cv-shape-body {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   overflow: visible;
+  filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.05)) drop-shadow(0 4px 10px rgba(15, 23, 42, 0.045));
+  transition: filter 140ms ease;
 }
 
 .cv-shape-body :is(polygon, path) {
-  /* 三个变量由 `elementPaintStyle()` 内联挂上；没设就退回原来的默认外观。
-     这样「菱形也能换底色」不用给每种形状各写一套规则。 */
+  /* 三个变量由 `elementPaintStyle()` 内联挂上；默认边框色与粗细与矩形卡片保持完全一致。 */
   fill: var(--el-fill, var(--surface));
-  stroke: var(--el-stroke, #aab4c4);
-  stroke-width: var(--el-stroke-width, 1.5);
+  stroke: var(--el-stroke, #d5dce6);
+  stroke-width: var(--el-stroke-width, 1.25);
   stroke-linejoin: round;
+  stroke-linecap: round;
   /* 不加这个的话，viewBox 缩放会把描边一起拉粗 */
   vector-effect: non-scaling-stroke;
+  transition: stroke 140ms ease;
 }
 
-/* 圆柱顶盖那条弧只是一条线，填充了会变成一个透镜 */
+/* 圆柱顶面微暗层：只添一层极轻的立体明暗，不画额外描边 */
+.cv-shape-body .cv-shape-cap {
+  fill: rgba(15, 23, 42, 0.035);
+  stroke: none;
+}
+
+/* 圆柱顶盖前弧线：柔和半透明，形成自然立体筒身 */
 .cv-shape-body .cv-shape-arc {
   fill: none;
+  stroke-opacity: 0.72;
+}
+
+.cv-el-shape-diamond:hover .cv-shape-body,
+.cv-el-shape-triangle:hover .cv-shape-body,
+.cv-el-shape-hexagon:hover .cv-shape-body,
+.cv-el-shape-cylinder:hover .cv-shape-body {
+  filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.08)) drop-shadow(0 6px 14px rgba(15, 23, 42, 0.06));
 }
 
 .cv-el-shape-diamond:hover .cv-shape-body :is(polygon, path),
-.cv-el-shape-triangle:hover .cv-shape-body polygon,
-.cv-el-shape-hexagon:hover .cv-shape-body polygon,
+.cv-el-shape-triangle:hover .cv-shape-body :is(polygon, path),
+.cv-el-shape-hexagon:hover .cv-shape-body :is(polygon, path),
 .cv-el-shape-cylinder:hover .cv-shape-body :is(polygon, path) {
-  stroke: #8b96a8;
+  stroke: #b6c2d4;
+}
+
+.cv-el-shape-diamond.is-selected,
+.cv-el-shape-triangle.is-selected,
+.cv-el-shape-hexagon.is-selected,
+.cv-el-shape-cylinder.is-selected {
+  box-shadow: none;
+}
+
+.cv-el-shape-diamond.is-selected .cv-shape-body,
+.cv-el-shape-triangle.is-selected .cv-shape-body,
+.cv-el-shape-hexagon.is-selected .cv-shape-body,
+.cv-el-shape-cylinder.is-selected .cv-shape-body {
+  filter: drop-shadow(0 0 3px rgba(79, 70, 229, 0.3)) drop-shadow(0 4px 10px rgba(15, 23, 42, 0.06));
+}
+
+.cv-el-shape-diamond.is-selected .cv-shape-body :is(polygon, path),
+.cv-el-shape-triangle.is-selected .cv-shape-body :is(polygon, path),
+.cv-el-shape-hexagon.is-selected .cv-shape-body :is(polygon, path),
+.cv-el-shape-cylinder.is-selected .cv-shape-body :is(polygon, path) {
+  stroke: var(--accent);
 }
 
 .cv-el-shape-diamond .cv-el-text,
-.cv-el-shape-hexagon .cv-el-text,
-.cv-el-shape-cylinder .cv-el-text {
+.cv-el-shape-hexagon .cv-el-text {
   position: relative;
-  max-width: 70%;
+  max-width: 72%;
   font-weight: 500;
 }
 
-/* 三角形能放字的只有下半截，收得更紧一点，并且整体下移 */
+/* 圆柱文字避开顶部椭圆盖：用 translateY 按自身高度偏移（避免 padding-top 百分比按宽度算导致宽扁时偏低） */
+.cv-el-shape-cylinder .cv-el-text {
+  position: relative;
+  max-width: 82%;
+  transform: translateY(10%);
+  font-weight: 500;
+}
+
+/* 三角形视觉重心在距顶约 64% 处：用 translateY 按自身高度微调，任何宽高比下都稳居重心不压底边 */
 .cv-el-shape-triangle .cv-el-text {
   position: relative;
-  max-width: 52%;
+  max-width: 58%;
+  transform: translateY(14%);
   font-weight: 500;
 }
 
