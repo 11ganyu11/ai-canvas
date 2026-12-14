@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { filterForwardHeaders, validateProxyRequest } from './server/llm-proxy-guard.mjs';
 
 /**
  * `/llm` 动态转发。
@@ -9,19 +10,24 @@ import { request as httpsRequest } from 'node:https';
  * 浏览器只跟同源的 `/llm` 说话（CORS 拦不到），真正的上游由客户端在
  * `X-LLM-Target` 头里指定；没指定就用下面的默认网关。
  *
- * 为什么值得多写这层：换 key、换套餐、换厂商时端点都不一样
- * （`/v1` vs `/plan/v3`，`tokenhub.tencentmaas.com` vs `api.deepseek.com`…）。
- * 把上游做成**请求头里的数据**之后，用户在设置面板改 Base URL 就能通，
- * 不用再改代码、也不用重启。
- *
- * 安全边界不变：API Key 还是浏览器放在 Authorization 头里，代理只原样转发，
- * 服务端不存任何密钥。
+ * 安全护栏（见 `server/llm-proxy-guard.mjs`）：
+ * - 仅放行 GET / POST 与 OpenAI 兼容端点（`/models`、`/chat/completions`、`/embeddings`）；
+ * - 拦截回环、内网、云元数据等非公网地址（本地开发如需连假网关或 Ollama，设 `LLM_PROXY_ALLOW_LOCAL=1`；
+ *   如需放行指定内网网关，设 `LLM_PROXY_ALLOWED_HOSTS=host1,host2`）；
+ * - 仅白名单透传安全请求头，剔除 Cookie 等敏感头；
+ * - 监听客户端断开事件，前端点击「停止」时立即销毁上游连接，避免泄漏与 Token 浪费。
  */
 const LLM_TARGET = process.env['LLM_PROXY_TARGET'] ?? 'https://tokenhub.tencentmaas.com';
 const LLM_PREFIX = process.env['LLM_PROXY_PREFIX'] ?? '/v1';
 const DEFAULT_UPSTREAM = `${LLM_TARGET.replace(/\/+$/u, '')}${LLM_PREFIX}`;
+const ALLOW_LOCAL_PROXY = process.env['LLM_PROXY_ALLOW_LOCAL'] === '1';
+const ALLOWED_PROXY_HOSTS = (process.env['LLM_PROXY_ALLOWED_HOSTS'] ?? '')
+  .split(',')
+  .map((item) => item.trim())
+  .filter((item) => item !== '');
+const UPSTREAM_TIMEOUT_MS = 120_000;
 
-/** 逐跳头（hop-by-hop），不能原样透传给对端。 */
+/** 逐跳头（hop-by-hop），不能原样透传给客户端。 */
 const HOP_BY_HOP = new Set([
   'connection',
   'keep-alive',
@@ -41,31 +47,25 @@ function forward(req: IncomingMessage, res: ServerResponse): void {
       : DEFAULT_UPSTREAM;
 
   // connect 挂载在 `/llm` 时已经把前缀剥掉了，这里 req.url 是 `/chat/completions`。
-  const suffix = req.url ?? '/';
+  const checked = validateProxyRequest({
+    method: req.method,
+    suffix: req.url ?? '/',
+    targetBase: base,
+    allowLocal: ALLOW_LOCAL_PROXY,
+    allowedHosts: ALLOWED_PROXY_HOSTS,
+  });
 
-  let upstream: URL;
-  try {
-    upstream = new URL(`${base}${suffix.startsWith('/') ? '' : '/'}${suffix}`);
-  } catch {
-    res.statusCode = 400;
-    res.end(`代理目标不合法：${base}`);
+  if (!checked.ok) {
+    res.statusCode = checked.status;
+    res.setHeader('content-type', 'text/plain; charset=utf-8');
+    res.end(checked.message);
     return;
   }
 
-  if (upstream.protocol !== 'http:' && upstream.protocol !== 'https:') {
-    res.statusCode = 400;
-    res.end(`不支持的代理协议：${upstream.protocol}`);
-    return;
-  }
-
+  const upstream = checked.upstream;
   const isHttps = upstream.protocol === 'https:';
   const requestFn = isHttps ? httpsRequest : httpRequest;
-
-  const reqHeaders: Record<string, string | string[] | undefined> = { ...req.headers };
-  delete reqHeaders['x-llm-target'];
-  delete reqHeaders['host'];
-  for (const name of HOP_BY_HOP) delete reqHeaders[name];
-  reqHeaders['host'] = upstream.host;
+  const reqHeaders = filterForwardHeaders(req.headers, upstream.host);
 
   const proxyReq = requestFn(
     {
@@ -84,12 +84,25 @@ function forward(req: IncomingMessage, res: ServerResponse): void {
     },
   );
 
+  proxyReq.setTimeout(UPSTREAM_TIMEOUT_MS, () => {
+    proxyReq.destroy(new Error('上游网关响应超时'));
+  });
+
+  // 前端中止流式请求（点击「停止」或关闭页面）时立即掐断上游，避免继续消耗 Token。
+  const abortUpstream = () => {
+    if (!res.writableEnded) proxyReq.destroy();
+  };
+  req.on('aborted', abortUpstream);
+  res.on('close', abortUpstream);
+
   proxyReq.on('error', (error) => {
+    if (res.writableEnded) return;
     if (res.headersSent) {
       res.end();
       return;
     }
     res.statusCode = 502;
+    res.setHeader('content-type', 'text/plain; charset=utf-8');
     res.end(`代理失败：${error.message}`);
   });
 

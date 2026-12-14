@@ -1,8 +1,10 @@
 import {
+  isConnector,
   type CanvasDoc,
   type CanvasElement,
   type CanvasPatch,
   type CanvasStoreApi,
+  type ConnectorEndpoint,
 } from '../types/canvas';
 import { parseDoc } from '../canvas/persistence';
 import { exportFileName, toJson, toSvg } from '../canvas/export';
@@ -150,14 +152,47 @@ export function importJson(store: CanvasStoreApi, text: string): ImportResult {
 
   const existing = store.listElements();
   const keepIds = new Set(existing.map((el) => el.id));
+  const usedIds = new Set<string>(keepIds);
+  const idMap = new Map<string, string>();
+
+  // 目标文件里的 id 和现在撞了就换一个，同时记下映射表，
+  // 后续把所有连线的 from/to 端点一起改写过去，避免导入后连线断链飞到 (0,0)。
+  const renamed = doc.elements.map((element, index) => {
+    if (!keepIds.has(element.id) && !usedIds.has(element.id)) {
+      usedIds.add(element.id);
+      return element;
+    }
+    let nextId = `${element.id}-i${index}`;
+    let bump = 1;
+    while (usedIds.has(nextId)) {
+      nextId = `${element.id}-i${index}-${bump}`;
+      bump += 1;
+    }
+    usedIds.add(nextId);
+    idMap.set(element.id, nextId);
+    return { ...element, id: nextId };
+  });
+
+  const remapEndpoint = (ep: ConnectorEndpoint): ConnectorEndpoint => {
+    if (ep.kind !== 'element') return ep;
+    const mapped = idMap.get(ep.elementId);
+    return mapped === undefined ? ep : { ...ep, elementId: mapped };
+  };
+
+  const importedElements: CanvasElement[] = renamed.map((element) => {
+    if (!isConnector(element)) return element;
+    return {
+      ...element,
+      from: remapEndpoint(element.from),
+      to: remapEndpoint(element.to),
+    };
+  });
+
   const patch: CanvasPatch = {
     id: `import-${Date.now()}`,
     ops: [
       ...existing.map((element) => ({ kind: 'remove' as const, element })),
-      ...doc.elements
-        // 目标文件里的 id 和现在撞了就换一个，不然 store 会判重复 ID
-        .map((element, index) => (keepIds.has(element.id) ? { ...element, id: `${element.id}-i${index}` } : element))
-        .map((element) => ({ kind: 'add' as const, element: element as CanvasElement })),
+      ...importedElements.map((element) => ({ kind: 'add' as const, element })),
     ],
     source: 'user',
     summary: `导入画布「${doc.title}」：${doc.elements.length} 个元素`,

@@ -26,7 +26,7 @@ import {
   type ProjectMeta,
 } from '../canvas/projects';
 import { loadChatState, removeChatState, type PersistedChatState } from './chat-storage';
-import { createTabSync } from '../canvas/sync';
+import { SYNC_CHANNEL, createTabSync } from '../canvas/sync';
 import { roomFromSearch, syncUrlFromSearch } from '../canvas/http-sync';
 import { joinRoom } from '../canvas/room-join';
 import { exportJson, exportPng, exportSvg, importJson, pickJsonFile } from './file-ops';
@@ -811,9 +811,10 @@ export function App({
    * 所以我按撤销只会撤自己做的事，不会把别人刚画的东西撤掉。
    */
   useEffect(() => {
-    const sync = createTabSync({ store });
+    // 按当前项目隔离广播频道：同浏览器两个标签页开同一项目实时同步，开不同项目绝不串台。
+    const sync = createTabSync({ store, channelName: `${SYNC_CHANNEL}:${currentProjectId}` });
     return () => sync.close();
-  }, [store]);
+  }, [store, currentProjectId]);
 
   /**
    * 跨机器同步：地址栏里带 `?room=xxx` 才启用（`?sync=http://host:port` 换中继地址）。

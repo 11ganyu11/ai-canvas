@@ -84,12 +84,13 @@ describe('resolveRemoteOps · 逐元素比时间', () => {
     expect(resolveRemoteOps([], [update(ghost)])).toEqual({ ops: [], skipped: 1 });
   });
 
-  it('新增一个 id 已存在的元素：谁新留谁', () => {
+  it('新增一个 id 已存在的元素：谁新留谁，远端更新时自动转为 update 防重复 ID', () => {
     const local = shape('a', 0, '2026-05-01T00:00:09.000Z');
     const older = shape('a', 50, '2026-05-01T00:00:01.000Z');
     const newer = shape('a', 50, '2026-05-01T00:00:20.000Z');
     expect(resolveRemoteOps([local], [{ kind: 'add', element: older }]).ops).toHaveLength(0);
-    expect(resolveRemoteOps([local], [{ kind: 'add', element: newer }]).ops).toHaveLength(1);
+    const resolved = resolveRemoteOps([local], [{ kind: 'add', element: newer }]);
+    expect(resolved.ops).toEqual([{ kind: 'update', before: local, after: newer }]);
   });
 
   it('时间戳完全相同时应用远端（平局算「最后到的赢」）', () => {

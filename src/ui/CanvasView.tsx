@@ -42,6 +42,7 @@ import {
   type UpdateElementSpec,
 } from '../types/canvas';
 import { targetGone } from './element-presence';
+import { isSubmitEnter } from './enter-key';
 import { canDrag, canResize, doubleClickEdits } from './interaction';
 import { creationFor, specAt, type ToolMode } from './tool-mode';
 import { useCanvasState } from './useCanvasState';
@@ -263,8 +264,8 @@ export function CanvasView({
   // 连线标签的编辑框走**屏幕坐标**的普通 input（不用 foreignObject：
   // 那里面 autoFocus 不生效、React 的 onBlur/onKeyDown 也挂不上）。
   const [labelEdit, setLabelEdit] = useState<{ id: ElementId; left: number; top: number } | null>(null);
-  /** 进入编辑那一刻的原文：Esc 要退回它，而不是「把改了一半的存进去」。 */
-  const editOriginal = useRef<string | null>(null);
+  /** 按 Esc 时标记放弃，onBlur 收到后跳过提交 —— 与 cancelLabelEdit 保持同一套机制。 */
+  const cancelTextEdit = useRef(false);
   const cancelLabelEdit = useRef(false);
 
   // 菜单递进来的「编辑文字」。连线没有可编辑的文字，所以这里挡一道。
@@ -272,7 +273,7 @@ export function CanvasView({
     if (editTarget === null || editTarget === undefined) return;
     const target = store.getElement(editTarget);
     if (target !== undefined && isGeometric(target)) {
-      editOriginal.current = target.text;
+      cancelTextEdit.current = false;
       setEditing(editTarget);
     } else if (target !== undefined && isConnector(target)) {
       // 右键「编辑文字」点的是连线：落在它的包围盒中心（标签一般就在附近）。
@@ -1262,7 +1263,7 @@ export function CanvasView({
                 // 非选择模式下双击是「再放一个」，不该顺手进编辑态 ——
                 // 进去之后画布上所有点击都被那个 textarea 吃掉，像卡死。
                 if (!doubleClickEdits(mode)) return;
-                editOriginal.current = el.text;
+                cancelTextEdit.current = false;
                 setEditing(el.id);
               }}
             >
@@ -1297,18 +1298,27 @@ export function CanvasView({
                 onBlur={(event) => {
                   if (editing !== el.id) return;
                   setEditing(null);
-                  // Esc 是「放弃」：把原文写回去再走，别顺手提交半句话。
-                  const original = editOriginal.current;
-                  editOriginal.current = null;
-                  commitText(el, original ?? (event.currentTarget.textContent ?? ''));
+                  const cancelled = cancelTextEdit.current;
+                  cancelTextEdit.current = false;
+                  if (cancelled) return;
+                  commitText(el, event.currentTarget.textContent ?? '');
                 }}
                 onKeyDown={(event) => {
                   if (event.key === 'Escape') {
+                    // Esc 是「放弃」：标记取消、把原文写回 DOM 再失焦，不提交半句话。
+                    cancelTextEdit.current = true;
                     event.currentTarget.textContent = el.text;
                     event.currentTarget.blur();
                     return;
                   }
-                  if (event.key === 'Enter' && !event.shiftKey) {
+                  if (
+                    isSubmitEnter({
+                      key: event.key,
+                      shiftKey: event.shiftKey,
+                      isComposing: event.nativeEvent.isComposing,
+                      keyCode: event.keyCode,
+                    })
+                  ) {
                     event.preventDefault();
                     event.currentTarget.blur();
                   }

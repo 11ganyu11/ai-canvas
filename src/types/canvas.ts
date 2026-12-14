@@ -697,9 +697,24 @@ export interface CanvasStoreApi {
   getSnapshot(): CanvasSnapshot;
 
   /* 写 · 元素（返回可撤销 patch，记日志） */
-  createElements(specs: CreateElementSpec[], source?: PatchSource, toolCallId?: string): CanvasPatch;
-  updateElements(specs: UpdateElementSpec[], source?: PatchSource, toolCallId?: string): CanvasPatch;
-  deleteElements(ids: ElementId[], source?: PatchSource, toolCallId?: string): CanvasPatch;
+  createElements(
+    specs: CreateElementSpec[],
+    source?: PatchSource,
+    toolCallId?: string,
+    toolName?: string,
+  ): CanvasPatch;
+  updateElements(
+    specs: UpdateElementSpec[],
+    source?: PatchSource,
+    toolCallId?: string,
+    toolName?: string,
+  ): CanvasPatch;
+  deleteElements(
+    ids: ElementId[],
+    source?: PatchSource,
+    toolCallId?: string,
+    toolName?: string,
+  ): CanvasPatch;
 
   /* 写 · UI 状态与环境（不产生 patch） */
   setSelection(ids: ElementId[]): void;

@@ -294,6 +294,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     source: PatchSource,
     toolCallId: string | undefined,
     summary: string,
+    toolName?: string,
   ): CanvasPatch {
     patchSeq += 1;
     return {
@@ -302,6 +303,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
       source,
       actor: actorFor(source),
       toolCallId,
+      ...(toolName === undefined ? {} : { toolName }),
       summary,
       createdAt: now(),
     };
@@ -476,6 +478,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     specs: CreateElementSpec[],
     source: PatchSource = 'user',
     toolCallId?: string,
+    toolName?: string,
   ): CanvasPatch {
     if (!Array.isArray(specs) || specs.length === 0) {
       fail('VALIDATION_FAILED', 'createElements 需要至少一个元素 spec');
@@ -604,7 +607,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     // 全部校验通过，才一次性提交 —— 失败就整批回滚，不留半成品。
     const ops: PatchOp[] = created.map((element) => ({ kind: 'add', element }));
     commitElements([...doc.elements, ...created].sort(byZ));
-    const patch = makePatch(ops, source, toolCallId, `创建 ${created.length} 个元素：${describeTypes(created)}`);
+    const patch = makePatch(ops, source, toolCallId, `创建 ${created.length} 个元素：${describeTypes(created)}`, toolName);
     record(patch);
     return patch;
   }
@@ -692,6 +695,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     specs: UpdateElementSpec[],
     source: PatchSource = 'user',
     toolCallId?: string,
+    toolName?: string,
   ): CanvasPatch {
     if (!Array.isArray(specs) || specs.length === 0) {
       fail('VALIDATION_FAILED', 'updateElements 需要至少一个 spec');
@@ -719,14 +723,19 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
 
     const replaced = new Map(next.map((el) => [el.id, el]));
     commitElements(doc.elements.map((el) => replaced.get(el.id) ?? el));
-    const patch = makePatch(ops, source, toolCallId, `更新 ${next.length} 个元素：${describeTypes(next)}`);
+    const patch = makePatch(ops, source, toolCallId, `更新 ${next.length} 个元素：${describeTypes(next)}`, toolName);
     record(patch);
     return patch;
   }
 
   /* ---------------------------------------------------------- 删除 ---- */
 
-  function deleteElements(ids: ElementId[], source: PatchSource = 'user', toolCallId?: string): CanvasPatch {
+  function deleteElements(
+    ids: ElementId[],
+    source: PatchSource = 'user',
+    toolCallId?: string,
+    toolName?: string,
+  ): CanvasPatch {
     if (!Array.isArray(ids) || ids.length === 0) fail('VALIDATION_FAILED', 'deleteElements 需要至少一个 id');
 
     const targets = new Set<ElementId>();
@@ -749,13 +758,20 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
 
     const removed = doc.elements.filter((el) => doomed.has(el.id));
     const ops: PatchOp[] = removed.map((element) => ({ kind: 'remove', element }));
-    commitElements(doc.elements.filter((el) => !doomed.has(el.id)));
-    // 被删掉的元素不该还留在选中态里。
+    // 先清掉被删元素的选中态，再触发 commitElements → refresh()，
+    // 保证 React 快照里不会残留已删除元素的幽灵选中 ID。
     selection = selection.filter((id) => !doomed.has(id));
+    commitElements(doc.elements.filter((el) => !doomed.has(el.id)));
 
     const cascaded = removed.length - targets.size;
     const suffix = cascaded > 0 ? `（含 ${cascaded} 个级联删除的连线）` : '';
-    const patch = makePatch(ops, source, toolCallId, `删除 ${removed.length} 个元素：${describeTypes(removed)}${suffix}`);
+    const patch = makePatch(
+      ops,
+      source,
+      toolCallId,
+      `删除 ${removed.length} 个元素：${describeTypes(removed)}${suffix}`,
+      toolName,
+    );
     record(patch);
     return patch;
   }
@@ -763,33 +779,33 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
   /* -------------------------------------------------- 原语：应用 patch ---- */
 
   function applyOps(ops: PatchOp[]): void {
-    let elements = doc.elements;
+    // 用 Map 批量合并增删改，循环结束后再统一排一次 z 序，
+    // 避免导入/快照/大批量撤销时的 O(N² log N) 拷贝排序卡顿。
+    const map = new Map<ElementId, CanvasElement>(index);
     let changed = false;
 
     for (const op of ops) {
       if (op.kind === 'add') {
-        if (elements.some((el) => el.id === op.element.id)) {
+        if (map.has(op.element.id)) {
           fail('DUPLICATE_ID', `要添加的元素 id 已存在：${op.element.id}`, { id: op.element.id });
         }
-        elements = [...elements, op.element].sort(byZ);
+        map.set(op.element.id, op.element);
         changed = true;
       } else if (op.kind === 'remove') {
         // 幂等：删一个已经不在的元素不算错 —— 撤销要能容错。
-        const next = elements.filter((el) => el.id !== op.element.id);
-        if (next.length !== elements.length) {
-          elements = next;
+        if (map.delete(op.element.id)) {
           changed = true;
         }
       } else {
-        if (!elements.some((el) => el.id === op.after.id)) {
+        if (!map.has(op.after.id)) {
           fail('ELEMENT_NOT_FOUND', `要更新的元素不存在：${op.after.id}`, { id: op.after.id });
         }
-        elements = elements.map((el) => (el.id === op.after.id ? op.after : el)).sort(byZ);
+        map.set(op.after.id, op.after);
         changed = true;
       }
     }
 
-    if (changed) commitElements(elements);
+    if (changed) commitElements([...map.values()].sort(byZ));
   }
 
   function applyPatch(patch: CanvasPatch): void {

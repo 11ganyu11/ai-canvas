@@ -58,11 +58,19 @@ export function resolveRemoteOps(
   for (const op of ops) {
     if (op.kind === 'add') {
       const existing = byId.get(op.element.id);
-      if (existing !== undefined && elementStamp(existing) > elementStamp(op.element)) {
-        skipped += 1;
+      if (existing !== undefined) {
+        if (elementStamp(existing) > elementStamp(op.element)) {
+          skipped += 1;
+          continue;
+        }
+        // 本地已有同 id 元素但远端版本更新：不能直接放行 add（store.applyOps 会报 DUPLICATE_ID），
+        // 转为 update 以实现安全覆盖。
+        kept.push({ kind: 'update', before: existing, after: op.element });
+        byId.set(op.element.id, op.element);
         continue;
       }
       kept.push(op);
+      byId.set(op.element.id, op.element);
       continue;
     }
 
@@ -79,6 +87,7 @@ export function resolveRemoteOps(
         continue;
       }
       kept.push(op);
+      byId.delete(op.element.id);
       continue;
     }
 
@@ -94,6 +103,7 @@ export function resolveRemoteOps(
       continue;
     }
     kept.push(op);
+    byId.set(op.after.id, op.after);
   }
 
   return { ops: kept, skipped };

@@ -230,15 +230,18 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
 
     if (reason === 'max_steps') {
       // 「画到一半没了」和「画到一半它告诉你为什么停」是两种体验。
-      // 那句 done 会把界面的流关掉，所以这句必须排在它前面。
+      // 同时发出 text_delta（给流式气泡界面）与 message（给事件消费与测试），
+      // 且必须排在 done 前面，否则界面收到 done 就把流关掉了。
+      const note =
+        `这一轮的工具调用到了步数上限（${s.maxToolSteps} 步），我先停一下。` +
+        '已经做完的都在画布上了。还有没做完的，你说一声「继续」我就接着做；' +
+        '也可以在「执行方式」那一栏把步数上限调大，下一轮会宽松一些。';
+      yield { type: 'text_delta', text: note };
       yield {
         type: 'message',
         message: {
           role: 'assistant',
-          content:
-            `这一轮的工具调用到了步数上限（${s.maxToolSteps} 步），我先停一下。` +
-            '已经做完的都在画布上了。还有没做完的，你说一声「继续」我就接着做；' +
-            '也可以在「执行方式」那一栏把步数上限调大，下一轮会宽松一些。',
+          content: note,
         },
       };
     }
@@ -259,7 +262,20 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
 
     yield* emitStatus(s, 'calling_tool');
 
-    const ctx: ToolContext = { canvas: store, actor: s.actor, signal: s.controller.signal, now };
+    const toolTitle = registry.get(call.name)?.title ?? call.name;
+    // 在调用 store 写方法时就把 toolCallId 与 toolName 一次性注入，
+    // 确保 onPatch 广播给远端协同与持久化之前，patch 就已携带完整且不可变的工具署名。
+    const scopedStore: CanvasStoreApi = {
+      ...store,
+      createElements: (specs, source, callId, toolName) =>
+        store.createElements(specs, source, callId ?? call.id, toolName ?? toolTitle),
+      updateElements: (specs, source, callId, toolName) =>
+        store.updateElements(specs, source, callId ?? call.id, toolName ?? toolTitle),
+      deleteElements: (ids, source, callId, toolName) =>
+        store.deleteElements(ids, source, callId ?? call.id, toolName ?? toolTitle),
+    };
+
+    const ctx: ToolContext = { canvas: scopedStore, actor: s.actor, signal: s.controller.signal, now };
     const result = await registry.invoke(call, ctx);
     s.steps += 1;
 
@@ -267,12 +283,9 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
     if (result.ok) {
       s.executed += 1;
       if (result.patch !== null) {
-        // 工具自己填不了 toolCallId（ToolContext 里没有这个字段），由 session 补上 ——
-        // 操作日志要靠它把「哪次调用改了画布」连起来。
-        result.patch.toolCallId = call.id;
-        // 名字也一起盖上：id 只有本次会话认得，重启之后日志里就只剩一句
-        // 「创建 7 个元素」，看不出那是哪个功能。名字跟着 patch 存下去。
-        result.patch.toolName = registry.get(call.name)?.title ?? call.name;
+        // 兜底：若自定义工具绕过 scopedStore 自行构造 patch，仍保证不缺署名字段。
+        if (result.patch.toolCallId === undefined) result.patch.toolCallId = call.id;
+        if (result.patch.toolName === undefined) result.patch.toolName = toolTitle;
         s.record.patches.push(result.patch);
       }
       if (view !== undefined) {
@@ -514,6 +527,11 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
   /* ------------------------------------------------------------ 对外 --- */
 
   async function* send(text: string): AsyncGenerator<AgentEvent> {
+    // 防止并发重入：若上一轮仍在运行，先中止它再开启新一轮，
+    // 避免两个 drive() 协程同时写 messages 破坏 tool_calls 配对。
+    if (activeController !== null) {
+      activeController.abort();
+    }
     const controller = new AbortController();
     activeController = controller;
     // 新的一轮开始 = 之前那条挂在审批点上的指令作废了。
@@ -566,7 +584,9 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
 
     resolveApproval(decision: ApprovalDecision): AsyncIterable<AgentEvent> {
       const s = suspended;
-      if (s === null) return emptyEvents();
+      if (s === null || s.awaiting === null || s.awaiting.id !== decision.actionId) {
+        return emptyEvents();
+      }
       suspended = null;
       return drive(s, decision);
     },

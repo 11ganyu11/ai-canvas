@@ -1005,3 +1005,84 @@ describe('会话恢复 · 刷新后接着聊、历史记录不丢也不撞号', 
     expect(session.getHistory()[1]!.id).toBe('exec-6');
   });
 });
+
+describe('P0 回归 · 步数提示、工具署名时机、审批校验与并发防重入', () => {
+  it('max_steps 触发时也会发出 text_delta，流式气泡界面能直接看到引导提示', async () => {
+    const { session } = harness({ rules: [threeCallRule()], maxToolSteps: 2 });
+    const events = await collect(session, '三连');
+    const streamed = events
+      .filter((e): e is Extract<AgentEvent, { type: 'text_delta' }> => e.type === 'text_delta')
+      .map((e) => e.text)
+      .join('');
+    expect(streamed).toContain('步数上限（2 步）');
+    expect(lastOf(events)).toEqual({ type: 'done', reason: 'max_steps' });
+  });
+
+  it('onPatch 同步广播时就已经携带 toolCallId 与 toolName', async () => {
+    const { session, store } = harness();
+    const seen: Array<{ callId?: string; toolName?: string }> = [];
+    store.onPatch((patch) => {
+      seen.push({ callId: patch.toolCallId, toolName: patch.toolName });
+    });
+
+    await collect(session, '帮我画个流程图');
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen[0]!.callId).toBeTruthy();
+    expect(seen[0]!.toolName).toBe('创建元素');
+  });
+
+  it('resolveApproval 收到不匹配的 actionId 时返回空流且保留原待审批状态', async () => {
+    const { session, store } = harness({
+      mode: 'plan_then_execute',
+      rules: [wipeRule()],
+      tools: (r) => r.register(makeWipeTool()),
+    });
+
+    await collect(session, '清空它');
+    expect(session.getPendingAction()?.id).toBe('pending-1');
+
+    const ignored: AgentEvent[] = [];
+    for await (const ev of session.resolveApproval({ kind: 'approve', actionId: 'wrong-id' })) {
+      ignored.push(ev);
+    }
+
+    expect(ignored).toHaveLength(0);
+    expect(store.getElement('n1')).toBeDefined();
+    expect(session.getPendingAction()?.id).toBe('pending-1');
+  });
+
+  it('前一次 send 尚未结束时再次 send，会自动 abort 旧流的 signal', async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const holder: { release?: () => void } = {};
+    const slowRuntime: AgentRuntime = {
+      id: 'test:slow',
+      kind: 'mock',
+      displayName: '慢速测试运行时',
+      capabilities: { streaming: true, toolCalling: false },
+      async *run(input): AsyncGenerator<AgentEvent> {
+        signals.push(input.signal);
+        if (signals.length === 1) {
+          yield { type: 'status', status: 'thinking' };
+          await new Promise<void>((resolve) => {
+            holder.release = resolve;
+          });
+        }
+        yield { type: 'text_delta', text: '完成' };
+        yield { type: 'done', reason: 'complete' };
+      },
+    };
+
+    const { session } = harness({ runtime: slowRuntime });
+    const firstIter = session.send('第一句')[Symbol.asyncIterator]();
+    await firstIter.next(); // 停在第一句运行中
+
+    expect(signals[0]?.aborted).toBe(false);
+
+    const secondEvents = await collect(session, '第二句');
+    expect(signals[0]?.aborted).toBe(true);
+    expect(lastOf(secondEvents)).toEqual({ type: 'done', reason: 'complete' });
+
+    holder.release?.();
+    await firstIter.return?.();
+  });
+});

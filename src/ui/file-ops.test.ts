@@ -76,6 +76,29 @@ describe('importJson · 导入一份画布', () => {
     expect(ids).toEqual(['a-i0', 'b-i1']);
   });
 
+  it('撞 ID 重命名后，连线的 from/to 端点会同步改写成新 ID，不会断链', () => {
+    const store = workingStore();
+    const connector: CanvasElement = {
+      id: 'c1',
+      type: 'connector',
+      from: { kind: 'element', elementId: 'a', anchor: 'right' },
+      to: { kind: 'element', elementId: 'b', anchor: 'left' },
+      routing: 'straight',
+      label: '连线',
+      z: 1,
+      style: {},
+      meta: { createdAt: STAMP, updatedAt: STAMP },
+    };
+    const result = importJson(store, JSON.stringify(docOf([rect('a'), rect('b'), connector])));
+    expect(result.ok).toBe(true);
+    const importedConn = store.listElements().find((el) => el.type === 'connector');
+    expect(importedConn?.type).toBe('connector');
+    if (importedConn?.type === 'connector') {
+      expect(importedConn.from).toEqual({ kind: 'element', elementId: 'a-i0', anchor: 'right' });
+      expect(importedConn.to).toEqual({ kind: 'element', elementId: 'b-i1', anchor: 'left' });
+    }
+  });
+
   it('不是 JSON：说清楚是格式问题，画布一个字节都不动', () => {
     const store = workingStore();
     const before = JSON.stringify(store.getDoc());

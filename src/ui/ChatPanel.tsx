@@ -195,8 +195,22 @@ export function ChatPanel({
     }),
   );
 
-  // 切项目卸载时立刻停掉仍在跑的流，避免旧项目的工具调用回写到新项目画布。
-  useEffect(() => () => session.abort(), [session]);
+  // 切项目卸载时立刻停掉仍在跑的流，并把已产生的对话与执行记录刷入当前项目存储，
+  // 避免在输出中或等待确认时切项目把当轮对话直接丢掉。
+  const latestBlocksRef = useRef<Block[]>(initialChat?.blocks ?? []);
+  useEffect(() => {
+    return () => {
+      session.abort();
+      if (!chatHydratedRef.current || backend === undefined || projectId === undefined) return;
+      void saveChatState(backend, projectId, {
+        version: CHAT_STORAGE_VERSION,
+        blocks: latestBlocksRef.current,
+        messages: [...session.getMessages()],
+        history: [...session.getHistory()],
+        turn: turnRef.current,
+      });
+    };
+  }, [backend, projectId, session]);
 
   const [execMode, setExecMode] = useState<ExecutionMode>(() => loadExecutionMode());
   // 第几轮对话。用 ref 不用 state：事件回调里要读到「刚加过 1」的值，
@@ -238,6 +252,7 @@ export function ChatPanel({
   }
 
   const [blocks, setBlocks] = useState<Block[]>(() => initialChat?.blocks ?? []);
+  latestBlocksRef.current = blocks;
   const chatHydratedRef = useRef(false);
   const [plan, setPlan] = useState<PlanStep[]>([]);
   const [pending, setPending] = useState<PendingAction | null>(null);

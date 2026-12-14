@@ -30,8 +30,12 @@ import { createSnapshotStore } from './snapshot-store.mjs';
 const PORT = Number.parseInt(process.env.SYNC_PORT ?? '5175', 10);
 /** 每间屋子最多留这么多条 —— 中继不该变成数据库。 */
 const MAX_MESSAGES = 500;
+/** 内存中最多保留的房间数 —— 防止随机房间名刷爆内存。 */
+const MAX_ROOMS = 500;
 /** 两个小时没人来的屋子直接扔掉。 */
 const ROOM_TTL_MS = 2 * 60 * 60 * 1000;
+/** 单条 patch 请求体上限 2 MB。 */
+const MAX_PATCH_BYTES = 2 * 1024 * 1024;
 /** 快照最大 4 MB —— 一张画布的 JSON 远到不了，超了就是有人在塞别的东西。 */
 const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024;
 
@@ -46,6 +50,18 @@ function roomOf(name) {
   prune();
   let room = rooms.get(name);
   if (room === undefined) {
+    if (rooms.size >= MAX_ROOMS) {
+      // 超出房间上限时淘汰最久未活跃的一间
+      let oldestName = null;
+      let oldestTouched = Infinity;
+      for (const [k, r] of rooms) {
+        if (r.touched < oldestTouched) {
+          oldestTouched = r.touched;
+          oldestName = k;
+        }
+      }
+      if (oldestName !== null) rooms.delete(oldestName);
+    }
     room = { seq: 0, messages: [], touched: Date.now() };
     rooms.set(name, room);
   }
@@ -60,39 +76,77 @@ function prune() {
   }
 }
 
+const CORS_HEADERS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-headers': 'content-type',
+  // PUT 是快照那条路（`PUT /rooms/:room/snapshot`）。少写这一个，浏览器就会在
+  // 预检里把它挡掉 —— 而 curl 不预检，所以「本机用 curl 试是好的」这件事会骗人。
+  'access-control-allow-methods': 'GET,POST,PUT,OPTIONS',
+  'cache-control': 'no-store',
+};
+
 function send(res, status, body) {
+  if (status === 204) {
+    // RFC 9110: 204 No Content 不允许携带响应体。
+    res.writeHead(204, CORS_HEADERS);
+    res.end();
+    return;
+  }
   const text = JSON.stringify(body);
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
-    'access-control-allow-origin': '*',
-    'access-control-allow-headers': 'content-type',
-    // PUT 是快照那条路（`PUT /rooms/:room/snapshot`）。少写这一个，浏览器就会在
-    // 预检里把它挡掉 —— 而 curl 不预检，所以「本机用 curl 试是好的」这件事会骗人。
-    'access-control-allow-methods': 'GET,POST,PUT,OPTIONS',
-    'cache-control': 'no-store',
+    ...CORS_HEADERS,
   });
   res.end(text);
 }
 
-function readBody(req) {
+/** 按字节收集请求体，避免多字节 UTF-8 中文跨 chunk 截断；超限立刻销毁连接。 */
+function readBody(req, maxBytes) {
   return new Promise((resolve, reject) => {
-    let raw = '';
+    const chunks = [];
+    let bytes = 0;
+    let settled = false;
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
     req.on('data', (chunk) => {
-      raw += chunk;
-      // 单条 patch 不该这么大；超了直接掐断，别让人拿它塞满内存
-      if (raw.length > 2_000_000) reject(new Error('body too large'));
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bytes += buf.length;
+      if (bytes > maxBytes) {
+        const err = new Error('body too large');
+        err.code = 'PAYLOAD_TOO_LARGE';
+        fail(err);
+        req.destroy();
+        return;
+      }
+      chunks.push(buf);
     });
-    req.on('end', () => resolve(raw));
-    req.on('error', reject);
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks, bytes).toString('utf8'));
+    });
+    req.on('error', fail);
   });
 }
 
-const server = createServer(async (req, res) => {
-  const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+async function handleRequest(req, res) {
+  let url;
+  try {
+    url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+  } catch {
+    send(res, 400, { error: '请求地址或 Host 头不合法' });
+    return;
+  }
   const path = url.pathname;
 
   if (req.method === 'OPTIONS') {
-    send(res, 204, {});
+    send(res, 204);
     return;
   }
 
@@ -138,8 +192,12 @@ const server = createServer(async (req, res) => {
     if (req.method === 'PUT') {
       let body;
       try {
-        body = JSON.parse(await readBody(req));
-      } catch {
+        body = JSON.parse(await readBody(req, MAX_SNAPSHOT_BYTES));
+      } catch (error) {
+        if (error?.code === 'PAYLOAD_TOO_LARGE') {
+          send(res, 413, { error: '快照太大了' });
+          return;
+        }
         send(res, 400, { error: 'body must be json' });
         return;
       }
@@ -157,7 +215,7 @@ const server = createServer(async (req, res) => {
       }
       const record = { doc, updatedAt: new Date().toISOString() };
       const raw = JSON.stringify(record);
-      if (raw.length > MAX_SNAPSHOT_BYTES) {
+      if (Buffer.byteLength(raw, 'utf8') > MAX_SNAPSHOT_BYTES) {
         send(res, 413, { error: '快照太大了' });
         return;
       }
@@ -196,8 +254,12 @@ const server = createServer(async (req, res) => {
   if (req.method === 'POST') {
     let body;
     try {
-      body = JSON.parse(await readBody(req));
-    } catch {
+      body = JSON.parse(await readBody(req, MAX_PATCH_BYTES));
+    } catch (error) {
+      if (error?.code === 'PAYLOAD_TOO_LARGE') {
+        send(res, 413, { error: '单条改动太大了' });
+        return;
+      }
       send(res, 400, { error: 'body must be json' });
       return;
     }
@@ -214,6 +276,13 @@ const server = createServer(async (req, res) => {
   }
 
   send(res, 405, { error: 'method not allowed' });
+}
+
+const server = createServer((req, res) => {
+  handleRequest(req, res).catch((error) => {
+    if (res.writableEnded) return;
+    send(res, 500, { error: error instanceof Error ? error.message : '中继内部错误' });
+  });
 });
 
 server.listen(PORT, () => {

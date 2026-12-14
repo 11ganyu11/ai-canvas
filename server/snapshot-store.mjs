@@ -57,6 +57,9 @@ export function decodeReply(buffer) {
 
   if (marker === '$') {
     const length = Number.parseInt(line, 10);
+    if (!Number.isFinite(length) || length < -1) {
+      return { error: new Error(`非法的 bulk 长度：${line}`), rest: buffer.subarray(lineEnd + 2) };
+    }
     if (length === -1) return { value: null, rest: buffer.subarray(lineEnd + 2) };
     const start = lineEnd + 2;
     const end = start + length;
@@ -66,6 +69,9 @@ export function decodeReply(buffer) {
 
   if (marker === '*') {
     const count = Number.parseInt(line, 10);
+    if (!Number.isFinite(count) || count < -1) {
+      return { error: new Error(`非法的数组长度：${line}`), rest: buffer.subarray(lineEnd + 2) };
+    }
     if (count === -1) return { value: null, rest: buffer.subarray(lineEnd + 2) };
     let rest = buffer.subarray(lineEnd + 2);
     const items = [];
@@ -84,26 +90,37 @@ export function decodeReply(buffer) {
 
 /**
  * 极简 RESP2 客户端。只支持「一条命令一个回复」的用法，够本项目的三个命令用。
- * 没有连接池、没有重连退避 —— 出问题就报错，让上层（中继的接口）返回 503。
+ * 断线时立刻 reject 全部挂起请求并通知上层清理引用，下一次调用自动重连。
  */
 async function connectRedis(url, options) {
-  const { createConnection } = await import('node:net');
   const parsed = new URL(url);
-  const socket = createConnection({
-    host: parsed.hostname === '' ? '127.0.0.1' : parsed.hostname,
-    port: parsed.port === '' ? 6379 : Number.parseInt(parsed.port, 10),
-  });
+  const isTls = parsed.protocol === 'rediss:';
+  const host = parsed.hostname === '' ? '127.0.0.1' : parsed.hostname;
+  const port = parsed.port === '' ? 6379 : Number.parseInt(parsed.port, 10);
+  const socket = isTls
+    ? (await import('node:tls')).connect({ host, port, servername: host })
+    : (await import('node:net')).createConnection({ host, port });
 
   const queue = [];
   let pending = Buffer.alloc(0);
   let failure = null;
+  let disconnected = false;
+
+  const failAll = (error) => {
+    if (failure === null) failure = error;
+    while (queue.length > 0) queue.shift().reject(failure);
+    if (!disconnected) {
+      disconnected = true;
+      options.onDisconnect?.();
+    }
+  };
 
   socket.on('data', (chunk) => {
     pending = Buffer.concat([pending, chunk]);
     for (;;) {
       const decoded = decodeReply(pending);
       if (decoded.need === true) break;
-      pending = decoded.rest;
+      pending = decoded.rest ?? Buffer.alloc(0);
       const waiter = queue.shift();
       if (waiter === undefined) break;
       if (decoded.error !== undefined) waiter.reject(decoded.error);
@@ -111,14 +128,30 @@ async function connectRedis(url, options) {
     }
   });
 
-  socket.on('error', (error) => {
-    failure = error;
-    while (queue.length > 0) queue.shift().reject(error);
-  });
+  socket.on('error', (error) => failAll(error));
+  socket.on('end', () => failAll(new Error('Redis 连接已由对端关闭')));
+  socket.on('close', () => failAll(new Error('Redis 连接已断开')));
 
   await new Promise((resolve, reject) => {
-    socket.once('connect', resolve);
-    socket.once('error', reject);
+    const readyEvent = isTls ? 'secureConnect' : 'connect';
+    const onReady = () => {
+      socket.off('error', onError);
+      socket.off('close', onClose);
+      resolve();
+    };
+    const onError = (err) => {
+      socket.off(readyEvent, onReady);
+      socket.off('close', onClose);
+      reject(err);
+    };
+    const onClose = () => {
+      socket.off(readyEvent, onReady);
+      socket.off('error', onError);
+      reject(new Error('Redis 建连前连接已关闭'));
+    };
+    socket.once(readyEvent, onReady);
+    socket.once('error', onError);
+    socket.once('close', onClose);
   });
 
   const send = (args) =>
@@ -131,8 +164,14 @@ async function connectRedis(url, options) {
       socket.write(encodeCommand(args));
     });
 
-  if (options.password !== undefined && options.password !== '') {
-    await send(['AUTH', options.password]);
+  const password =
+    options.password !== undefined && options.password !== ''
+      ? options.password
+      : parsed.password !== ''
+        ? decodeURIComponent(parsed.password)
+        : '';
+  if (password !== '') {
+    await send(['AUTH', password]);
   }
 
   return {
@@ -146,11 +185,28 @@ async function connectRedis(url, options) {
 export function createRedisSnapshotStore(options = {}) {
   const url = options.url;
   const ttlSeconds = Math.max(60, options.ttlSeconds ?? DEFAULT_TTL_SECONDS);
+  const connectFn = options.connect ?? connectRedis;
   let client = null;
+  let connecting = null;
 
   const getClient = async () => {
-    if (client === null) client = await connectRedis(url, { password: options.password });
-    return client;
+    if (client !== null) return client;
+    if (connecting === null) {
+      connecting = connectFn(url, {
+        password: options.password,
+        onDisconnect: () => {
+          client = null;
+        },
+      })
+        .then((connected) => {
+          client = connected;
+          return connected;
+        })
+        .finally(() => {
+          connecting = null;
+        });
+    }
+    return await connecting;
   };
 
   return {
@@ -164,20 +220,36 @@ export function createRedisSnapshotStore(options = {}) {
       await c.send(['SET', snapshotKey(room), value, 'EX', String(ttlSeconds)]);
     },
     async close() {
-      client?.close();
+      const active = client;
       client = null;
+      active?.close();
     },
   };
 }
 
 /* ---------------------------------------------------------- 内存兜底 ---- */
 
+const DEFAULT_MAX_MEMORY_ENTRIES = 500;
+
 export function createMemorySnapshotStore(options = {}) {
   const ttlMs = Math.max(60_000, (options.ttlSeconds ?? DEFAULT_TTL_SECONDS) * 1000);
+  const maxEntries = Math.max(1, options.maxEntries ?? DEFAULT_MAX_MEMORY_ENTRIES);
   /** @type {Map<string, { value: string; expiresAt: number }>} */
   const entries = new Map();
 
   const live = (entry) => entry !== undefined && entry.expiresAt > Date.now();
+
+  const evictIfNeeded = () => {
+    const now = Date.now();
+    for (const [k, v] of entries) {
+      if (v.expiresAt <= now) entries.delete(k);
+    }
+    while (entries.size >= maxEntries) {
+      const oldestKey = entries.keys().next().value;
+      if (oldestKey === undefined) break;
+      entries.delete(oldestKey);
+    }
+  };
 
   return {
     kind: 'memory',
@@ -190,6 +262,9 @@ export function createMemorySnapshotStore(options = {}) {
       return entry.value;
     },
     async put(room, value) {
+      // 更新已有键时不触发多余淘汰；先删再插维持 LRU/FIFO 顺序
+      entries.delete(room);
+      evictIfNeeded();
       entries.set(room, { value, expiresAt: Date.now() + ttlMs });
     },
     async close() {

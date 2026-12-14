@@ -1474,3 +1474,56 @@ describe('redo · 重做出来的补丁要换一个新 id', () => {
     expect(store.getLog().map((patch) => patch.id)).toContain(again!.id);
   });
 });
+
+describe('P0 回归 · 选中态同步、不可变工具署名与远端 add 冲突', () => {
+  it('deleteElements 通知订阅者时，snapshot.selection 已清掉被删元素（不残留幽灵 ID）', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0, { text: '甲' }), shapeSpec(200, 0, { text: '乙' })]);
+    const [first, second] = store.listElements();
+    store.setSelection([first!.id, second!.id]);
+
+    const seenSelections: string[][] = [];
+    store.subscribe(() => {
+      seenSelections.push([...store.getSnapshot().selection]);
+    });
+
+    store.deleteElements([first!.id]);
+    expect(seenSelections).toEqual([[second!.id]]);
+    expect(store.getSnapshot().selection).toEqual([second!.id]);
+  });
+
+  it('onPatch 发出时 patch 已经带好 toolCallId 与 toolName，不必事后原地改写', () => {
+    const store = createCanvasStore();
+    const observed: Array<{ callId?: string; toolName?: string }> = [];
+    store.onPatch((patch) => {
+      observed.push({ callId: patch.toolCallId, toolName: patch.toolName });
+    });
+
+    store.createElements([shapeSpec(0, 0, { text: '新框' })], 'agent', 'call-9', '创建元素');
+    expect(observed).toEqual([{ callId: 'call-9', toolName: '创建元素' }]);
+  });
+
+  it('applyRemotePatch 收到已存在 ID 且时间戳更新的 add，不会抛 DUPLICATE_ID 而是安全覆盖', () => {
+    const store = createCanvasStore();
+    store.createElements([shapeSpec(0, 0, { text: '旧版本' })]);
+    const local = store.listElements()[0]!;
+    const newer = {
+      ...local,
+      text: '远端新版本',
+      meta: { createdAt: local.meta.createdAt, updatedAt: '2099-01-01T00:00:00.000Z' },
+    };
+
+    expect(() =>
+      store.applyRemotePatch({
+        id: 'remote-add-upsert',
+        ops: [{ kind: 'add', element: newer }],
+        source: 'user',
+        summary: '远端覆盖',
+        createdAt: '2099-01-01T00:00:00.000Z',
+      }),
+    ).not.toThrow();
+
+    const after = store.getElement(local.id);
+    expect(after?.type === 'shape' ? after.text : '').toBe('远端新版本');
+  });
+});

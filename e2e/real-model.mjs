@@ -10,8 +10,8 @@
  * 换成厂商的真 key 时，只需要把 Base URL / API Key 换成真的，代码一行不改。
  *
  * 用法：
- *   node e2e/fake-llm.mjs &                       # 先起假网关（8788）
- *   npm run build && npm run preview &            # 再起预览（4173）
+ *   node e2e/fake-llm.mjs &                                         # 先起假网关（8788）
+ *   LLM_PROXY_ALLOW_LOCAL=1 npm run build && LLM_PROXY_ALLOW_LOCAL=1 npm run preview &  # 允许代理访问本地假网关（4173）
  *   node e2e/real-model.mjs
  *
  * 环境变量：APP_URL（默认 http://127.0.0.1:4173/）、LLM_URL（默认 http://127.0.0.1:8788/v1）
