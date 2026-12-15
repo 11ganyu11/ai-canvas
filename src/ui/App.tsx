@@ -2,13 +2,20 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEven
 import { createCanvasStore } from '../canvas/store';
 import { analyzeCanvas } from '../agent/analysis';
 import { deleteSelected as deleteSelectedFrom } from '../canvas/delete-selected';
-import { buildHealthNotice, loadDismissedSignature, saveDismissedSignature } from './health-notice';
+import {
+  buildHealthNotice,
+  findingSignature,
+  loadDismissedItems,
+  loadDismissedSignature,
+  noticeSignature,
+  saveDismissedItems,
+  saveDismissedSignature,
+} from './health-notice';
 import { actorIdFor, loadActorName, saveActorName } from './identity';
 import { buildMenu, clampMenuPosition, selectionAfterContextMenu, type MenuItem } from './context-menu';
 import { duplicateSpecs, reorderZ, zSpecs } from '../canvas/element-ops';
 import { buildBeautifySpecs, recenterAnchors } from '../canvas/tidy';
 import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/viewport';
-import { findFreeSpot } from '../canvas/placement';
 import { clearDoc, type DocBackend } from '../canvas/persistence';
 import {
   PROJECTS_KEY,
@@ -33,7 +40,6 @@ import { copyPngToClipboard, exportJson, exportPng, exportSvg, importJson, pickJ
 import { subsetDoc } from '../canvas/export';
 import { searchElementIds } from '../canvas/text-search';
 import {
-  ELEMENT_SIZE_DEFAULTS,
   SHAPE_KINDS,
   createEmptyDoc,
   getElementBounds,
@@ -45,7 +51,6 @@ import {
   type CanvasElement,
   type CanvasStoreApi,
   type ConnectorElement,
-  type CreateElementSpec,
   type ElementId,
   type ElementStyle,
   type ShapeElement,
@@ -272,9 +277,35 @@ export function App({
    * 用户永远不知道画布上有两个框叠着。这里直接拿同一个 `analyzeCanvas` 算一遍，
    * 有事先说，没有就一条都不出现（`buildHealthNotice` 返回 null）。
    */
-  const health = useMemo(() => buildHealthNotice(analyzeCanvas(doc.elements)), [doc.elements]);
-  /** 用户点过「先不管」的那批问题的指纹。同一批不再弹，问题换了就重新弹。 */
+  /** 用户逐条忽略的异常提醒指纹集合（只删提醒，不动画布元素）。 */
+  const [dismissedItems, setDismissedItems] = useState<string[]>(() => loadDismissedItems());
+  const dismissedItemSet = useMemo(() => new Set(dismissedItems), [dismissedItems]);
+  const healthReport = useMemo(() => analyzeCanvas(doc.elements), [doc.elements]);
+  const health = useMemo(
+    () => buildHealthNotice(healthReport, dismissedItemSet),
+    [healthReport, dismissedItemSet],
+  );
+  /** 用户点过「全部忽略」的那批问题的指纹。同一批不再弹，问题换了或修好后再犯都会重新亮起。 */
   const [dismissedHealth, setDismissedHealth] = useState<string | null>(() => loadDismissedSignature());
+
+  // 当用户把某条曾忽略的异常修好（不再存在于当前画布报告中）时，自动清掉对应的忽略记录，
+  // 防止以后再次把同一对元素拖叠/拖交叉时因为旧指纹残留而不再触发提醒。
+  useEffect(() => {
+    const activeWarns = healthReport.findings.filter((f) => f.severity === 'warn');
+    const activeSigs = new Set(activeWarns.map(findingSignature));
+    const pruned = dismissedItems.filter((sig) => activeSigs.has(sig));
+    if (pruned.length !== dismissedItems.length) {
+      setDismissedItems(pruned);
+      saveDismissedItems(pruned);
+    }
+    if (dismissedHealth !== null) {
+      const rawTotalSig = activeWarns.length === 0 ? null : noticeSignature(activeWarns);
+      if (rawTotalSig === null || (health !== null && health.signature !== dismissedHealth)) {
+        setDismissedHealth(null);
+        saveDismissedSignature(null);
+      }
+    }
+  }, [healthReport, dismissedItems, dismissedHealth, health]);
   /** 项目清单。每次新建/改名/删除/切换都换一个新数组，ProjectPanel 靠它重画缩略图。 */
   const [projects, setProjects] = useState<ProjectMeta[]>(() => [...initialProjects]);
   const [currentProjectId, setCurrentProjectId] = useState(initialProjectId);
@@ -862,8 +893,9 @@ export function App({
     pickTool(DEFAULT_TOOL_MODE);
   }
 
-  // 导出 / 导入：一次只开一个，关掉的方式和右键菜单一样（点别处 / 滚轮 / Esc）。
+  // 导出 / 导入 与 顶栏体检面板：点别处 / 滚轮 / Esc 自动收起。
   const [fileMenu, setFileMenu] = useState(false);
+  const [healthMenu, setHealthMenu] = useState(false);
   const [fileNote, setFileNote] = useState<string | null>(null);
   const [exportScope, setExportScope] = useState<'all' | 'selection'>('all');
 
@@ -1125,6 +1157,27 @@ export function App({
   }, [fileMenu]);
 
   useEffect(() => {
+    if (!healthMenu) return;
+    const onDown = (event: PointerEvent): void => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('.health-badge-wrap') !== null) return;
+      setHealthMenu(false);
+    };
+    const onWheel = (): void => setHealthMenu(false);
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setHealthMenu(false);
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('wheel', onWheel, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('wheel', onWheel, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [healthMenu]);
+
+  useEffect(() => {
     const node = shellRef.current;
     if (!node) return;
     const update = (): void => setSize({ width: node.clientWidth, height: node.clientHeight });
@@ -1306,18 +1359,6 @@ export function App({
 
   const centerScreen = { x: size.width / 2, y: size.height / 2 };
 
-  /**
-   * 双击画布空白处：就地放一张便签（Excalidraw / Miro 的习惯）。
-   *
-   * 位置还是过一遍 findFreeSpot —— 双击的地方可能正好压着别的元素，
-   * 直接落上去会把它盖住，用户只会觉得「双击没反应」。
-   */
-  function quickAddNote(world: { x: number; y: number }): void {
-    const at = findFreeSpot(ELEMENT_SIZE_DEFAULTS.note, world, doc.elements);
-    const spec: CreateElementSpec = { type: 'note', text: '双击编辑便签', ...at };
-    store.createElements([spec], 'user');
-  }
-
   function zoomBy(factor: number): void {
     store.setViewport(zoomAt(doc.viewport, centerScreen, doc.viewport.zoom * factor));
   }
@@ -1331,10 +1372,47 @@ export function App({
   /** 弹出来的那条提示：用户点过「先不管」的同一批问题不再出现。 */
   const healthNotice = health !== null && health.signature !== dismissedHealth ? health : null;
 
-  /** 「看一下」：把牵涉到的元素选出来 —— 光说「有 3 处问题」，用户还是不知道说的是哪儿。 */
-  const lookAtHealth = () => {
-    if (healthNotice === null) return;
-    store.setSelection(healthNotice.elementIds);
+  /** 定位查看异常项：高亮选中相关元素，并将画布视口平滑居中到该异常包围盒。 */
+  const lookAtHealth = (ids?: readonly ElementId[]) => {
+    const targetIds = ids ?? healthNotice?.elementIds;
+    if (targetIds === undefined || targetIds.length === 0) return;
+    const all = store.listElements();
+    const byId = new Map(all.map((el) => [el.id, el]));
+    const lookup = (id: ElementId) => byId.get(id);
+    const targets = targetIds
+      .map((id) => byId.get(id))
+      .filter((el): el is CanvasElement => el !== undefined);
+    if (targets.length === 0) return;
+
+    store.setSelection(targets.map((el) => el.id));
+    const box = unionBounds(targets, lookup);
+    if (box !== null) {
+      const currentZoom = store.getDoc().viewport.zoom;
+      const fitted = fitBounds(box, size, { maxZoom: Math.max(1, currentZoom) });
+      // 如果目标本来放得下当前缩放，只平移居中不突然改变缩放比例，体感更平滑。
+      const fitsAtCurrent =
+        box.width * currentZoom <= size.width * 0.72 && box.height * currentZoom <= size.height * 0.72;
+      if (fitsAtCurrent) {
+        store.setViewport({
+          x: box.x + box.width / 2 - size.width / (2 * currentZoom),
+          y: box.y + box.height / 2 - size.height / (2 * currentZoom),
+          zoom: currentZoom,
+        });
+      } else {
+        store.setViewport(fitted);
+      }
+    }
+    setHealthMenu(false);
+  };
+
+  /** 仅移除这一条异常提醒，不修改或删除画布上的任何元素。 */
+  const dismissHealthItem = (signature: string) => {
+    setDismissedItems((prev) => {
+      if (prev.includes(signature)) return prev;
+      const next = [...prev, signature];
+      saveDismissedItems(next);
+      return next;
+    });
   };
 
   /** 「让它修」：把结论塞进输入框，发不发最后由用户按。 */
@@ -1345,6 +1423,7 @@ export function App({
       text: `画布体检发现：${sentence}。先看一眼这几处，再修掉；改哪几个、怎么改你自己判断。`,
       token: Date.now(),
     });
+    setHealthMenu(false);
     setPanelOpen(true);
   };
 
@@ -1618,6 +1697,77 @@ export function App({
               </div>
             )}
           </div>
+          {/* 顶栏静默体检徽标：只在检测到真实硬伤（图形重叠/内容重复）时低调亮起，点开才看明细，绝不主动弹窗打扰。 */}
+          {healthNotice !== null && (
+            <div className="health-badge-wrap">
+              <button
+                type="button"
+                className={`health-badge${healthMenu ? ' is-open' : ''}`}
+                aria-expanded={healthMenu}
+                onClick={() => setHealthMenu((open) => !open)}
+                title={`画布检测到 ${healthNotice.count} 处异常，点击查看明细`}
+              >
+                <span className="health-badge-dot" aria-hidden="true" />
+                {healthNotice.count} 处异常
+              </button>
+              {healthMenu && (
+                <div className="health-popover" role="dialog" aria-label="画布异常明细">
+                  <div className="health-pop-head">
+                    <strong>检测到 {healthNotice.count} 处画布异常</strong>
+                    <button
+                      type="button"
+                      className="health-pop-dismiss"
+                      onClick={() => {
+                        saveDismissedSignature(healthNotice.signature);
+                        setDismissedHealth(healthNotice.signature);
+                        setHealthMenu(false);
+                      }}
+                    >
+                      全部忽略
+                    </button>
+                  </div>
+                  <div className="health-pop-list">
+                    {healthNotice.items.map((item, idx) => (
+                      <div key={`${item.signature}-${idx}`} className="health-pop-row">
+                        <button
+                          type="button"
+                          className="health-pop-item"
+                          onClick={() => lookAtHealth(item.elementIds)}
+                          title="单击定位并选中查看"
+                        >
+                          <span className="health-pop-dot" aria-hidden="true" />
+                          <span className="health-pop-text">{item.title}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="health-pop-del"
+                          aria-label={`移除提醒：${item.title}`}
+                          title="忽略并移除这条提醒（不修改画布内容）"
+                          onClick={() => dismissHealthItem(item.signature)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="health-pop-actions">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHealthMenu(false);
+                        tidyAndBeautify();
+                      }}
+                    >
+                      整理美化
+                    </button>
+                    <button type="button" className="is-primary" onClick={askToFixHealth}>
+                      让 AI 修
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           <span className="save-badge" data-saved={saved}>
             {saved ? '已保存到本地' : restoredFrom === 'stored' ? '本地已恢复' : '示例画布'}
           </span>
@@ -1703,37 +1853,6 @@ export function App({
           {fileNote !== null && (
             <div className="canvas-toast" role="status">
               {fileNote}
-            </div>
-          )}
-
-          {/* 体检提示：悬浮在画布右上角；小地图展开时自动让位到其下方，避免重叠。 */}
-          {healthNotice !== null && (
-            <div className={`cv-health is-${healthNotice.tone}${minimapOpen ? ' has-minimap' : ''}`} role="status">
-              <span className="cv-health-dot" aria-hidden="true" />
-              <div className="cv-health-text">
-                <strong>{healthNotice.headline}</strong>
-                {healthNotice.detail !== '' && <span className="cv-health-detail">{healthNotice.detail}</span>}
-              </div>
-              <div className="cv-health-actions">
-                <button type="button" onClick={lookAtHealth}>
-                  看一下
-                </button>
-                <button type="button" className="is-primary" onClick={askToFixHealth}>
-                  让它修
-                </button>
-                <button
-                  type="button"
-                  className="cv-health-close"
-                  aria-label="先不管"
-                  title="先不管（这一批问题不再提示；问题变了会再出现）"
-                  onClick={() => {
-                    saveDismissedSignature(healthNotice.signature);
-                    setDismissedHealth(healthNotice.signature);
-                  }}
-                >
-                  ×
-                </button>
-              </div>
             </div>
           )}
 
@@ -2216,7 +2335,6 @@ export function App({
             store={store}
             mode={tool}
             onPlaced={() => pickTool(DEFAULT_TOOL_MODE)}
-            onQuickAdd={quickAddNote}
             onConnectPick={connectPick}
             connectFrom={connectFrom}
             onConnectCancel={() => setConnectFrom(null)}

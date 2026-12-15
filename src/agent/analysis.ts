@@ -12,21 +12,26 @@
 
 import {
   computeDegrees,
+  endpointPoint,
+  getElementBounds,
   isConnector,
   isGeometric,
   type Bounds,
   type CanvasElement,
+  type ConnectorElement,
   type ElementId,
   type GeometricElement,
 } from '../types/canvas';
+import { assignEndpoints } from '../canvas/anchor-spread';
+import { connectorPath, pathSegments, type ConnectorRouting, type PathSegment } from '../canvas/connector-path';
 
 /* ---------------------------------------------------------------- 阈值 ---- */
 
 /** 差这么点像素才算「本该对齐却没对齐」。超过就是明显不同的两列，不算问题。 */
 export const ALIGN_TOLERANCE = 8;
 
-/** 交集占「较小的那个元素」的比例超过它才算重叠。 */
-export const OVERLAP_RATIO = 0.3;
+/** 交集占「较小的那个元素」的比例超过 20% 就算重叠。 */
+export const OVERLAP_RATIO = 0.2;
 
 /** 同一类结论最多给几条。体检报告是给人和模型看的，刷屏等于没说。 */
 export const MAX_FINDINGS_PER_KIND = 3;
@@ -36,7 +41,7 @@ const FULL_OVERLAP = 0.99;
 
 /* ---------------------------------------------------------------- 类型 ---- */
 
-export type FindingKind = 'isolated' | 'duplicate' | 'overlap' | 'nearly_aligned' | 'hierarchy';
+export type FindingKind = 'isolated' | 'duplicate' | 'overlap' | 'crossing' | 'nearly_aligned' | 'hierarchy';
 
 /**
  * `warn` = 基本可以确定是画错了；`info` = 提一句，可能是有意为之。
@@ -136,6 +141,9 @@ function findIsolated(elements: readonly CanvasElement[]): Finding[] {
 
 /* ======================================================== 二、重复内容 ==== */
 
+/** 新建元素尚未填写的默认占位文字 —— 刚拖出两个新框还没改名不算「内容重复」。 */
+const PLACEHOLDER_TEXTS = new Set(['形状', '双击编辑文字', '双击编辑便签']);
+
 function findDuplicates(elements: readonly CanvasElement[]): Finding[] {
   const buckets = new Map<string, CanvasElement[]>();
   for (const el of elements) {
@@ -143,7 +151,7 @@ function findDuplicates(elements: readonly CanvasElement[]): Finding[] {
     // 而且重复是正常的 —— 把它们算进「内容重复」会一直误报（实测两条「是」就被报了一条 warn）。
     if (el.type === 'connector') continue;
     const key = normalizeText(textOf(el));
-    if (key === '') continue; // 「都是空的」不算重复内容，那是另一回事
+    if (key === '' || PLACEHOLDER_TEXTS.has(key)) continue; // 空白或默认占位字不算重复内容
     const bucket = buckets.get(key);
     if (bucket === undefined) buckets.set(key, [el]);
     else bucket.push(el);
@@ -171,6 +179,29 @@ function findDuplicates(elements: readonly CanvasElement[]): Finding[] {
 
 /* ============================================================ 三、重叠 ==== */
 
+/** 给人看的简短元素称呼：优先显示文字摘要（最多 10 字），没写字再退回 id。 */
+function shortLabel(el: GeometricElement): string {
+  const clean = el.text.trim().replace(/\s+/gu, ' ');
+  if (clean === '') return el.id;
+  return clean.length > 10 ? `「${clean.slice(0, 10)}…」` : `「${clean}」`;
+}
+
+/**
+ * 判定 `outer` 是不是垫在下面的「分组大面板」（合理包含 `inner`，不算重叠遮挡）：
+ * - 大框必须是图形（shape），且面积至少是小元素的 2.2 倍、宽高均严格更大；
+ * - 小元素几乎完整落在其内部（交集占比 ≥ 95%）；
+ * - 大框层级垫在底下（`outer.z <= inner.z`），不会盖住小元素导致点不到。
+ */
+function isPanelContainer(outer: GeometricElement, inner: GeometricElement): boolean {
+  if (outer.type !== 'shape') return false;
+  if (outer.z > inner.z) return false;
+  if (outer.width <= inner.width || outer.height <= inner.height) return false;
+  const outerArea = outer.width * outer.height;
+  const innerArea = inner.width * inner.height;
+  if (innerArea <= 0 || outerArea < innerArea * 2.2) return false;
+  return overlapRatio(boundsOf(outer), boundsOf(inner)) >= 0.95;
+}
+
 function findOverlaps(elements: readonly CanvasElement[]): Finding[] {
   const items = elements.filter(isGeometric);
   const findings: Finding[] = [];
@@ -180,16 +211,21 @@ function findOverlaps(elements: readonly CanvasElement[]): Finding[] {
       const b = items[j]!;
       const ratio = overlapRatio(boundsOf(a), boundsOf(b));
       if (ratio <= OVERLAP_RATIO) continue;
+      // 大面板垫底包住小卡片/小便签是正常的分组排版，不算重叠错误。
+      if (isPanelContainer(a, b) || isPanelContainer(b, a)) continue;
       const full = ratio >= FULL_OVERLAP;
-      // 便签压在图形上多半是有意为之（批注），两个图形压在一起基本是没摆好。
-      const bothShapes = a.type === 'shape' && b.type === 'shape';
+      // 同类型互压（图形压图形、便签压便签、文本压文本）或完全盖死底下元素（full）必报 warn；
+      // 便签只是部分贴在图形边角当批注则温和报 info。
+      const sameKindClash = a.type === b.type;
+      const nameA = shortLabel(a);
+      const nameB = shortLabel(b);
       findings.push({
         kind: 'overlap',
-        severity: bothShapes ? 'warn' : 'info',
+        severity: sameKindClash || full ? 'warn' : 'info',
         elementIds: [a.id, b.id],
         title: full
-          ? `${a.id} 和 ${b.id} 完全重叠`
-          : `${a.id} 和 ${b.id} 压在一起了（重叠约 ${Math.round(ratio * 100)}%）`,
+          ? `${nameA} 和 ${nameB} 完全重叠`
+          : `${nameA} 和 ${nameB} 压在一起了（重叠约 ${Math.round(ratio * 100)}%）`,
         detail: full
           ? `${a.id} 和 ${b.id} 的边界一模一样，完全重叠 —— 底下那个一点都看不见，` +
             '选中都选不到，只能靠键盘或者日志才能发现它还在。'
@@ -204,7 +240,180 @@ function findOverlaps(elements: readonly CanvasElement[]): Finding[] {
   return findings;
 }
 
-/* ======================================================== 四、差一点点 ==== */
+/* ============================================================ 四、连线交叉 ==== */
+
+const CROSS_EPS = 1e-6;
+
+function cross2d(ax: number, ay: number, bx: number, by: number): number {
+  return ax * by - ay * bx;
+}
+
+/** 判断两条线段是否严格交叉，或共线重叠超过 8px（例如两条对称 elbow 折线撞在同一条横/竖轨道上）。 */
+function segmentsStrictlyCross(s1: PathSegment, s2: PathSegment): boolean {
+  const a = s1.from;
+  const b = s1.to;
+  const c = s2.from;
+  const d = s2.to;
+
+  // 快速包围盒排斥（留 2px 容差给共线重合判定）
+  const COLINEAR_TOL = 2;
+  if (
+    Math.max(a.x, b.x) < Math.min(c.x, d.x) - COLINEAR_TOL ||
+    Math.max(c.x, d.x) < Math.min(a.x, b.x) - COLINEAR_TOL ||
+    Math.max(a.y, b.y) < Math.min(c.y, d.y) - COLINEAR_TOL ||
+    Math.max(c.y, d.y) < Math.min(a.y, b.y) - COLINEAR_TOL
+  ) {
+    return false;
+  }
+
+  // 共线重叠判定：两段几乎平行且距离 ≤ 2px，且投影重叠长度 > 8px（典型对称折线撞车）
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const cdx = d.x - c.x;
+  const cdy = d.y - c.y;
+  const len1 = Math.hypot(abx, aby);
+  const len2 = Math.hypot(cdx, cdy);
+  if (len1 > 1 && len2 > 1) {
+    const parallelSin = Math.abs(cross2d(abx, aby, cdx, cdy)) / (len1 * len2);
+    if (parallelSin < 0.02) {
+      const dist = Math.abs(cross2d(abx, aby, c.x - a.x, c.y - a.y)) / len1;
+      if (dist <= COLINEAR_TOL) {
+        const ux = abx / len1;
+        const uy = aby / len1;
+        const p1 = (c.x - a.x) * ux + (c.y - a.y) * uy;
+        const p2 = (d.x - a.x) * ux + (d.y - a.y) * uy;
+        const overlap = Math.min(len1, Math.max(p1, p2)) - Math.max(0, Math.min(p1, p2));
+        if (overlap > 8) return true;
+      }
+      return false;
+    }
+  }
+
+  const c1 = cross2d(abx, aby, c.x - a.x, c.y - a.y);
+  const c2 = cross2d(abx, aby, d.x - a.x, d.y - a.y);
+  if ((c1 >= -CROSS_EPS && c2 >= -CROSS_EPS) || (c1 <= CROSS_EPS && c2 <= CROSS_EPS)) return false;
+
+  const c3 = cross2d(cdx, cdy, a.x - c.x, a.y - c.y);
+  const c4 = cross2d(cdx, cdy, b.x - c.x, b.y - c.y);
+  if ((c3 >= -CROSS_EPS && c4 >= -CROSS_EPS) || (c3 <= CROSS_EPS && c4 <= CROSS_EPS)) return false;
+
+  return true;
+}
+
+function connectorShortName(el: ConnectorElement, byId: ReadonlyMap<ElementId, CanvasElement>): string {
+  const fromEl = el.from.kind === 'element' ? byId.get(el.from.elementId) : undefined;
+  const toEl = el.to.kind === 'element' ? byId.get(el.to.elementId) : undefined;
+  if (fromEl !== undefined && isGeometric(fromEl) && toEl !== undefined && isGeometric(toEl)) {
+    const fText = fromEl.text.trim().replace(/\s+/gu, ' ');
+    const tText = toEl.text.trim().replace(/\s+/gu, ' ');
+    if (fText !== '' && tText !== '') {
+      const f = fText.length > 6 ? `${fText.slice(0, 6)}…` : fText;
+      const t = tText.length > 6 ? `${tText.slice(0, 6)}…` : tText;
+      return `「${f}→${t}」`;
+    }
+  }
+  const label = el.label.trim();
+  return label !== '' ? `「${label}」` : el.id;
+}
+
+function shareEndpoint(a: ConnectorElement, b: ConnectorElement): boolean {
+  const idsA = [
+    a.from.kind === 'element' ? a.from.elementId : null,
+    a.to.kind === 'element' ? a.to.elementId : null,
+  ].filter((id): id is ElementId => id !== null);
+  const idsB = [
+    b.from.kind === 'element' ? b.from.elementId : null,
+    b.to.kind === 'element' ? b.to.elementId : null,
+  ].filter((id): id is ElementId => id !== null);
+  return idsA.some((id) => idsB.includes(id));
+}
+
+function findCrossings(elements: readonly CanvasElement[]): Finding[] {
+  const connectors = elements.filter(isConnector);
+  if (connectors.length < 2) return [];
+
+  const byId = new Map<ElementId, CanvasElement>(elements.map((el) => [el.id, el]));
+  const lookup = (id: ElementId): CanvasElement | undefined => byId.get(id);
+  const shapes = elements.filter(isGeometric);
+  const assigned = assignEndpoints(connectors, lookup);
+
+  // 与渲染层 CanvasView 保持一致：为同侧外绕连线分配互不重合的 bypassX 轨道，避免假交叉。
+  const bypassById = new Map<ElementId, number>();
+  for (const side of ['right', 'left'] as const) {
+    const items: Array<{ id: ElementId; minY: number; maxY: number; edgeX: number }> = [];
+    for (const c of connectors) {
+      const s = assigned.get(c.id);
+      if (s === undefined || s.fromSide !== side || s.toSide !== side) continue;
+      const minY = Math.min(s.start.y, s.end.y);
+      const maxY = Math.max(s.start.y, s.end.y);
+      let edgeX = side === 'right' ? Math.max(s.start.x, s.end.x) : Math.min(s.start.x, s.end.x);
+      for (const sh of shapes) {
+        const box = getElementBounds(sh);
+        if (box.y + box.height > minY - 8 && box.y < maxY + 8) {
+          edgeX = side === 'right' ? Math.max(edgeX, box.x + box.width) : Math.min(edgeX, box.x);
+        }
+      }
+      items.push({ id: c.id, minY, maxY, edgeX });
+    }
+    items.sort((a, b) => a.maxY - a.minY - (b.maxY - b.minY));
+    const placedLanes: Array<{ minY: number; maxY: number; laneX: number }> = [];
+    for (const item of items) {
+      const overlapping = placedLanes.filter(
+        (lane) => lane.maxY > item.minY - 12 && lane.minY < item.maxY + 12,
+      );
+      let laneX = side === 'right' ? item.edgeX + 42 : item.edgeX - 42;
+      for (const prev of overlapping) {
+        laneX = side === 'right' ? Math.max(laneX, prev.laneX + 46) : Math.min(laneX, prev.laneX - 46);
+      }
+      placedLanes.push({ minY: item.minY, maxY: item.maxY, laneX });
+      bypassById.set(item.id, laneX);
+    }
+  }
+
+  const sampled = connectors.map((c) => {
+    const s = assigned.get(c.id);
+    const from = s?.start ?? endpointPoint(c.from, lookup);
+    const to = s?.end ?? endpointPoint(c.to, lookup);
+    const d = connectorPath(from, to, c.routing as ConnectorRouting, {
+      ...(s === undefined ? {} : { fromSide: s.fromSide, toSide: s.toSide }),
+      ...(bypassById.has(c.id) ? { bypassX: bypassById.get(c.id) } : {}),
+    });
+    return { connector: c, segments: pathSegments(d, 8) };
+  });
+
+  const findings: Finding[] = [];
+  for (let i = 0; i < sampled.length; i += 1) {
+    for (let j = i + 1; j < sampled.length; j += 1) {
+      const a = sampled[i]!;
+      const b = sampled[j]!;
+      if (shareEndpoint(a.connector, b.connector)) continue;
+      let crossed = false;
+      for (const s1 of a.segments) {
+        for (const s2 of b.segments) {
+          if (segmentsStrictlyCross(s1, s2)) {
+            crossed = true;
+            break;
+          }
+        }
+        if (crossed) break;
+      }
+      if (!crossed) continue;
+      const nameA = connectorShortName(a.connector, byId);
+      const nameB = connectorShortName(b.connector, byId);
+      findings.push({
+        kind: 'crossing',
+        severity: 'warn',
+        elementIds: [a.connector.id, b.connector.id],
+        title: `${nameA} 与 ${nameB} 连线交叉`,
+        detail: `连线 ${a.connector.id} 和 ${b.connector.id} 在画布中途交叉，容易让读图的人看混流向。`,
+        suggestion: '点「整理美化」重新排层，或拖动节点位置/切换外绕走线消除交叉。',
+      });
+    }
+  }
+  return findings;
+}
+
+/* ======================================================== 五、差一点点 ==== */
 
 interface LineKind {
   label: string;
@@ -320,9 +529,13 @@ function findHierarchy(elements: readonly CanvasElement[]): Finding[] {
 
 /* ============================================================== 主入口 ==== */
 
-/** 每类结论最多留几条 —— 免得出一个 200 元素的画布刷出 200 条。 */
+/** 每类结论最多留几条 —— 必须先让 `warn` 排在 `info` 前面再截断，绝不能让几条 info 把真正严重的 warn 挤丢。 */
 function cap(findings: Finding[]): Finding[] {
-  return findings.slice(0, MAX_FINDINGS_PER_KIND);
+  const ordered = [...findings].sort((a, b) => {
+    if (a.severity === b.severity) return 0;
+    return a.severity === 'warn' ? -1 : 1;
+  });
+  return ordered.slice(0, MAX_FINDINGS_PER_KIND);
 }
 
 /**
@@ -342,6 +555,7 @@ export function analyzeCanvas(elements: readonly CanvasElement[]): AnalysisRepor
   const findings: Finding[] = [
     ...cap(findDuplicates(elements)),
     ...cap(findOverlaps(elements)),
+    ...cap(findCrossings(elements)),
     ...cap(findIsolated(elements)),
     ...cap(findNearMisses(elements)),
     ...cap(findHierarchy(elements)),

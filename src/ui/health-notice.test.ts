@@ -2,9 +2,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { analyzeCanvas, type AnalysisReport, type Finding } from '../agent/analysis';
 import {
   buildHealthNotice,
+  findingSignature,
+  loadDismissedItems,
   loadDismissedSignature,
   noticeSignature,
   NOTICE_MAX_IDS,
+  saveDismissedItems,
   saveDismissedSignature,
 } from './health-notice';
 import type { CanvasElement, ShapeElement } from '../types/canvas';
@@ -58,21 +61,19 @@ describe('画布体检提示 · 干净就不许说话', () => {
   });
 });
 
-describe('画布体检提示 · 先说严重的', () => {
-  it('只有 info 时是 info 档，条数就是 info 的条数', () => {
+describe('画布体检提示 · 只报真正硬伤（warn），屏蔽 info 噪音', () => {
+  it('只有 info（孤立、差几像素对齐、向上回边）时返回 null，绝不打扰界面', () => {
     const notice = buildHealthNotice(
       report([
         finding({ kind: 'isolated', elementIds: ['a'], title: '「开始」没连线' }),
         finding({ kind: 'nearly_aligned', elementIds: ['b'], title: '「结束」差 3px 对齐' }),
+        finding({ kind: 'hierarchy', elementIds: ['c'], title: '1 条线从下往上指' }),
       ]),
     );
-    expect(notice?.tone).toBe('info');
-    expect(notice?.count).toBe(2);
-    expect(notice?.headline).toBe('2 处待改 · 「开始」没连线');
-    expect(notice?.detail).toBe('「结束」差 3px 对齐');
+    expect(notice).toBeNull();
   });
 
-  it('有 warn 时只数 warn，info 不把数字做大', () => {
+  it('有 warn 时只数 warn 并返回分条 items（含单条指纹），info 不把数字做大', () => {
     const notice = buildHealthNotice(
       report([
         finding({ kind: 'isolated', elementIds: ['a'] }),
@@ -82,9 +83,61 @@ describe('画布体检提示 · 先说严重的', () => {
     expect(notice?.tone).toBe('warn');
     expect(notice?.count).toBe(1);
     expect(notice?.headline).toBe('「b」和「c」叠住了');
+    expect(notice?.items).toEqual([
+      {
+        kind: 'overlap',
+        title: '「b」和「c」叠住了',
+        elementIds: ['b', 'c'],
+        signature: 'overlap:b,c',
+      },
+    ]);
   });
 
-  it('只有一条时不写「1 处：」，标题本身就是一句话', () => {
+  it('逐条忽略某条异常提醒后只过滤该条，不影响其余提醒；全部忽略后返回 null', () => {
+    const f1 = finding({ kind: 'duplicate', severity: 'warn', elementIds: ['d1', 'd2'], title: '两处重复' });
+    const f2 = finding({ kind: 'crossing', severity: 'warn', elementIds: ['e1', 'e2'], title: '两条线交叉' });
+    const rep = report([f1, f2]);
+
+    const afterOne = buildHealthNotice(rep, new Set([findingSignature(f1)]));
+    expect(afterOne?.count).toBe(1);
+    expect(afterOne?.items.map((i) => i.title)).toEqual(['两条线交叉']);
+
+    const afterAll = buildHealthNotice(rep, new Set([findingSignature(f1), findingSignature(f2)]));
+    expect(afterAll).toBeNull();
+  });
+
+  it('逐条忽略列表可正常持久化读写与清空', () => {
+    const memory = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => memory.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        memory.set(key, value);
+      },
+      removeItem: (key: string) => {
+        memory.delete(key);
+      },
+    };
+    saveDismissedItems(['overlap:a,b', 'crossing:e1,e2', 'overlap:a,b'], storage);
+    expect(loadDismissedItems(storage)).toEqual(['overlap:a,b', 'crossing:e1,e2']);
+    saveDismissedItems([], storage);
+    expect(loadDismissedItems(storage)).toEqual([]);
+  });
+
+  it('多条 warn 时标题写成「N 处异常 · 第一条」，最多展示三条明细', () => {
+    const notice = buildHealthNotice(
+      report(
+        ['a', 'b', 'c', 'd'].map((id) =>
+          finding({ kind: 'overlap', severity: 'warn', elementIds: [id], title: `「${id}」重叠` }),
+        ),
+      ),
+    );
+    expect(notice?.count).toBe(4);
+    expect(notice?.headline).toBe('4 处异常 · 「a」重叠');
+    expect(notice?.detail.split(' · ')).toHaveLength(2);
+    expect(notice?.items).toHaveLength(3);
+  });
+
+  it('只有一条时不写「1 处异常」，标题本身就是一句话', () => {
     const notice = buildHealthNotice(
       report([finding({ kind: 'duplicate', elementIds: ['a', 'b'], severity: 'warn', title: '两个框内容一样' })]),
     );
@@ -92,16 +145,9 @@ describe('画布体检提示 · 先说严重的', () => {
     expect(notice?.detail).toBe('');
   });
 
-  it('最多念三条，多的留给「看一下」', () => {
-    const notice = buildHealthNotice(
-      report(
-        ['a', 'b', 'c', 'd'].map((id) =>
-          finding({ kind: 'isolated', elementIds: [id], title: `「${id}」没连线` }),
-        ),
-      ),
-    );
-    expect(notice?.count).toBe(4);
-    expect(notice?.detail.split(' · ')).toHaveLength(2); // headline 一条 + detail 两条 = 3
+  it('刚新建未改名的占位图形（「形状」）不算重复异常，返回 null', () => {
+    const notice = buildHealthNotice(analyzeCanvas([shape('s1', 0, 0, '形状'), shape('s2', 300, 0, '形状')]));
+    expect(notice).toBeNull();
   });
 });
 
@@ -138,7 +184,7 @@ describe('画布体检提示 · 「看一下」选中谁', () => {
 
   it('id 太多时有上限，不会把整张画布框进来', () => {
     const many = Array.from({ length: NOTICE_MAX_IDS + 10 }, (_, i) => `n${i}`);
-    const notice = buildHealthNotice(report([finding({ kind: 'isolated', elementIds: many })]));
+    const notice = buildHealthNotice(report([finding({ kind: 'overlap', severity: 'warn', elementIds: many })]));
     expect(notice?.elementIds).toHaveLength(NOTICE_MAX_IDS);
   });
 });

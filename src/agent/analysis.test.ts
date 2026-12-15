@@ -229,6 +229,13 @@ describe('analyzeCanvas · 重叠', () => {
     expect(found.severity).toBe('warn');
   });
 
+  it(`重叠超过 ${Math.round(OVERLAP_RATIO * 100)}%（如 25%）也会报重叠`, () => {
+    // 160×60 的两个框，横着挪 120px → 交集 40×60 = 2400，占 9600 的 25%
+    const report = analyzeCanvas([shape('s1', 0, 0), shape('s2', 120, 0)]);
+    const found = findOne(report.findings, 'overlap', 's1');
+    expect(found.severity).toBe('warn');
+  });
+
   it('只碰了一点点边不算 —— 判断标准是交集占小者的比例', () => {
     // 挪 150px → 交集 10×60 = 600，占 9600 的 6.25%
     const report = analyzeCanvas([shape('s1', 0, 0), shape('s2', 150, 0)]);
@@ -253,11 +260,109 @@ describe('analyzeCanvas · 重叠', () => {
     expect(found.severity).toBe('info');
   });
 
+  it('两张便签大面积互相压住会报 warn（挡住彼此文字通常不是有意为之）', () => {
+    const report = analyzeCanvas([note('n1', 0, 0, '想法一'), note('n2', 40, 20, '想法二')]);
+    const found = findOne(report.findings, 'overlap', 'n1');
+    expect(found.severity).toBe('warn');
+    expect(found.title).toContain('「想法一」');
+    expect(found.title).toContain('「想法二」');
+  });
+
+  it('大面板框垫底完整包住小卡片/小便签属于合理分组，不误报重叠', () => {
+    const panel: ShapeElement = { ...shape('panel', 0, 0, '服务层', 500, 300), z: 0 };
+    const card: ShapeElement = { ...shape('card', 40, 60, '订单服务', 160, 60), z: 2 };
+    const sticky: NoteElement = { ...note('n1', 240, 60, '待评审', 160, 100), z: 2 };
+    const report = analyzeCanvas([panel, card, sticky]);
+    expect(kindsOf(report.findings, 'overlap')).toEqual([]);
+  });
+
+  it('大面板若盖在小卡片上面（z 更高导致小卡片不可见）依然报重叠 warn', () => {
+    const panel: ShapeElement = { ...shape('panel', 0, 0, '大框', 500, 300), z: 5 };
+    const card: ShapeElement = { ...shape('card', 40, 60, '被盖住', 160, 60), z: 1 };
+    const report = analyzeCanvas([panel, card]);
+    const found = findOne(report.findings, 'overlap', 'card');
+    expect(found.severity).toBe('warn');
+  });
+
+  it('多张便签叠在一起且压住下方多个图形时，warn 级别便签互压不会被前面 info 截断挤丢', () => {
+    const report = analyzeCanvas([
+      shape('s1', 0, 0, '拥塞控制'),
+      shape('s2', 0, 50, '流量控制'),
+      shape('s3', 0, 100, 'HTTP'),
+      shape('s4', 0, 150, 'DNS'),
+      note('n1', 20, 10, '便签1'),
+      note('n2', 60, 20, '便签2'),
+      note('n3', 100, 30, '便签3'),
+    ]);
+    const warns = kindsOf(report.findings, 'overlap').filter((f) => f.severity === 'warn');
+    expect(warns.length).toBeGreaterThanOrEqual(2);
+    expect(warns.some((f) => f.elementIds.includes('n1') && f.elementIds.includes('n2'))).toBe(true);
+  });
+
   it('同一组元素只报一次，不会 A-B 和 B-A 各算一遍', () => {
     const report = analyzeCanvas([shape('s1', 0, 0), shape('s2', 80, 0)]);
     const ov = kindsOf(report.findings, 'overlap');
     expect(ov).toHaveLength(1);
     expect(idsOf(ov)).toEqual([['s1', 's2']]);
+  });
+});
+
+describe('analyzeCanvas · 连线交叉', () => {
+  it('两条无共享端点的连线在中途交叉会报 warn 并带上节点名', () => {
+    const els: CanvasElement[] = [
+      shape('a', 0, 0, '节点A'),
+      shape('b', 300, 300, '节点B'),
+      shape('c', 300, 0, '节点C'),
+      shape('d', 0, 300, '节点D'),
+      conn('e1', 'a', 'b'),
+      conn('e2', 'c', 'd'),
+    ];
+    const report = analyzeCanvas(els);
+    const found = findOne(report.findings, 'crossing', 'e1');
+    expect(found.severity).toBe('warn');
+    expect([...found.elementIds].sort()).toEqual(['e1', 'e2']);
+    expect(found.title).toContain('节点A→节点B');
+    expect(found.title).toContain('节点C→节点D');
+  });
+
+  it('共享同一父节点的分叉连线不会误报交叉', () => {
+    const els: CanvasElement[] = [
+      shape('root', 0, 150, '根'),
+      shape('k1', 300, 0, '子1'),
+      shape('k2', 300, 300, '子2'),
+      conn('e1', 'root', 'k1'),
+      conn('e2', 'root', 'k2'),
+    ];
+    expect(kindsOf(analyzeCanvas(els).findings, 'crossing')).toEqual([]);
+  });
+
+  it('两条对称 elbow 折线在中间轨道撞车共线重合时也能检出交叉', () => {
+    const elbowConn = (id: string, from: string, to: string): ConnectorElement => ({
+      ...conn(id, from, to),
+      routing: 'elbow',
+    });
+    const els: CanvasElement[] = [
+      shape('a', 0, 0, '左上'),
+      shape('b', 300, 300, '右下'),
+      shape('c', 300, 0, '右上'),
+      shape('d', 0, 300, '左下'),
+      elbowConn('e1', 'a', 'b'),
+      elbowConn('e2', 'c', 'd'),
+    ];
+    const found = findOne(analyzeCanvas(els).findings, 'crossing', 'e1');
+    expect(found.severity).toBe('warn');
+  });
+
+  it('两条平行不交叉的连线不会误报交叉', () => {
+    const els: CanvasElement[] = [
+      shape('a', 0, 0, 'A'),
+      shape('b', 300, 0, 'B'),
+      shape('c', 0, 200, 'C'),
+      shape('d', 300, 200, 'D'),
+      conn('e1', 'a', 'b'),
+      conn('e2', 'c', 'd'),
+    ];
+    expect(kindsOf(analyzeCanvas(els).findings, 'crossing')).toEqual([]);
   });
 });
 

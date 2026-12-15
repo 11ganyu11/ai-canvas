@@ -415,14 +415,14 @@ export function connectorLabelPoint(
  * 只有「线不经过两点中间」的情况会变 —— 那正是原来出错的情况。
  */
 
-interface PathSegment {
+export interface PathSegment {
   from: Point;
   to: Point;
   length: number;
 }
 
 /** 把 `d` 拆成折线（Q / C 采样成小段）。只认我们自己生成的命令。 */
-function pathSegments(d: string, steps = 8): PathSegment[] {
+export function pathSegments(d: string, steps = 8): PathSegment[] {
   const tokens = d.match(/[a-zA-Z]|-?\d*\.?\d+(?:e[-+]?\d+)?/giu) ?? [];
   const segments: PathSegment[] = [];
   let current: Point = { x: 0, y: 0 };

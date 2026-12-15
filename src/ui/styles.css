@@ -156,6 +156,7 @@ button.ghost:hover:not(:disabled) {
 }
 
 .app-header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -163,7 +164,8 @@ button.ghost:hover:not(:disabled) {
   padding: 11px 18px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
-  z-index: 3;
+  /* 必须高于画布内所有悬浮岛（小地图 z:24、工具坞 z:26、属性栏 z:28），避免顶栏下拉菜单被盖住 */
+  z-index: 60;
 }
 
 .app-title {
@@ -633,11 +635,6 @@ button.ghost:hover:not(:disabled) {
   font-size: 12px;
   color: var(--text-2);
   animation: cv-health-in 160ms ease-out;
-  transition: top 140ms ease;
-}
-
-.cv-health.has-minimap {
-  top: 120px;
 }
 
 @keyframes cv-health-in {
@@ -3270,6 +3267,196 @@ button.ghost:hover:not(:disabled) {
   color: var(--text-3);
   font-size: 12px;
   white-space: nowrap;
+}
+
+/* 顶栏静默体检徽标：只在有真实硬伤时低调亮起，点击按需展开下拉明细 */
+.health-badge-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.health-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid #f0d08a;
+  border-radius: var(--r-pill);
+  background: #fffbeb;
+  color: #92400e;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.health-badge:hover,
+.health-badge.is-open {
+  background: #fef3c7;
+  border-color: #e0b356;
+}
+
+.health-badge-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #d97706;
+  flex: none;
+}
+
+.health-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  width: 300px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1), 0 16px 36px rgba(15, 23, 42, 0.12);
+}
+
+.health-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.health-pop-head strong {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.health-pop-dismiss {
+  padding: 2px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.health-pop-dismiss:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.health-pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.health-pop-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.health-pop-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.health-pop-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.health-pop-item:hover {
+  background: var(--accent-weak);
+  color: var(--accent);
+}
+
+.health-pop-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.health-pop-del:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.health-pop-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #d97706;
+  flex: none;
+}
+
+.health-pop-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.health-pop-actions button {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.health-pop-actions button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.health-pop-actions button.is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.health-pop-actions button.is-primary:hover {
+  filter: brightness(0.95);
+  color: #ffffff;
 }
 
 /* 画布内操作回执提示条：轻浮在顶部居中偏下位置，不占文档流 */

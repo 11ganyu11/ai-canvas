@@ -10,7 +10,7 @@
  * 纯函数：输入报告 → 输出一条提示。不碰 store、不碰 React，才能拿 JSON 断言。
  */
 
-import type { AnalysisReport, Finding } from '../agent/analysis';
+import type { AnalysisReport, Finding, FindingKind } from '../agent/analysis';
 import type { ElementId } from '../types/canvas';
 
 /** 「看一下」一次最多选中多少个。再多就不是「看」了，是把整张画布框进来。 */
@@ -19,8 +19,9 @@ export const NOTICE_MAX_IDS = 40;
 /** 提示里最多念几条结论。一条标题就够长，三行以上就是一段文章了。 */
 export const NOTICE_MAX_LINES = 3;
 
-/** 用户点过「先不管」的那批问题的指纹存在哪儿。sessionStorage：刷新还认，关掉重开重新提示。 */
+/** 用户点过「忽略」的异常条目指纹集合存在哪儿。sessionStorage：刷新还认，关掉重开重新提示。 */
 export const HEALTH_DISMISS_KEY = 'ai-canvas.health.dismissed';
+export const HEALTH_DISMISSED_ITEMS_KEY = 'ai-canvas.health.dismissed-items';
 
 /** 读写用哪个 Storage。默认 sessionStorage；给测试留一个注入口（node 里没有它）。 */
 export type SignatureStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -53,34 +54,66 @@ export function saveDismissedSignature(signature: string | null, storage?: Signa
   }
 }
 
+/** 读取被用户逐条忽略的异常条目指纹集合。 */
+export function loadDismissedItems(storage?: SignatureStorage | null): string[] {
+  try {
+    const raw = storageOf(storage)?.getItem(HEALTH_DISMISSED_ITEMS_KEY);
+    if (raw === null || raw === undefined) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 保存被用户逐条忽略的异常条目指纹集合。 */
+export function saveDismissedItems(items: readonly string[], storage?: SignatureStorage | null): void {
+  try {
+    const store = storageOf(storage);
+    if (store === null) return;
+    if (items.length === 0) store.removeItem(HEALTH_DISMISSED_ITEMS_KEY);
+    else store.setItem(HEALTH_DISMISSED_ITEMS_KEY, JSON.stringify([...new Set(items)]));
+  } catch {
+    /* 隐私模式忽略 */
+  }
+}
+
+export interface HealthNoticeItem {
+  kind: FindingKind;
+  title: string;
+  elementIds: ElementId[];
+  /** 单条异常的稳定指纹，供用户逐条移除提醒（不修改画布元素）。 */
+  signature: string;
+}
+
 export interface HealthNotice {
   /**
-   * `warn` = 画错了（重叠、重复）；`info` = 提一句就好（孤立、差一点对齐、层级乱）。
-   * 界面靠它决定用不用醒目的颜色 —— 两档混在一起，用户会以为「没连线」和「两个框叠住」一样严重。
+   * 界面徽标只报真正画错的硬伤（`warn`：图形/便签互相遮挡重叠、连线交叉、非占位字内容重复）。
+   * 像「差几像素对齐」「暂未连线」「重试回边向上」这类 info 级别提示容易误报，不再打扰界面。
    */
-  tone: 'warn' | 'info';
-  /** 这一档里一共几条。 */
+  tone: 'warn';
+  /** 硬伤总条数。 */
   count: number;
-  /** 第一句，尽量说清「是什么问题」。 */
+  /** 第一条摘要。 */
   headline: string;
-  /** 后面几条的标题，可能为空串。 */
+  /** 其余硬伤标题拼接（最多显示 NOTICE_MAX_LINES 条）。 */
   detail: string;
-  /** 「看一下」要选中的元素（去重、按出现顺序）。 */
+  /** 点开顶栏徽标后逐条展示的明细列表。 */
+  items: HealthNoticeItem[];
+  /** 「选中全部异常」涉及的元素（去重、按出现顺序）。 */
   elementIds: ElementId[];
-  /**
-   * 内容指纹：**只看「哪类问题 + 牵涉谁」**，不看坐标和文字。
-   * 用户点了「知道了」记下它；同一批问题再算一遍还是同一个指纹，就不再弹。
-   * 拖着框动两像素不该让提示重来一遍 —— 那会让「知道了」看起来像坏了。
-   */
+  /** 内容指纹：只看硬伤类别 + 涉及元素 id，与坐标和顺序无关。 */
   signature: string;
+}
+
+/** 单条异常指纹：`kind:sortedIds`。 */
+export function findingSignature(finding: Pick<Finding, 'kind' | 'elementIds'>): string {
+  return `${finding.kind}:${[...finding.elementIds].sort().join(',')}`;
 }
 
 /** 指纹：结论按 kind + ids 归一化后排序拼起来。与 findings 的先后顺序无关。 */
 export function noticeSignature(findings: readonly Finding[]): string {
-  return findings
-    .map((finding) => `${finding.kind}:${[...finding.elementIds].sort().join(',')}`)
-    .sort()
-    .join('|');
+  return findings.map(findingSignature).sort().join('|');
 }
 
 function uniqueIds(findings: readonly Finding[]): ElementId[] {
@@ -102,26 +135,34 @@ function firstLine(finding: Finding): string {
 }
 
 /**
- * 报告 → 一条提示。没有结论时返回 `null`。
- *
- * 只念 `NOTICE_MAX_LINES` 条：说「共 5 条」但只写前三条，剩下两条用户点开体检才看 ——
- * 一股脑全塞进来，用户读不完，最后连第一条也跳过。
+ * 报告 → 顶栏静默体检徽标数据。
+ * 仅在存在未被忽略的 `warn` 级别真实硬伤时返回数据；
+ * 只有 `info` 级别吹毛求疵或全部已被逐条忽略时返回 `null`。
  */
-export function buildHealthNotice(report: AnalysisReport): HealthNotice | null {
-  const findings = report.findings;
-  if (findings.length === 0) return null;
+export function buildHealthNotice(
+  report: AnalysisReport,
+  dismissedItemSignatures: ReadonlySet<string> = new Set(),
+): HealthNotice | null {
+  const warns = report.findings.filter(
+    (finding) => finding.severity === 'warn' && !dismissedItemSignatures.has(findingSignature(finding)),
+  );
+  if (warns.length === 0) return null;
 
-  const warns = findings.filter((finding) => finding.severity === 'warn');
-  const picked = warns.length > 0 ? warns : findings;
-  const [first, ...rest] = picked;
+  const [first, ...rest] = warns;
   const lines = rest.slice(0, NOTICE_MAX_LINES - 1).map(firstLine);
 
   return {
-    tone: warns.length > 0 ? 'warn' : 'info',
-    count: picked.length,
-    headline: picked.length === 1 ? firstLine(first!) : `${picked.length} 处待改 · ${firstLine(first!)}`,
+    tone: 'warn',
+    count: warns.length,
+    headline: warns.length === 1 ? firstLine(first!) : `${warns.length} 处异常 · ${firstLine(first!)}`,
     detail: lines.join(' · '),
-    elementIds: uniqueIds(picked),
-    signature: noticeSignature(findings),
+    items: warns.slice(0, NOTICE_MAX_LINES).map((item) => ({
+      kind: item.kind,
+      title: firstLine(item),
+      elementIds: [...item.elementIds],
+      signature: findingSignature(item),
+    })),
+    elementIds: uniqueIds(warns),
+    signature: noticeSignature(warns),
   };
 }
