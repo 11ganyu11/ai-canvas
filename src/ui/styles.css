@@ -633,6 +633,11 @@ button.ghost:hover:not(:disabled) {
   font-size: 12px;
   color: var(--text-2);
   animation: cv-health-in 160ms ease-out;
+  transition: top 140ms ease;
+}
+
+.cv-health.has-minimap {
+  top: 120px;
 }
 
 @keyframes cv-health-in {
@@ -3545,6 +3550,100 @@ button.ghost:hover:not(:disabled) {
 .canvas-zoom-dock button:hover {
   background: var(--surface-3);
   color: var(--text);
+}
+
+.canvas-zoom-dock button.is-active {
+  background: var(--accent-weak);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* 极简可折叠小地图：参考 VS Code 小地图，平时低存在感半透明融在右上角，悬停时变清晰并浮出关闭按钮 */
+.canvas-minimap {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 24;
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  background: rgba(248, 250, 252, 0.72);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+  opacity: 0.62;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: opacity 160ms ease, box-shadow 160ms ease, background 160ms ease;
+}
+
+.canvas-minimap:hover,
+.canvas-minimap:active {
+  opacity: 0.98;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08), 0 10px 24px rgba(15, 23, 42, 0.08);
+}
+
+.minimap-close {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.86);
+  color: var(--text-3);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease, background 120ms ease, color 120ms ease;
+}
+
+.canvas-minimap:hover .minimap-close {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.minimap-close:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.minimap-svg {
+  display: block;
+  border-radius: 6px;
+  background: transparent;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.minimap-edge {
+  stroke: #cbd5e1;
+  stroke-width: 0.85;
+  pointer-events: none;
+}
+
+.minimap-node {
+  pointer-events: none;
+}
+
+.minimap-viewport {
+  fill: rgba(79, 70, 229, 0.1);
+  stroke: rgba(79, 70, 229, 0.7);
+  stroke-width: 1.2;
+  cursor: grab;
+}
+
+.minimap-viewport:active {
+  cursor: grabbing;
 }
 
 .canvas-zoom-dock .zoom-val {

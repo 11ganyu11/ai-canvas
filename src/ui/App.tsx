@@ -29,7 +29,7 @@ import { loadChatState, removeChatState, type PersistedChatState } from './chat-
 import { SYNC_CHANNEL, createTabSync } from '../canvas/sync';
 import { roomFromSearch, syncUrlFromSearch } from '../canvas/http-sync';
 import { joinRoom } from '../canvas/room-join';
-import { exportJson, exportPng, exportSvg, importJson, pickJsonFile } from './file-ops';
+import { copyPngToClipboard, exportJson, exportPng, exportSvg, importJson, pickJsonFile } from './file-ops';
 import { subsetDoc } from '../canvas/export';
 import { searchElementIds } from '../canvas/text-search';
 import {
@@ -52,6 +52,7 @@ import {
   type ShapeKind,
 } from '../types/canvas';
 import { CanvasView } from './CanvasView';
+import { Minimap } from './Minimap';
 import { ProjectPanel } from './ProjectPanel';
 import {
   ConnectIcon,
@@ -124,6 +125,26 @@ const DOCK_POS_KEY = 'ai-canvas.dock-pos.v1';
 const STYLE_DOCK_POS_KEY = 'ai-canvas.style-dock-pos.v1';
 const PROJECT_WIDTH_KEY = 'ai-canvas.proj-width.v1';
 const SIDE_WIDTH_KEY = 'ai-canvas.side-width.v1';
+const MINIMAP_OPEN_KEY = 'ai-canvas.minimap.v1';
+
+function loadMinimapOpen(): boolean {
+  try {
+    const raw = localStorage.getItem(MINIMAP_OPEN_KEY);
+    if (raw === '0') return false;
+    if (raw === '1') return true;
+  } catch {
+    /* 隐私模式忽略 */
+  }
+  return true;
+}
+
+function saveMinimapOpen(open: boolean): void {
+  try {
+    localStorage.setItem(MINIMAP_OPEN_KEY, open ? '1' : '0');
+  } catch {
+    /* 隐私模式忽略 */
+  }
+}
 
 const DEFAULT_PROJECT_WIDTH = 208;
 const MIN_PROJECT_WIDTH = 140;
@@ -259,6 +280,14 @@ export function App({
   const [currentProjectId, setCurrentProjectId] = useState(initialProjectId);
   /** 项目栏展开状态。默认展开 —— 不点开就看不见「新建」，这个功能等于不存在。 */
   const [projectsOpen, setProjectsOpen] = useState(true);
+  const [minimapOpen, setMinimapOpen] = useState<boolean>(() => loadMinimapOpen());
+  function toggleMinimap(): void {
+    setMinimapOpen((prev) => {
+      const next = !prev;
+      saveMinimapOpen(next);
+      return next;
+    });
+  }
   const [projectWidth, setProjectWidth] = useState<number>(() =>
     loadPanelWidth(PROJECT_WIDTH_KEY, DEFAULT_PROJECT_WIDTH, MIN_PROJECT_WIDTH),
   );
@@ -857,6 +886,28 @@ export function App({
    * 不做「重新排版」—— 规则重排会先把你画好的图拆散再按规则重拼，
    * 生成时好端端的布局被毁掉。宁可只挪三个元素，也不重排十二个。
    */
+  function copyAsImage(scope: 'all' | 'selection'): void {
+    setFileMenu(false);
+    const ids = store.getSelection();
+    if (scope === 'selection' && ids.length === 0) {
+      setFileNote('先选中要复制为图片的元素');
+      return;
+    }
+    const targetDoc = scope === 'selection' ? subsetDoc(store.getDoc(), ids) : store.getDoc();
+    if (targetDoc.elements.length === 0) {
+      setFileNote('当前画布为空，先画点内容再复制图片');
+      return;
+    }
+    const scopeNote = scope === 'selection' ? `（选中 ${targetDoc.elements.length} 个）` : '';
+    void copyPngToClipboard(targetDoc).then(
+      () => setFileNote(`已复制高清图片到剪贴板${scopeNote}，可直接 Ctrl+V 粘贴`),
+      (error: unknown) => {
+        const msg = error instanceof Error && error.message !== '' ? error.message : '复制图片失败，可改用「导出 PNG」';
+        setFileNote(msg);
+      },
+    );
+  }
+
   function runExport(kind: 'png' | 'svg' | 'json'): void {
     setFileMenu(false);
     const ids = store.getSelection();
@@ -1559,6 +1610,7 @@ export function App({
                     选中 {selection.length} 个
                   </button>
                 </div>
+                <button type="button" onClick={() => copyAsImage(exportScope)}>复制高清图片（剪贴板）</button>
                 <button type="button" onClick={() => runExport('png')}>导出 PNG（图片）</button>
                 <button type="button" onClick={() => runExport('svg')}>导出 SVG（矢量）</button>
                 <button type="button" onClick={() => runExport('json')}>导出 JSON（数据）</button>
@@ -1654,9 +1706,9 @@ export function App({
             </div>
           )}
 
-          {/* 体检提示：悬浮在画布右上角，不占文档流。 */}
+          {/* 体检提示：悬浮在画布右上角；小地图展开时自动让位到其下方，避免重叠。 */}
           {healthNotice !== null && (
-            <div className={`cv-health is-${healthNotice.tone}`} role="status">
+            <div className={`cv-health is-${healthNotice.tone}${minimapOpen ? ' has-minimap' : ''}`} role="status">
               <span className="cv-health-dot" aria-hidden="true" />
               <div className="cv-health-text">
                 <strong>{healthNotice.headline}</strong>
@@ -2114,15 +2166,23 @@ export function App({
                 </>
               )}
 
-              {/* 快捷操作：复制 / 置顶 / 置底 / 删除 */}
+              {/* 快捷操作：复制 / 复制为图片 / 置顶 / 置底 / 删除 */}
               <span className="dock-sep" />
               <button
                 type="button"
                 className="dock-icon-btn"
-                title="复制（Ctrl+D）"
+                title="复制元素（Ctrl+D）"
                 onClick={duplicateSelected}
               >
                 ❐
+              </button>
+              <button
+                type="button"
+                className="dock-prop-btn"
+                title="将当前选中部分复制为高清图片到剪贴板，可直接 Ctrl+V 粘贴到文档/聊天"
+                onClick={() => copyAsImage('selection')}
+              >
+                复制图
               </button>
               <button
                 type="button"
@@ -2352,7 +2412,19 @@ export function App({
             </div>
           </div>
 
-          {/* 画布右下角 · 缩放与全览悬浮胶囊 */}
+          {/* 画布右上角 · 极简可折叠小地图 */}
+          {minimapOpen && (
+            <Minimap
+              elements={doc.elements}
+              viewport={doc.viewport}
+              canvasSize={size}
+              selectedIds={selection}
+              onNavigate={(next) => store.setViewport(next)}
+              onClose={toggleMinimap}
+            />
+          )}
+
+          {/* 画布右下角 · 缩放、全览与小地图开关悬浮胶囊 */}
           <div className="canvas-zoom-dock" role="group" aria-label="缩放控制">
             <button type="button" onClick={() => zoomBy(1 / ZOOM_STEP)} title="缩小">
               −
@@ -2366,6 +2438,15 @@ export function App({
             <span className="zoom-sep" />
             <button type="button" onClick={fitAllToView} title="缩放并居中显示全部内容">
               全览
+            </button>
+            <button
+              type="button"
+              className={minimapOpen ? 'is-active' : undefined}
+              aria-pressed={minimapOpen}
+              onClick={toggleMinimap}
+              title={minimapOpen ? '收起右下角小地图' : '展开右下角小地图'}
+            >
+              地图
             </button>
           </div>
 

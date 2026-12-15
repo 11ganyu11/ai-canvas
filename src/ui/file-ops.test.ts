@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCanvasStore } from '../canvas/store';
-import { importJson, pickJsonFile } from './file-ops';
+import { copyPngToClipboard, importJson, pickJsonFile } from './file-ops';
 import type { CanvasDoc, CanvasElement } from '../types/canvas';
 
 /**
@@ -193,5 +193,41 @@ describe('pickJsonFile · 点了取消也不能把 await 挂死', () => {
 
     await expect(pending).resolves.toBeNull();
     expect(fake.removed).toEqual(['removed']);
+  });
+});
+
+describe('copyPngToClipboard · 复制高清 PNG 到剪贴板', () => {
+  it('优先直接把 Promise<Blob> 写入剪贴板（保留用户点击手势上下文）', async () => {
+    const written: unknown[][] = [];
+    const blob = new Blob(['png-bytes'], { type: 'image/png' });
+    await copyPngToClipboard(docOf([rect('a')]), {
+      render: async () => blob,
+      makeItem: (mime, payload) => ({ mime, payload }),
+      write: async (items) => {
+        written.push(items);
+      },
+    });
+    expect(written).toHaveLength(1);
+    const first = written[0]?.[0] as { mime: string; payload: Promise<Blob> };
+    expect(first.mime).toBe('image/png');
+    await expect(first.payload).resolves.toBe(blob);
+  });
+
+  it('不支持 Promise 值的旧环境自动回落为先等 Blob 再写入', async () => {
+    const blob = new Blob(['png-bytes'], { type: 'image/png' });
+    let attempts = 0;
+    let finalPayload: unknown = null;
+    await copyPngToClipboard(docOf([rect('a')]), {
+      render: async () => blob,
+      makeItem: (mime, payload) => ({ mime, payload }),
+      write: async (items) => {
+        attempts += 1;
+        const item = items[0] as { payload: unknown };
+        if (attempts === 1) throw new Error('Promise not supported');
+        finalPayload = item.payload;
+      },
+    });
+    expect(attempts).toBe(2);
+    expect(finalPayload).toBe(blob);
   });
 });

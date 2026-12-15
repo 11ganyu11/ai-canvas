@@ -44,10 +44,9 @@ export const PNG_SCALE = 2;
 const MAX_PNG_SIDE = 6000;
 
 /**
- * 导出 PNG：先把画布渲染成 SVG，再画到 canvas 上转成位图。
- * 直接用 `canvas.toBlob()` 才能拿到文件，`toDataURL()` 在几兆的画布上会卡顿。
+ * 把画布渲染成高清 PNG Blob（2 倍清晰度），供「导出 PNG」与「复制高清图片到剪贴板」共用。
  */
-export async function exportPng(doc: CanvasDoc): Promise<void> {
+export async function renderPngBlob(doc: CanvasDoc): Promise<Blob> {
   const { svg, width, height } = toSvg(doc);
   const scale = Math.min(PNG_SCALE, MAX_PNG_SIDE / Math.max(width, height));
   const image = new Image();
@@ -72,7 +71,55 @@ export async function exportPng(doc: CanvasDoc): Promise<void> {
 
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob((value) => resolve(value), 'image/png'));
   if (blob === null) throw new Error('生成 PNG 失败');
+  return blob;
+}
+
+/**
+ * 导出 PNG：先把画布渲染成 SVG，再画到 canvas 上转成位图。
+ * 直接用 `canvas.toBlob()` 才能拿到文件，`toDataURL()` 在几兆的画布上会卡顿。
+ */
+export async function exportPng(doc: CanvasDoc): Promise<void> {
+  const blob = await renderPngBlob(doc);
   downloadBlob(exportFileName(doc.title, 'png'), blob);
+}
+
+/** 剪贴板宿主接口：抽象出来便于纯 Node 单测覆盖复制成功与降级报错。 */
+export interface ClipboardImageHost {
+  write: (items: unknown[]) => Promise<void>;
+  makeItem: (mime: string, blobOrPromise: Blob | Promise<Blob>) => unknown;
+  render?: (doc: CanvasDoc) => Promise<Blob>;
+}
+
+/**
+ * 一键复制高清 PNG 到系统剪贴板（支持直接 Ctrl+V 贴到飞书/微信/文档/PPT）。
+ * 优先在点击手势同步栈内把 Promise<Blob> 交给 ClipboardItem，避免 Safari/Chrome 因异步渲染超时拒权。
+ */
+export async function copyPngToClipboard(doc: CanvasDoc, host?: ClipboardImageHost): Promise<void> {
+  const render = host?.render ?? renderPngBlob;
+  let write: ClipboardImageHost['write'];
+  let makeItem: ClipboardImageHost['makeItem'];
+
+  if (host !== undefined) {
+    write = host.write;
+    makeItem = host.makeItem;
+  } else {
+    const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+    const ItemCtor = typeof ClipboardItem !== 'undefined' ? ClipboardItem : undefined;
+    if (clip === undefined || typeof clip.write !== 'function' || ItemCtor === undefined) {
+      throw new Error('当前浏览器或非 HTTPS 环境不支持直接复制图片，请改用「导出 PNG」');
+    }
+    write = (items) => clip.write(items as ClipboardItem[]);
+    makeItem = (mime, payload) => new ItemCtor({ [mime]: payload });
+  }
+
+  const blobPromise = render(doc);
+  try {
+    await write([makeItem('image/png', blobPromise)]);
+  } catch {
+    // 部分旧版 Chromium 不接受 ClipboardItem 传 Promise，回落为先拿到 Blob 再写一次。
+    const blob = await blobPromise;
+    await write([makeItem('image/png', blob)]);
+  }
 }
 
 /** 读一个本地 JSON 文件，返回文本。用户取消时 resolve(null)。 */
