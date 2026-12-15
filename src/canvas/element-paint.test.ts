@@ -32,4 +32,17 @@ describe('elementPaintStyle · DOM 图形与 SVG 异形区分外观输出', () =
     expect(out.borderStyle).toBeUndefined();
     expect(out['--el-stroke-width']).toBe(0);
   });
+
+  it('strokeStyle 虚线/点线对 DOM 图形输出 borderStyle，对 SVG 异形输出 --el-stroke-dasharray', () => {
+    const domDashed = elementPaintStyle({ strokeWidth: 2, strokeStyle: 'dashed' }) as Record<string, unknown>;
+    expect(domDashed.borderStyle).toBe('dashed');
+    expect(domDashed['--el-stroke-dasharray']).toBe('7 5');
+
+    const svgDotted = elementPaintStyle(
+      { strokeWidth: 2, strokeStyle: 'dotted' },
+      { svgShape: true },
+    ) as Record<string, unknown>;
+    expect(svgDotted.borderStyle).toBeUndefined();
+    expect(svgDotted['--el-stroke-dasharray']).toBe('2 4');
+  });
 });

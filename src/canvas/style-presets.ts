@@ -116,13 +116,69 @@ export function presetsForAll(kinds: readonly PresetKind[]): StylePreset[] {
   return STYLE_PRESETS.filter((preset) => kinds.every((kind) => preset.kinds.includes(kind)));
 }
 
-/** 面板底色可选的那几档。第一档是「透明」，用来把背景去掉。 */
+/**
+ * 填充底色色盘（16 色）：第一档保留透明（null），涵盖浅雾、莫兰迪低饱和、马卡龙柔和与深色强调主题，
+ * 让用户直接在画布内配出和「整理美化」同级别的高级卡片。
+ */
 export const FILL_SWATCHES: readonly { label: string; value: string | null }[] = [
   { label: '透明', value: null },
-  { label: '白', value: '#ffffff' },
-  { label: '淡蓝', value: PRESET_PANEL_FILL },
-  { label: '淡灰', value: '#f1f5f9' },
-  { label: '淡黄', value: '#fef3c7' },
+  { label: '纯白', value: '#ffffff' },
+  { label: '浅雾灰', value: '#f1f5f9' },
+  { label: '雾霾蓝', value: '#f1f5fb' },
+  { label: '天空浅蓝', value: PRESET_PANEL_FILL },
+  { label: '青灰绿', value: '#f1f7f5' },
+  { label: '薄荷浅绿', value: '#ecfdf5' },
+  { label: '烟灰紫', value: '#f4f3fa' },
+  { label: '暖沙金', value: '#f9f6f0' },
+  { label: '便签浅黄', value: '#fef3c7' },
+  { label: '珊瑚浅杏', value: '#fff1e6' },
+  { label: '樱花浅粉', value: '#fdf2f8' },
+  { label: '深石板蓝', value: '#1e293b' },
+  { label: '深海蓝', value: '#1e3a5f' },
+  { label: '主题靛蓝', value: '#4f46e5' },
+  { label: '墨绿强调', value: '#0f766e' },
+];
+
+/** 边框 / 线条色盘（12 色）：涵盖中性灰蓝、柔和莫兰迪边与高辨识度语义强调色。 */
+export const STROKE_SWATCHES: readonly { label: string; value: string }[] = [
+  { label: '无边框', value: 'transparent' },
+  { label: '浅灰边', value: '#cbd5e1' },
+  { label: '冷灰蓝', value: '#94a3b8' },
+  { label: '石板深灰', value: '#475569' },
+  { label: '深石板', value: '#1e293b' },
+  { label: '主题靛蓝', value: '#4f46e5' },
+  { label: '天空蓝', value: '#2563eb' },
+  { label: '雾霾蓝', value: '#6495c2' },
+  { label: '青绿', value: '#059669' },
+  { label: '暖金', value: '#d97706' },
+  { label: '珊瑚红', value: '#dc2626' },
+  { label: '烟灰紫', value: '#7c3aed' },
+];
+
+/** 线条 / 边框线型三档。 */
+export const STROKE_STYLES: readonly { value: 'solid' | 'dashed' | 'dotted'; label: string }[] = [
+  { value: 'solid', label: '实线' },
+  { value: 'dashed', label: '虚线' },
+  { value: 'dotted', label: '点线' },
+];
+
+/** 图形与连线的边框粗细档位。 */
+export const BORDER_WIDTH_OPTIONS: readonly number[] = [1, 1.5, 2, 3];
+
+/** 矩形 / 圆角矩形的常用圆角档位。 */
+export const CORNER_RADII: readonly { value: number; label: string }[] = [
+  { value: 0, label: '直角' },
+  { value: 6, label: '微圆' },
+  { value: 12, label: '圆润' },
+  { value: 24, label: '胶囊' },
+];
+
+/** 不透明度快捷档位。 */
+export const OPACITY_PRESETS: readonly { value: number; label: string }[] = [
+  { value: 1, label: '100%' },
+  { value: 0.8, label: '80%' },
+  { value: 0.6, label: '60%' },
+  { value: 0.4, label: '40%' },
 ];
 
 /** 对齐三档的显示名。 */

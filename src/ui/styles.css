@@ -310,10 +310,54 @@ button.ghost:hover:not(:disabled) {
   min-height: 0;
 }
 
+.app-body.is-resizing-pane {
+  cursor: col-resize;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 左右侧栏拖拽分割条：视觉不占宽（靠负外边距贴合边线），命中区宽 7px 轻松抓准 */
+.panel-resizer {
+  position: relative;
+  z-index: 30;
+  width: 7px;
+  flex: none;
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+}
+
+.panel-resizer.is-left {
+  margin-left: -4px;
+  margin-right: -3px;
+}
+
+.panel-resizer.is-right {
+  margin-left: -3px;
+  margin-right: -4px;
+}
+
+.panel-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: transparent;
+  transition: background 120ms ease;
+}
+
+.panel-resizer:hover::after,
+.panel-resizer.is-active::after {
+  background: var(--accent);
+}
+
 /* --------------------------------------------------------------- 项目 ---- */
 
 /* 左侧常驻项目栏。它和右边的对话栏是对称的：左边「有哪些画布」，
-   右边「在跟 Agent 说什么」。宽 208px —— 再宽画布就被挤得不像画布了。 */
+   右边「在跟 Agent 说什么」。默认 208px，支持拖边缘自由调宽。 */
 .proj-panel {
   display: flex;
   flex-direction: column;
@@ -323,6 +367,10 @@ button.ghost:hover:not(:disabled) {
   background: var(--surface-2);
   overflow: hidden;
   transition: width 160ms ease;
+}
+
+.proj-panel.is-resizing {
+  transition: none;
 }
 
 .proj-panel.is-collapsed {
@@ -984,18 +1032,29 @@ button.ghost:hover:not(:disabled) {
   padding: 0;
 }
 
+/* 便签：与现代圆角卡片统一 12px 圆角、1.25px 柔和暖金细边、双层弥散投影，并保留顶部淡淡暖金标识带以一眼区分便签与普通卡片 */
 .cv-el-note {
-  background: var(--note);
-  border: 1px solid #fde68a;
-  border-radius: var(--r-sm);
-  box-shadow: 0 1px 2px rgba(180, 83, 9, 0.12), 0 6px 14px rgba(180, 83, 9, 0.08);
+  padding: 12px 14px;
+  background: #fffbeb;
+  border: 1.25px solid #e9d59c;
+  border-radius: 12px;
+  box-shadow: inset 0 3px 0 rgba(217, 169, 68, 0.34), 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.045);
+  transition: box-shadow 140ms ease, border-color 140ms ease;
+}
+
+.cv-el-note:hover {
+  border-color: #dab86b;
+  box-shadow: inset 0 3px 0 rgba(217, 169, 68, 0.46), 0 2px 6px rgba(15, 23, 42, 0.08), 0 6px 16px rgba(15, 23, 42, 0.06);
 }
 
 .cv-el-note .cv-el-text {
   border: none;
   padding: 0;
   font-size: 13px;
-  color: #713f12;
+  font-weight: 500;
+  line-height: 1.5;
+  color: #523f1e;
+  -webkit-font-smoothing: antialiased;
 }
 
 .cv-el-note:hover .cv-el-text {
@@ -1023,6 +1082,10 @@ button.ghost:hover:not(:disabled) {
   line-height: 1.45;
   color: var(--text);
   -webkit-font-smoothing: antialiased;
+}
+
+.cv-el-shape-rect {
+  border-radius: 4px;
 }
 
 .cv-el-shape-rounded {
@@ -1067,6 +1130,7 @@ button.ghost:hover:not(:disabled) {
   fill: var(--el-fill, var(--surface));
   stroke: var(--el-stroke, #d5dce6);
   stroke-width: var(--el-stroke-width, 1.25);
+  stroke-dasharray: var(--el-stroke-dasharray, none);
   stroke-linejoin: round;
   stroke-linecap: round;
   /* 不加这个的话，viewBox 缩放会把描边一起拉粗 */
@@ -3131,12 +3195,15 @@ button.ghost:hover:not(:disabled) {
     position: relative;
   }
   /* 抽屉式：侧栏不再占列宽，盖在画布右边；收起时整块 display:none，一点不占 */
+  .panel-resizer.is-right {
+    display: none;
+  }
   .side-panel {
     position: absolute;
     top: 0;
     right: 0;
     bottom: 0;
-    width: min(360px, 86vw);
+    width: min(360px, 86vw) !important;
     z-index: 40;
     box-shadow: -12px 0 32px rgba(15, 23, 42, 0.12);
   }
@@ -3157,5 +3224,745 @@ button.ghost:hover:not(:disabled) {
   /* 窄屏只留一问：点「看一下」会在对话里展开细节 */
   .cv-health-detail {
     display: none;
+  }
+}
+
+/* ======================================================== 画布内悬浮工具坞与属性面板 ==== */
+
+.header-search {
+  width: 170px;
+}
+
+.header-search input {
+  height: 28px;
+  font-size: 12px;
+}
+
+.header-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.header-action-btn:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-weak);
+  color: var(--accent);
+}
+
+.header-stat {
+  color: var(--text-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 画布内操作回执提示条：轻浮在顶部居中偏下位置，不占文档流 */
+.canvas-toast {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  padding: 6px 14px;
+  border-radius: var(--r-pill);
+  background: rgba(15, 23, 42, 0.88);
+  color: #f8fafc;
+  font-size: 12px;
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+  white-space: nowrap;
+  animation: dock-fade-in 140ms ease-out;
+}
+
+@keyframes dock-fade-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 4px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+/* 顶部悬浮选中项属性栏（支持按住握把自由拖动） */
+.canvas-style-dock {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 28;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  max-width: calc(100% - 28px);
+  padding: 5px 8px 5px 5px;
+  border-radius: 14px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06), 0 10px 26px rgba(15, 23, 42, 0.08);
+}
+
+/* 画布底部正中主绘图悬浮坞（支持按住握把自由拖动） */
+.canvas-dock {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 28px);
+  padding: 6px 8px 6px 5px;
+  border-radius: 16px;
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.07), 0 14px 32px rgba(15, 23, 42, 0.1);
+}
+
+.canvas-dock.is-dragging,
+.canvas-style-dock.is-dragging {
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14), 0 20px 42px rgba(15, 23, 42, 0.14);
+  user-select: none;
+}
+
+/* 6 点精致拖拽握把：按住可任意移动浮岛，双击复位居中 */
+.dock-drag-handle {
+  display: grid;
+  grid-template-columns: repeat(2, 3px);
+  gap: 3px 2.5px;
+  align-content: center;
+  justify-content: center;
+  width: 18px;
+  height: 28px;
+  padding: 0;
+  margin-right: 1px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  cursor: grab;
+  flex: none;
+  touch-action: none;
+  transition: background 120ms ease;
+}
+
+.dock-drag-handle span {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: #b8c4d4;
+  transition: background 120ms ease;
+}
+
+.dock-drag-handle:hover {
+  background: var(--surface-3);
+}
+
+.dock-drag-handle:hover span {
+  background: #64748b;
+}
+
+.dock-drag-handle:active {
+  cursor: grabbing;
+  background: var(--accent-weak);
+}
+
+.dock-drag-handle:active span {
+  background: var(--accent);
+}
+
+.dock-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.dock-sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--line);
+  flex: none;
+}
+
+.dock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.dock-btn svg {
+  flex: none;
+  opacity: 0.78;
+}
+
+.dock-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.dock-btn:hover:not(:disabled) svg {
+  opacity: 1;
+}
+
+.dock-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.dock-btn.is-active,
+.dock-btn.is-active:hover:not(:disabled) {
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(79, 70, 229, 0.3);
+}
+
+.dock-btn.is-active svg {
+  opacity: 1;
+}
+
+.dock-btn-icon {
+  width: 32px;
+  padding: 0;
+}
+
+.dock-btn-accent {
+  background: var(--accent-weak);
+  border-color: var(--accent-line);
+  color: var(--accent);
+  font-weight: 600;
+  padding: 0 11px;
+}
+
+.dock-btn-accent:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.dock-caret {
+  font-size: 9px;
+  opacity: 0.6;
+  margin-left: -1px;
+}
+
+/* 非选择模式时浮在主绘图坞正上方的轻量模式胶囊（挂在 .canvas-dock 内部，拖动工具栏时自动跟着走） */
+.canvas-mode-pill {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 13px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--accent-line);
+  background: rgba(238, 242, 255, 0.94);
+  backdrop-filter: blur(8px);
+  color: var(--accent-hover);
+  font-size: 12px;
+  box-shadow: var(--shadow-sm);
+  white-space: nowrap;
+}
+
+.canvas-mode-pill button {
+  padding: 2px 8px;
+  border: none;
+  border-radius: var(--r-pill);
+  background: #ffffff;
+  color: var(--accent);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.canvas-mode-pill button:hover {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+/* 画布右下角缩放与全览浮岛 */
+.canvas-zoom-dock {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 24;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-md);
+}
+
+.canvas-zoom-dock button {
+  height: 26px;
+  min-width: 26px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.canvas-zoom-dock button:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.canvas-zoom-dock .zoom-val {
+  min-width: 46px;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-zoom-dock .zoom-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--line);
+}
+
+/* 顶部属性栏按钮与控件 */
+.dock-popover-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.dock-prop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.dock-prop-btn:hover,
+.dock-prop-btn.is-open {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.dock-prop-btn.is-open {
+  border-color: var(--accent-line);
+  background: var(--accent-weak);
+  color: var(--accent);
+}
+
+.dock-prop-label {
+  font-size: 12px;
+}
+
+.dock-swatch-dot {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 1px solid rgba(15, 23, 42, 0.2);
+  flex: none;
+}
+
+.dock-stroke-ring {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border-width: 2.5px;
+  background: transparent;
+  flex: none;
+}
+
+.dock-letter-a {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text);
+}
+
+.dock-letter-a i {
+  display: block;
+  width: 14px;
+  height: 3px;
+  margin-top: 2px;
+  border-radius: 2px;
+  border: 0.5px solid rgba(15, 23, 42, 0.16);
+}
+
+.dock-stepper {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.dock-stepper button {
+  width: 24px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.dock-stepper button:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.dock-step-val {
+  min-width: 26px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.dock-align-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.dock-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.dock-icon-btn:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.dock-icon-btn.is-active {
+  background: var(--accent-weak);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.dock-icon-btn.is-danger:hover {
+  background: var(--danger-weak);
+  color: var(--danger);
+}
+
+.dock-bold-btn {
+  font-weight: 800;
+}
+
+/* 通用弹出面板（色板 / 边框 / 形状 / 预设） */
+.dock-popover {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  min-width: 212px;
+  padding: 10px 11px;
+  border-radius: 13px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1), 0 16px 36px rgba(15, 23, 42, 0.12);
+}
+
+.dock-popover-down {
+  top: calc(100% + 9px);
+}
+
+.dock-popover-up {
+  bottom: calc(100% + 10px);
+}
+
+.dock-pop-title {
+  margin-bottom: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-3);
+  letter-spacing: 0.03em;
+}
+
+.dock-pop-section {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+
+.dock-swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+}
+
+.dock-swatch-grid.is-5col {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.dock-swatch-grid.is-6col {
+  grid-template-columns: repeat(6, 1fr);
+}
+
+.dock-swatch-cell {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  cursor: pointer;
+  justify-self: center;
+  transition: transform 100ms ease, box-shadow 100ms ease;
+}
+
+.dock-swatch-cell:hover {
+  transform: scale(1.1);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16);
+}
+
+.dock-swatch-cell.is-active {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.dock-custom-color {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.dock-custom-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dock-custom-picker input[type='color'] {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.dock-custom-picker code {
+  font-size: 11px;
+  color: var(--text-3);
+  text-transform: uppercase;
+}
+
+.dock-stroke-popover {
+  min-width: 238px;
+}
+
+.dock-seg-row {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.dock-seg-row:last-child {
+  margin-bottom: 0;
+}
+
+.dock-seg-btn {
+  flex: 1;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.dock-seg-btn:hover {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.dock-seg-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+/* 图形选择与互换网格 */
+.dock-shape-popover {
+  min-width: 236px;
+}
+
+.dock-shape-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+}
+
+.dock-shape-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.dock-shape-item:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.dock-shape-item.is-active {
+  background: var(--accent-weak);
+  border-color: var(--accent-line);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.dock-shape-item kbd {
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  color: var(--text-3);
+  font-size: 10px;
+  font-family: inherit;
+}
+
+/* 预设下拉 */
+.dock-preset-popover {
+  min-width: 224px;
+}
+
+.dock-preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dock-preset-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 6px 9px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.dock-preset-item:hover {
+  background: var(--surface-3);
+}
+
+.dock-preset-item strong {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.dock-preset-item span {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+/* 窄屏下隐藏左下角提示与按钮文字，保证画布底部悬浮坞不挤爆 */
+@media (max-width: 1280px) {
+  .canvas-hint {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .canvas-dock .dock-btn span:not(.dock-caret) {
+    display: none;
+  }
+  .canvas-dock .dock-btn-accent span {
+    display: inline;
+  }
+  .header-search {
+    width: 130px;
   }
 }

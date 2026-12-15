@@ -10,6 +10,10 @@ interface ProjectPanelProps {
   currentId: string;
   /** 收起时只留一条窄边，点一下再展开。 */
   open: boolean;
+  /** 用户拖拽调整后的宽度（px）；收起状态忽略。 */
+  width?: number;
+  /** 正在拖拽调宽时关闭 width 过渡动画，避免迟滞感。 */
+  resizing?: boolean;
   onToggle: () => void;
   onSelect: (id: string) => void;
   onCreate: () => void;
@@ -29,6 +33,8 @@ export function ProjectPanel({
   projects,
   currentId,
   open,
+  width,
+  resizing = false,
   onToggle,
   onSelect,
   onCreate,
@@ -94,7 +100,11 @@ export function ProjectPanel({
   }
 
   return (
-    <aside className={`proj-panel${open ? '' : ' is-collapsed'}`} aria-label="项目">
+    <aside
+      className={`proj-panel${open ? '' : ' is-collapsed'}${resizing ? ' is-resizing' : ''}`}
+      style={open && width !== undefined ? { width } : undefined}
+      aria-label="项目"
+    >
       <div className="proj-head">
         <span className="proj-title">项目</span>
         <button type="button" className="proj-toggle" onClick={onToggle} aria-label={open ? '收起项目栏' : '展开项目栏'}>

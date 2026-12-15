@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ALIGN_BUTTONS,
+  BORDER_WIDTH_OPTIONS,
+  CORNER_RADII,
   FILL_SWATCHES,
+  OPACITY_PRESETS,
+  STROKE_STYLES,
+  STROKE_SWATCHES,
   STROKE_WIDTHS,
   STYLE_PRESETS,
   nextStrokeWidth,
@@ -141,5 +146,14 @@ describe('细节常量', () => {
   it('没设过线宽按 1 算，所以第一次按是 2', () => {
     expect(nextStrokeWidth(undefined)).toBe(2);
     expect(nextStrokeWidth(Number.NaN)).toBe(2);
+  });
+
+  it('填充、边框、线型、圆角、不透明度色盘齐全', () => {
+    expect(FILL_SWATCHES.length).toBeGreaterThanOrEqual(16);
+    expect(STROKE_SWATCHES.length).toBeGreaterThanOrEqual(12);
+    expect(STROKE_STYLES.map((s) => s.value)).toEqual(['solid', 'dashed', 'dotted']);
+    expect(BORDER_WIDTH_OPTIONS.length).toBeGreaterThanOrEqual(4);
+    expect(CORNER_RADII.map((r) => r.value)).toContain(0);
+    expect(OPACITY_PRESETS.map((o) => o.value)).toContain(1);
   });
 });

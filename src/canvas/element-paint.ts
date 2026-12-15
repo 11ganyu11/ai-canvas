@@ -44,11 +44,17 @@ export function elementPaintStyle(
       paint['--el-stroke-width'] = 0;
     } else {
       if (!svgShape) {
-        paint.borderStyle = 'solid';
+        paint.borderStyle = style.strokeStyle ?? 'solid';
         paint.borderWidth = style.strokeWidth;
       }
       paint['--el-stroke-width'] = style.strokeWidth;
     }
+  } else if (style.strokeStyle !== undefined && !svgShape) {
+    paint.borderStyle = style.strokeStyle;
+  }
+  if (style.strokeStyle !== undefined) {
+    paint['--el-stroke-dasharray'] =
+      style.strokeStyle === 'dashed' ? '7 5' : style.strokeStyle === 'dotted' ? '2 4' : 'none';
   }
   return paint as CSSProperties;
 }

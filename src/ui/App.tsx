@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react';
 import { createCanvasStore } from '../canvas/store';
 import { analyzeCanvas } from '../agent/analysis';
 import { deleteSelected as deleteSelectedFrom } from '../canvas/delete-selected';
@@ -48,6 +48,8 @@ import {
   type CreateElementSpec,
   type ElementId,
   type ElementStyle,
+  type ShapeElement,
+  type ShapeKind,
 } from '../types/canvas';
 import { CanvasView } from './CanvasView';
 import { ProjectPanel } from './ProjectPanel';
@@ -91,8 +93,12 @@ import {
 } from '../canvas/text-style';
 import {
   ALIGN_BUTTONS,
+  BORDER_WIDTH_OPTIONS,
+  CORNER_RADII,
   FILL_SWATCHES,
-  nextStrokeWidth,
+  OPACITY_PRESETS,
+  STROKE_STYLES,
+  STROKE_SWATCHES,
   presetsForAll,
   type StylePreset,
 } from '../canvas/style-presets';
@@ -113,6 +119,67 @@ const MENU_WIDTH = 208;
 const MENU_ROW_HEIGHT = 38;
 const MENU_PADDING = 16;
 
+
+const DOCK_POS_KEY = 'ai-canvas.dock-pos.v1';
+const STYLE_DOCK_POS_KEY = 'ai-canvas.style-dock-pos.v1';
+const PROJECT_WIDTH_KEY = 'ai-canvas.proj-width.v1';
+const SIDE_WIDTH_KEY = 'ai-canvas.side-width.v1';
+
+const DEFAULT_PROJECT_WIDTH = 208;
+const MIN_PROJECT_WIDTH = 140;
+const DEFAULT_SIDE_WIDTH = 360;
+const MIN_SIDE_WIDTH = 260;
+/** 拖动左右侧栏时，至少为中间画布保留的最小可视宽度。 */
+const MIN_CANVAS_WIDTH = 320;
+
+function loadPanelWidth(key: string, fallback: number, min: number): number {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= min) return Math.round(parsed);
+  } catch {
+    /* 读取失败退回默认 */
+  }
+  return fallback;
+}
+
+function savePanelWidth(key: string, width: number): void {
+  try {
+    localStorage.setItem(key, String(Math.round(width)));
+  } catch {
+    /* 隐私模式忽略 */
+  }
+}
+
+function loadDockOffset(key: string): { x: number; y: number } {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return { x: 0, y: 0 };
+    const parsed = JSON.parse(raw) as { x?: unknown; y?: unknown };
+    if (typeof parsed.x === 'number' && Number.isFinite(parsed.x) && typeof parsed.y === 'number' && Number.isFinite(parsed.y)) {
+      return { x: parsed.x, y: parsed.y };
+    }
+  } catch {
+    /* 读取失败退回居中 */
+  }
+  return { x: 0, y: 0 };
+}
+
+function saveDockOffset(key: string, offset: { x: number; y: number }): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(offset));
+  } catch {
+    /* 隐私模式忽略 */
+  }
+}
+
+/** UI 图形选择器清单：把视觉近似的 rect 与 rounded 合并为单一「矩形」入口，直角/圆角直接在边框圆角里切换。 */
+const PICKER_SHAPES: readonly ShapeKind[] = ['rounded', 'ellipse', 'diamond', 'triangle', 'hexagon', 'cylinder'];
+
+function shapeDisplayLabel(kind: ShapeKind): string {
+  return kind === 'rounded' ? '矩形' : TOOL_LABELS[kind];
+}
 
 const ZOOM_STEP = 1.25;
 
@@ -192,6 +259,89 @@ export function App({
   const [currentProjectId, setCurrentProjectId] = useState(initialProjectId);
   /** 项目栏展开状态。默认展开 —— 不点开就看不见「新建」，这个功能等于不存在。 */
   const [projectsOpen, setProjectsOpen] = useState(true);
+  const [projectWidth, setProjectWidth] = useState<number>(() =>
+    loadPanelWidth(PROJECT_WIDTH_KEY, DEFAULT_PROJECT_WIDTH, MIN_PROJECT_WIDTH),
+  );
+  const [sideWidth, setSideWidth] = useState<number>(() =>
+    loadPanelWidth(SIDE_WIDTH_KEY, DEFAULT_SIDE_WIDTH, MIN_SIDE_WIDTH),
+  );
+  const [resizingPane, setResizingPane] = useState<'project' | 'side' | null>(null);
+  const appBodyRef = useRef<HTMLElement | null>(null);
+  const paneResizeRef = useRef<{
+    pane: 'project' | 'side';
+    pointerId: number;
+    startClientX: number;
+    startWidth: number;
+    minWidth: number;
+    maxWidth: number;
+  } | null>(null);
+
+  /** 按住项目栏右缘或对话栏左缘分割条自由拖拽调整宽度，自动给画布保留最小操作空间。 */
+  function beginPanelResize(event: ReactPointerEvent<HTMLDivElement>, pane: 'project' | 'side'): void {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const totalW = appBodyRef.current?.clientWidth ?? window.innerWidth;
+    const otherW =
+      pane === 'project'
+        ? panelOpen
+          ? sideWidth
+          : 0
+        : projectsOpen
+          ? projectWidth
+          : 34;
+    const minWidth = pane === 'project' ? MIN_PROJECT_WIDTH : MIN_SIDE_WIDTH;
+    const maxWidth = Math.max(minWidth, totalW - otherW - MIN_CANVAS_WIDTH);
+    paneResizeRef.current = {
+      pane,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startWidth: pane === 'project' ? projectWidth : sideWidth,
+      minWidth,
+      maxWidth,
+    };
+    setResizingPane(pane);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      /* 忽略 */
+    }
+  }
+
+  function movePanelResize(event: ReactPointerEvent<HTMLDivElement>): void {
+    const drag = paneResizeRef.current;
+    if (drag === null || drag.pointerId !== event.pointerId) return;
+    const delta = drag.pane === 'project' ? event.clientX - drag.startClientX : drag.startClientX - event.clientX;
+    const next = Math.round(Math.min(drag.maxWidth, Math.max(drag.minWidth, drag.startWidth + delta)));
+    if (drag.pane === 'project') setProjectWidth(next);
+    else setSideWidth(next);
+  }
+
+  function endPanelResize(event: ReactPointerEvent<HTMLDivElement>): void {
+    const drag = paneResizeRef.current;
+    if (drag === null || drag.pointerId !== event.pointerId) return;
+    const delta = drag.pane === 'project' ? event.clientX - drag.startClientX : drag.startClientX - event.clientX;
+    const finalW = Math.round(Math.min(drag.maxWidth, Math.max(drag.minWidth, drag.startWidth + delta)));
+    paneResizeRef.current = null;
+    setResizingPane(null);
+    if (drag.pane === 'project') {
+      setProjectWidth(finalW);
+      savePanelWidth(PROJECT_WIDTH_KEY, finalW);
+    } else {
+      setSideWidth(finalW);
+      savePanelWidth(SIDE_WIDTH_KEY, finalW);
+    }
+  }
+
+  function resetPanelWidth(pane: 'project' | 'side'): void {
+    if (pane === 'project') {
+      setProjectWidth(DEFAULT_PROJECT_WIDTH);
+      savePanelWidth(PROJECT_WIDTH_KEY, DEFAULT_PROJECT_WIDTH);
+    } else {
+      setSideWidth(DEFAULT_SIDE_WIDTH);
+      savePanelWidth(SIDE_WIDTH_KEY, DEFAULT_SIDE_WIDTH);
+    }
+  }
   /**
    * 正在切项目。切的过程中禁掉再点 —— 两次切换交错执行会让 store 里
    * 剩下「A 的文档 + B 的日志」，而界面显示的是 C。
@@ -242,40 +392,155 @@ export function App({
     return () => mq.removeEventListener('change', onChange);
   }, []);
   const [connectFrom, setConnectFrom] = useState<ElementId | null>(null);
+  /** 画布内悬浮工具栏 / 样式栏当前展开的弹出面板（同一时间只开一个，点外部或 Esc 自动收起）。 */
+  const [activePopover, setActivePopover] = useState<
+    'dockShapes' | 'fill' | 'stroke' | 'textColor' | 'shape' | 'preset' | null
+  >(null);
+  const [dockOffset, setDockOffset] = useState<{ x: number; y: number }>(() => loadDockOffset(DOCK_POS_KEY));
+  const [styleDockOffset, setStyleDockOffset] = useState<{ x: number; y: number }>(() =>
+    loadDockOffset(STYLE_DOCK_POS_KEY),
+  );
+  const [draggingDock, setDraggingDock] = useState<'main' | 'style' | null>(null);
+  const mainDockRef = useRef<HTMLDivElement | null>(null);
+  const styleDockRef = useRef<HTMLDivElement | null>(null);
+  const dockDragRef = useRef<{
+    which: 'main' | 'style';
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+  } | null>(null);
+
+  /** 按住拖拽握把自由移动悬浮工具栏或属性栏，自动夹在画布可视范围内。 */
+  function beginDockDrag(event: ReactPointerEvent<HTMLButtonElement>, which: 'main' | 'style'): void {
+    if (event.button !== 0) return;
+    const shell = shellRef.current;
+    const dock = which === 'main' ? mainDockRef.current : styleDockRef.current;
+    if (shell === null || dock === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const current = which === 'main' ? dockOffset : styleDockOffset;
+    const shellRect = shell.getBoundingClientRect();
+    const dockRect = dock.getBoundingClientRect();
+    // 算出默认居中（offset=0）时的基准外框，再求不超出画布内边距 8px 的最大允许偏移范围。
+    const baseLeft = dockRect.left - current.x;
+    const baseTop = dockRect.top - current.y;
+    const pad = 8;
+    const minX = Math.min(0, shellRect.left + pad - baseLeft);
+    const maxX = Math.max(0, shellRect.right - pad - (baseLeft + dockRect.width));
+    const minY = Math.min(0, shellRect.top + pad - baseTop);
+    const maxY = Math.max(0, shellRect.bottom - pad - (baseTop + dockRect.height));
+    dockDragRef.current = {
+      which,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startX: current.x,
+      startY: current.y,
+      minX,
+      maxX,
+      minY,
+      maxY,
+    };
+    setDraggingDock(which);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      /* 忽略 */
+    }
+  }
+
+  function moveDockDrag(event: ReactPointerEvent<HTMLButtonElement>): void {
+    const drag = dockDragRef.current;
+    if (drag === null || drag.pointerId !== event.pointerId) return;
+    const nextX = Math.round(Math.min(drag.maxX, Math.max(drag.minX, drag.startX + (event.clientX - drag.startClientX))));
+    const nextY = Math.round(Math.min(drag.maxY, Math.max(drag.minY, drag.startY + (event.clientY - drag.startClientY))));
+    if (drag.which === 'main') setDockOffset({ x: nextX, y: nextY });
+    else setStyleDockOffset({ x: nextX, y: nextY });
+  }
+
+  function endDockDrag(event: ReactPointerEvent<HTMLButtonElement>): void {
+    const drag = dockDragRef.current;
+    if (drag === null || drag.pointerId !== event.pointerId) return;
+    const finalOffset = {
+      x: Math.round(Math.min(drag.maxX, Math.max(drag.minX, drag.startX + (event.clientX - drag.startClientX)))),
+      y: Math.round(Math.min(drag.maxY, Math.max(drag.minY, drag.startY + (event.clientY - drag.startClientY)))),
+    };
+    dockDragRef.current = null;
+    setDraggingDock(null);
+    if (drag.which === 'main') {
+      setDockOffset(finalOffset);
+      saveDockOffset(DOCK_POS_KEY, finalOffset);
+    } else {
+      setStyleDockOffset(finalOffset);
+      saveDockOffset(STYLE_DOCK_POS_KEY, finalOffset);
+    }
+  }
+
+  function resetDockOffset(which: 'main' | 'style'): void {
+    const zero = { x: 0, y: 0 };
+    if (which === 'main') {
+      setDockOffset(zero);
+      saveDockOffset(DOCK_POS_KEY, zero);
+    } else {
+      setStyleDockOffset(zero);
+      saveDockOffset(STYLE_DOCK_POS_KEY, zero);
+    }
+  }
 
   // 能调文字的元素（文本 / 便签 / 图形）。连线不算 —— 它的字贴着线画，
   // 字号由线决定，用户没法单独调。
-  const textTargets = store
+  const selectedElements = store
     .getSelection()
     .map((id) => store.getElement(id))
-    .filter((el): el is CanvasElement => el !== undefined && supportsTextStyle(el));
+    .filter((el): el is CanvasElement => el !== undefined);
+  const textTargets = selectedElements.filter((el) => supportsTextStyle(el));
   const textStyle = textStyleOf(textTargets[0]?.style);
   /**
    * 能改外观的元素（图形 / 便签 / 文本）：填充、描边、圆角都只对它们有意义。
    * 连线的外观是另一套（线色、粗细、虚实），分开算。
    */
-  const paintTargets = store
-    .getSelection()
-    .map((id) => store.getElement(id))
-    .filter((el): el is CanvasElement => el !== undefined && isGeometric(el));
-
-  /** 一次改一批：选了几个改几个，撤销时也是一步退回去。 */
-  // 连线的「方向」是另一个维度：它没有文字可调，但「这条线有没有方向」得能改 ——
-  // 否则用户想在流程图上去掉一个箭头，只能删了重画。
-  const connectorTargets = store
-    .getSelection()
-    .map((id) => store.getElement(id))
-    .filter((el): el is ConnectorElement => el !== undefined && isConnector(el));
+  const paintTargets = selectedElements.filter((el) => isGeometric(el));
+  const shapeTargets = selectedElements.filter((el): el is ShapeElement => el.type === 'shape');
+  const connectorTargets = selectedElements.filter((el): el is ConnectorElement => isConnector(el));
+  /** 能调边框/线条外观的目标（图形、便签、连线）。 */
+  const strokeTargets = selectedElements.filter(
+    (el) => el.type === 'shape' || el.type === 'note' || isConnector(el),
+  );
+  /** 支持圆角调节的矩形/圆角矩形目标。 */
+  const radiusTargets = shapeTargets.filter((el) => el.shape === 'rect' || el.shape === 'rounded');
   const arrowMode = arrowModeOf(connectorTargets[0]?.style);
   const usablePresets = presetsForAll([
     ...textTargets.map((el) => el.type),
     ...(connectorTargets.length > 0 ? (['connector'] as const) : []),
   ]);
   const firstPaint = paintTargets[0]?.style;
-  const connectorWidth = connectorTargets[0]?.style?.strokeWidth ?? 1;
+  const firstStroke = strokeTargets[0]?.style;
+  const currentStrokeColor = firstStroke?.stroke ?? '#cbd5e1';
+  const currentStrokeStyle = firstStroke?.strokeStyle ?? 'solid';
+  const currentStrokeWidth = firstStroke?.strokeWidth ?? (connectorTargets.length > 0 ? 1.5 : 1.25);
+  const currentCornerRadius = radiusTargets[0]?.style?.cornerRadius ?? (radiusTargets[0]?.shape === 'rounded' ? 12 : 0);
+  const currentOpacity = firstPaint?.opacity ?? 1;
   const connectorRouting = connectorTargets[0]?.routing ?? 'straight';
-  /** 连线标签的字号（没设过就用默认 13），样式条上显示哪个看选中的是什么。 */
-  const currentFontSize = textTargets.length > 0 ? textStyle.fontSize : (connectorTargets[0]?.style?.fontSize ?? 13);
+  /** 连线标签的字号（没设过就用默认 12），样式条上显示哪个看选中的是什么。 */
+  const currentFontSize = textTargets.length > 0 ? textStyle.fontSize : (connectorTargets[0]?.style?.fontSize ?? 12);
+
+  // 选中项清空时顺手收起属性浮窗，避免空浮窗悬在画布上。
+  useEffect(() => {
+    if (selectedElements.length === 0 && activePopover !== null && activePopover !== 'dockShapes') {
+      setActivePopover(null);
+    }
+  }, [selectedElements.length, activePopover]);
+
+  function togglePopover(name: NonNullable<typeof activePopover>): void {
+    setActivePopover((prev) => (prev === name ? null : name));
+  }
+
   function cycleArrow(): void {
     if (connectorTargets.length === 0) return;
     const next = nextArrowMode(arrowMode);
@@ -301,7 +566,7 @@ export function App({
     );
   }
 
-  /** 一键整理美化：紧凑贴合文字尺寸 + 确定性排版 + 丝滑曲线/圆角折线 + 6 色分支配色，单条 patch 可一步撤销。 */
+  /** 一键整理美化：紧凑贴合文字尺寸 + 确定性排版 + 丝滑曲线/圆角折线 + 分层配色，单条 patch 可一步撤销。 */
   function tidyAndBeautify(): void {
     const { specs } = buildBeautifySpecs(store.listElements());
     if (specs.length === 0) {
@@ -309,17 +574,52 @@ export function App({
       return;
     }
     store.updateElements(specs, 'user');
-    setFileNote('已整理并美化（紧凑卡片 + 丝滑分支线 + 彩色层次），按 Ctrl+Z 可一步撤销');
+    setFileNote('已整理并美化（紧凑卡片 + 丝滑走线 + 分层配色），按 Ctrl+Z 可一步撤销');
   }
 
-  /** 线宽按一下往下一档（1 → 2 → 3 → 1）。连线才用得上。 */
-  function cycleStrokeWidth(): void {
-    if (connectorTargets.length === 0) return;
-    const next = nextStrokeWidth(connectorWidth);
+  /** 给选中的图形 / 便签 / 连线批量更新边框或线条样式（颜色、粗细、线型、圆角、不透明度）。 */
+  function applyStrokeOrBoxStyle(patchStyle: ElementStyle, targets: readonly CanvasElement[] = strokeTargets): void {
+    if (targets.length === 0) return;
+    store.updateElements(styleUpdates(targets, patchStyle), 'user');
+  }
+
+  /** 无损切换选中图形的几何形状（保留文字、颜色、尺寸与连线）。 */
+  function applyShapeKind(nextShape: ShapeKind): void {
+    if (shapeTargets.length === 0) return;
     store.updateElements(
-      connectorTargets.map((el) => ({ id: el.id, patch: { style: { ...el.style, strokeWidth: next } } })),
+      shapeTargets.map((el) => ({ id: el.id, patch: { shape: nextShape } })),
       'user',
     );
+    setActivePopover(null);
+  }
+
+  /** 快捷复制当前选中的元素（单条可撤销记录，并把选中落到新副本上）。 */
+  function duplicateSelected(): void {
+    if (selectedElements.length === 0) return;
+    const patch = store.createElements(duplicateSpecs(selectedElements), 'user');
+    const added: ElementId[] = [];
+    for (const op of patch.ops) if (op.kind === 'add') added.push(op.element.id);
+    if (added.length > 0) store.setSelection(added);
+  }
+
+  /** 调整层级：置顶 / 置底。 */
+  function reorderSelected(direction: 'front' | 'back'): void {
+    const ids = store.getSelection();
+    if (ids.length === 0) return;
+    const changes = reorderZ(store.listElements(), ids, direction);
+    if (changes.length > 0) store.updateElements(zSpecs(changes), 'user');
+  }
+
+  /** 一键全览：把当前画布上的全部元素居中缩放到视野内。 */
+  function fitAllToView(): void {
+    const geoms = store.listElements().filter(isGeometric);
+    if (geoms.length === 0) {
+      resetZoom();
+      return;
+    }
+    const target = unionBounds(geoms);
+    if (target === null) return;
+    store.setViewport(fitBounds(target, size, { maxZoom: 1 }));
   }
 
   /** 套预设：只把预设关心的字段合并进去，别的样式不动（`styleUpdates` 负责合并）。 */
@@ -327,6 +627,7 @@ export function App({
     const targets = preset.kinds.includes('connector') ? connectorTargets : paintTargets;
     if (targets.length === 0) return;
     store.updateElements(styleUpdates(targets, preset.style), 'user');
+    setActivePopover(null);
   }
 
   function applyTextStyle(style: ElementStyle): void {
@@ -660,6 +961,11 @@ export function App({
           store.setSelection(store.listElements().map((el) => el.id));
           return;
         }
+        if (key === 'd') {
+          event.preventDefault();
+          duplicateSelected();
+          return;
+        }
         // Ctrl+F 聚焦搜索框。少了这一条，界面上写着「（Ctrl+F）」但按下去没反应 ——
         // 用户会以为整个键盘快捷键都坏了。
         if (key === 'f') {
@@ -680,6 +986,10 @@ export function App({
       }
 
       if (event.key === 'Escape') {
+        if (activePopover !== null) {
+          setActivePopover(null);
+          return;
+        }
         // 菜单开在最上面，Esc 先关它。不然按 Esc 是「工具切回选择」，
         // 菜单还杵在那儿，看着像没反应。
         if (menu !== null) {
@@ -702,7 +1012,24 @@ export function App({
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [connectFrom, menu, store]);
+  }, [activePopover, connectFrom, menu, selectedElements, store]);
+
+  // 点击画布悬浮弹窗外部或滚轮缩放时自动收起弹窗，保持界面清爽。
+  useEffect(() => {
+    if (activePopover === null) return;
+    const onDown = (event: PointerEvent): void => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('.dock-popover-anchor') !== null) return;
+      setActivePopover(null);
+    };
+    const onWheel = (): void => setActivePopover(null);
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('wheel', onWheel, true);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('wheel', onWheel, true);
+    };
+  }, [activePopover]);
 
   // 点别处、或者滚轮缩放，都把菜单收掉。用 capture 阶段监听 window：
   // 画布里的元素会 stopPropagation，冒泡阶段收不到那些点。
@@ -1128,6 +1455,45 @@ export function App({
     }
   }
 
+  /** 填充底色：深色底色自动配白字、浅色底色把白字恢复成深墨色，省去二次手动调文字色。 */
+  const DARK_FILLS = new Set(['#1e293b', '#1e3a5f', '#4f46e5', '#0f766e']);
+  function applyFillColor(value: string | null): void {
+    if (paintTargets.length === 0) return;
+    const fill = value === null ? 'transparent' : value;
+    const isDark = value !== null && DARK_FILLS.has(value.toLowerCase());
+    const specs = paintTargets.map((el) => {
+      const prevColor = el.style?.color;
+      let nextColor = prevColor;
+      if (isDark && (prevColor === undefined || prevColor === '#0b1220' || prevColor === '#1e293b')) {
+        nextColor = '#ffffff';
+      } else if (!isDark && prevColor === '#ffffff') {
+        nextColor = '#1e293b';
+      }
+      return {
+        id: el.id,
+        patch: {
+          style: {
+            ...el.style,
+            fill,
+            ...(nextColor === undefined ? {} : { color: nextColor }),
+          },
+        },
+      };
+    });
+    store.updateElements(specs, 'user');
+  }
+
+  /** 是否选中了「更多图形」里的某一种，用于在底部悬浮坞主按钮直接显示当前图形。 */
+  const EXTRA_SHAPES: readonly ShapeKind[] = ['ellipse', 'diamond', 'triangle', 'hexagon', 'cylinder'];
+  const activeExtraShape = EXTRA_SHAPES.find((kind) => tool === kind) ?? null;
+  const fillColorValue =
+    firstPaint?.fill !== undefined && firstPaint.fill !== 'transparent' && firstPaint.fill.startsWith('#')
+      ? firstPaint.fill
+      : '#ffffff';
+  const strokeColorValue =
+    currentStrokeColor !== 'transparent' && currentStrokeColor.startsWith('#') ? currentStrokeColor : '#94a3b8';
+  const textColorValue = textStyle.color.startsWith('#') ? textStyle.color : '#0b1220';
+
   return (
     <div className="app">
       <header className="app-header">
@@ -1136,183 +1502,38 @@ export function App({
           <span className="app-subtitle">支持 AI Agent 协作 · 画布数据模型 + 工具协议 + 可撤销改写</span>
         </div>
         <div className="app-meta">
-          <span className="save-badge" data-saved={saved}>
-            {saved ? '已保存到本地' : restoredFrom === 'stored' ? '本地已恢复' : '示例画布'}
-          </span>
-          <span>
-            {doc.elements.length} 个元素 · 选中 {selection.length} 个
-          </span>
-          {/* 同步是「看得见才敢用」的功能：不说一声，没人会想到再开一个窗口。 */}
-          <span
-            className={`sync-badge${remoteRoom === null ? '' : ` is-remote is-${remoteStatus}`}`}
-            title={
-              remoteRoom === null
-                ? '在同一个浏览器里再开一个窗口，两边会实时同步。要跨机器同步，地址栏加 ?room=名字 并先跑 npm run sync。'
-                : `跨机器同步 · 房间「${remoteRoom}」· ${remoteStatus === 'online' ? '已连上中继' : remoteStatus === 'offline' ? '中继没连上（画布照常能用）' : '正在连…'}`
-            }
-          >
-            {remoteRoom === null ? '实时同步' : `房间 ${remoteRoom}`}
-          </span>
-          {/* 署名。多人协同时日志里靠它区分「谁改的」，
-              所以放在标题栏 —— 一眼能看到自己现在是谁。 */}
-          {editingActor ? (
+          <div className="search-field header-search">
             <input
-              className="actor-input"
-              autoFocus
-              defaultValue={actorName}
-              maxLength={12}
-              aria-label="你的名字"
-              onBlur={(event) => commitActorName(event.currentTarget.value)}
+              ref={findInput}
+              type="search"
+              value={findQuery}
+              placeholder="搜索元素（Ctrl+F）"
+              aria-label="搜索画布上的元素"
+              onChange={(event) => setFindQuery(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') event.currentTarget.blur();
-                if (event.key === 'Escape') setEditingActor(false);
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  submitFind();
+                }
+                if (event.key === 'Escape') {
+                  setFindQuery('');
+                  event.currentTarget.blur();
+                }
               }}
             />
-          ) : (
-            <button
-              className="actor-button"
-              type="button"
-              onClick={() => setEditingActor(true)}
-              title="点一下改名字。多人同时编辑时，操作日志里靠它区分是谁改的。"
-            >
-              {actorName}
-            </button>
-          )}
-          {/* 文档级操作放标题栏，不放工具栏：它和「画什么」无关，
-              而且贴着「删除选中」容易点错。 */}
-          <button
-            className="reset-button"
-            type="button"
-            data-confirm={confirmReset || undefined}
-            onClick={resetCanvas}
-            onBlur={() => setConfirmReset(false)}
-            title={confirmReset ? '再点一下就会清空本地保存' : '清掉本地保存，重新加载示例画布'}
-          >
-            <RefreshIcon />
-            {confirmReset ? '确定重置？' : '重置画布'}
-          </button>
-        </div>
-      </header>
-
-      <div className="toolbar">
-        {/* 鼠标模式：选择 / 平移。这两个不新建元素，改的是「拖动会发生什么」。 */}
-        <div className="tool-set" role="group" aria-label="鼠标模式">
-          <button
-            type="button"
-            className={tool === 'select' ? 'active' : undefined}
-            aria-pressed={tool === 'select'}
-            onClick={() => pickTool('select')}
-            title={`选择和移动（${TOOL_SHORTCUTS.select.toUpperCase()}）`}
-          >
-            <CursorIcon />
-            选择
-          </button>
-          <button
-            type="button"
-            className={tool === 'pan' ? 'active' : undefined}
-            aria-pressed={tool === 'pan'}
-            onClick={() => pickTool('pan')}
-            title={`平移画布（${TOOL_SHORTCUTS.pan.toUpperCase()}）`}
-          >
-            <HandIcon />
-            平移
-          </button>
-          <button
-            type="button"
-            className={tool === 'connect' ? 'active' : undefined}
-            aria-pressed={tool === 'connect'}
-            onClick={() => pickTool('connect')}
-            title={`连线：先点起点，再点终点（${TOOL_SHORTCUTS.connect.toUpperCase()}）`}
-          >
-            <ConnectIcon />
-            连线
-          </button>
-        </div>
-
-        <span className="toolbar-divider" />
-
-        {/* 放置模式这五个是一组：选中之后去画布上点一下，东西落在你点的地方。 */}
-        <div className="tool-set" role="group" aria-label="新建元素">
-          {CREATE_TOOLS.map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              className={tool === mode ? 'active' : undefined}
-              aria-pressed={tool === mode}
-              onClick={() => pickTool(mode)}
-              title={`${TOOL_LABELS[mode]}：在画布上点一下放置（${TOOL_SHORTCUTS[mode].toUpperCase()}）`}
-            >
-              {TOOL_ICONS[mode]}
-              {TOOL_LABELS[mode]}
-            </button>
-          ))}
-        </div>
-
-        {/* 这一条撑开的空白就是工具栏的分区线：左边「手里拿什么」，
-            右边「看的角度」和「对整体做的事」。不加的话十几颗按钮连成
-            一片，找缩放要横着扫一遍。 */}
-        <span className="toolbar-spacer" />
-
-        <div className="tool-set" role="group" aria-label="缩放">
-          <button type="button" onClick={() => zoomBy(1 / ZOOM_STEP)} title="缩小">
-            −
-          </button>
-          <button type="button" onClick={resetZoom} title="回到 100%">
-            {Math.round(doc.viewport.zoom * 100)}%
-          </button>
-          <button type="button" onClick={() => zoomBy(ZOOM_STEP)} title="放大">
-            +
-          </button>
-        </div>
-
-        <span className="toolbar-divider" />
-
-        <div className="tool-set" role="group" aria-label="编辑">
-          <button
-            type="button"
-            onClick={() => store.undo()}
-            disabled={store.getHistory().length === 0}
-            title="撤销最近一次改动"
-          >
-            <UndoIcon />
-            撤销
-          </button>
-          <button
-            type="button"
-            onClick={() => store.redo()}
-            disabled={store.getRedoHistory().length === 0}
-            title="把刚撤销的那一步放回去（Ctrl+Shift+Z）"
-          >
-            <RedoIcon />
-            重做
-          </button>
-          
-          <button
-            type="button"
-            onClick={tidyAndBeautify}
-            disabled={doc.elements.length === 0}
-            title="一键排版并美化：确定性对齐 + 共干圆角折线 + 分层配色（可 Ctrl+Z 撤销）"
-          >
-            整理美化
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              deleteSelected();
-            }}
-            disabled={selection.length === 0}
-            title="删掉当前选中的元素"
-          >
-            <TrashIcon />
-            删除选中
-          </button>
-        </div>
-
-        <span className="toolbar-divider" />
-
-        <div className="tool-set" role="group" aria-label="文件">
+            {findQuery.trim() !== '' && (
+              <span className="search-count">
+                {findHits.length === 0 ? '没有' : `${findHits.length} 个`}
+              </span>
+            )}
+          </div>
           <div className="file-menu-wrap">
-            <button type="button" onClick={toggleFileMenu} title="导出成图片或者数据文件，可以只导选中的">
+            <button
+              type="button"
+              className="header-action-btn"
+              onClick={toggleFileMenu}
+              title="导出成图片或数据文件，可只导选中部分"
+            >
               <DownloadIcon />
               导出
             </button>
@@ -1345,55 +1566,95 @@ export function App({
               </div>
             )}
           </div>
-        </div>
-
-        <div className="search-field">
-          <input
-            ref={findInput}
-            type="search"
-            value={findQuery}
-            placeholder="搜索元素（Ctrl+F）"
-            aria-label="搜索画布上的元素"
-            onChange={(event) => setFindQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                submitFind();
-              }
-              if (event.key === 'Escape') {
-                setFindQuery('');
-                // 清空之后把焦点还回画布 —— 否则按完 Esc 再按 r 是往搜索框里打字，
-                // 用户以为「快捷键失灵了」。
-                event.currentTarget.blur();
-              }
-            }}
-          />
-          {findQuery.trim() !== '' && (
-            <span className="search-count">
-              {findHits.length === 0 ? '没有' : `${findHits.length} 个`}
-            </span>
+          <span className="save-badge" data-saved={saved}>
+            {saved ? '已保存到本地' : restoredFrom === 'stored' ? '本地已恢复' : '示例画布'}
+          </span>
+          <span className="header-stat">
+            {doc.elements.length} 元素 · 选 {selection.length}
+          </span>
+          <span
+            className={`sync-badge${remoteRoom === null ? '' : ` is-remote is-${remoteStatus}`}`}
+            title={
+              remoteRoom === null
+                ? '在同一个浏览器里再开一个窗口，两边会实时同步。要跨机器同步，地址栏加 ?room=名字 并先跑 npm run sync。'
+                : `跨机器同步 · 房间「${remoteRoom}」· ${remoteStatus === 'online' ? '已连上中继' : remoteStatus === 'offline' ? '中继没连上（画布照常能用）' : '正在连…'}`
+            }
+          >
+            {remoteRoom === null ? '实时同步' : `房间 ${remoteRoom}`}
+          </span>
+          {editingActor ? (
+            <input
+              className="actor-input"
+              autoFocus
+              defaultValue={actorName}
+              maxLength={12}
+              aria-label="你的名字"
+              onBlur={(event) => commitActorName(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur();
+                if (event.key === 'Escape') setEditingActor(false);
+              }}
+            />
+          ) : (
+            <button
+              className="actor-button"
+              type="button"
+              onClick={() => setEditingActor(true)}
+              title="点一下改名字。多人同时编辑时，操作日志里靠它区分是谁改的。"
+            >
+              {actorName}
+            </button>
           )}
+          <button
+            className="reset-button"
+            type="button"
+            data-confirm={confirmReset || undefined}
+            onClick={resetCanvas}
+            onBlur={() => setConfirmReset(false)}
+            title={confirmReset ? '再点一下就会清空本地保存' : '清掉本地保存，重新加载示例画布'}
+          >
+            <RefreshIcon />
+            {confirmReset ? '确定重置？' : '重置画布'}
+          </button>
         </div>
-      </div>
+      </header>
 
-      <div className="tool-hint">{describeToolMode(tool, connectFrom !== null)}</div>
-      {fileNote !== null && <div className="file-note" role="status">{fileNote}</div>}
-
-      <main className="app-body">
+      <main ref={appBodyRef} className={`app-body${resizingPane !== null ? ' is-resizing-pane' : ''}`}>
         <ProjectPanel
           backend={backend}
           projects={projects}
           currentId={currentProjectId}
           open={projectsOpen}
+          width={projectWidth}
+          resizing={resizingPane === 'project'}
           onToggle={() => setProjectsOpen((open) => !open)}
           onSelect={(id) => void switchProject(id)}
           onCreate={() => void createProject()}
           onRename={renameProject}
           onDelete={(id) => void deleteProject(id)}
         />
+        {projectsOpen && (
+          <div
+            className={`panel-resizer is-left${resizingPane === 'project' ? ' is-active' : ''}`}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整项目栏宽度"
+            title="拖动调整项目栏宽度 · 双击恢复默认"
+            onPointerDown={(event) => beginPanelResize(event, 'project')}
+            onPointerMove={movePanelResize}
+            onPointerUp={endPanelResize}
+            onPointerCancel={endPanelResize}
+            onDoubleClick={() => resetPanelWidth('project')}
+          />
+        )}
         <div className="canvas-shell" ref={shellRef}>
-          {/* 体检提示：不经过模型自己弹。没有问题时这一块整个不存在 ——
-              画布上永远挂着一条「一切正常」，比不提示更烦。 */}
+          {fileNote !== null && (
+            <div className="canvas-toast" role="status">
+              {fileNote}
+            </div>
+          )}
+
+          {/* 体检提示：悬浮在画布右上角，不占文档流。 */}
           {healthNotice !== null && (
             <div className={`cv-health is-${healthNotice.tone}`} role="status">
               <span className="cv-health-dot" aria-hidden="true" />
@@ -1423,6 +1684,473 @@ export function App({
               </div>
             </div>
           )}
+
+          {/* 选中项悬浮属性栏：可自由拖动，双击握把回到画布顶部中央。 */}
+          {selectedElements.length > 0 && (
+            <div
+              ref={styleDockRef}
+              className={`canvas-style-dock${draggingDock === 'style' ? ' is-dragging' : ''}`}
+              style={{ transform: `translate(calc(-50% + ${styleDockOffset.x}px), ${styleDockOffset.y}px)` }}
+              role="toolbar"
+              aria-label="选中项样式"
+            >
+              <button
+                type="button"
+                className="dock-drag-handle"
+                aria-label="拖动属性栏"
+                title="按住拖动属性栏 · 双击回到居中"
+                onPointerDown={(event) => beginDockDrag(event, 'style')}
+                onPointerMove={moveDockDrag}
+                onPointerUp={endDockDrag}
+                onPointerCancel={endDockDrag}
+                onDoubleClick={() => resetDockOffset('style')}
+              >
+                <span />
+                <span />
+                <span />
+                <span />
+                <span />
+                <span />
+              </button>
+              {/* 图形形状一键互换 */}
+              {shapeTargets.length > 0 && (
+                <div className="dock-popover-anchor">
+                  <button
+                    type="button"
+                    className={`dock-prop-btn${activePopover === 'shape' ? ' is-open' : ''}`}
+                    title="切换图形形状（保留文字、颜色与连线）"
+                    onClick={() => togglePopover('shape')}
+                  >
+                    {TOOL_ICONS[shapeTargets[0]!.shape]}
+                    <span className="dock-caret">▾</span>
+                  </button>
+                  {activePopover === 'shape' && (
+                    <div className="dock-popover dock-popover-down dock-shape-popover" role="menu">
+                      <div className="dock-pop-title">切换形状</div>
+                      <div className="dock-shape-grid">
+                        {PICKER_SHAPES.map((kind) => {
+                          const currentShape = shapeTargets[0]!.shape;
+                          const isCurrent = kind === 'rounded'
+                            ? currentShape === 'rounded' || currentShape === 'rect'
+                            : currentShape === kind;
+                          return (
+                            <button
+                              key={kind}
+                              type="button"
+                              className={`dock-shape-item${isCurrent ? ' is-active' : ''}`}
+                              onClick={() => applyShapeKind(kind)}
+                            >
+                              {TOOL_ICONS[kind]}
+                              <span>{shapeDisplayLabel(kind)}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 填充底色（16 色现代色盘 + 原生自定义取色器） */}
+              {paintTargets.length > 0 && (
+                <div className="dock-popover-anchor">
+                  <button
+                    type="button"
+                    className={`dock-prop-btn${activePopover === 'fill' ? ' is-open' : ''}`}
+                    title="填充底色（16 色 + 自定义取色）"
+                    onClick={() => togglePopover('fill')}
+                  >
+                    <span
+                      className="dock-swatch-dot"
+                      style={
+                        firstPaint?.fill === undefined || firstPaint.fill === 'transparent'
+                          ? { background: 'repeating-linear-gradient(45deg, #cbd5e1 0 3px, #fff 3px 6px)' }
+                          : { background: firstPaint.fill }
+                      }
+                    />
+                    <span className="dock-prop-label">填充</span>
+                    <span className="dock-caret">▾</span>
+                  </button>
+                  {activePopover === 'fill' && (
+                    <div className="dock-popover dock-popover-down dock-color-popover" role="menu">
+                      <div className="dock-pop-title">填充底色</div>
+                      <div className="dock-swatch-grid">
+                        {FILL_SWATCHES.map((swatch) => {
+                          const isCurrent =
+                            swatch.value === null
+                              ? firstPaint?.fill === 'transparent'
+                              : firstPaint?.fill?.toLowerCase() === swatch.value.toLowerCase();
+                          return (
+                            <button
+                              key={swatch.label}
+                              type="button"
+                              className={`dock-swatch-cell${isCurrent ? ' is-active' : ''}`}
+                              style={
+                                swatch.value === null
+                                  ? { background: 'repeating-linear-gradient(45deg, #cbd5e1 0 3px, #fff 3px 6px)' }
+                                  : { background: swatch.value }
+                              }
+                              aria-label={`底色 ${swatch.label}`}
+                              title={swatch.label}
+                              onClick={() => applyFillColor(swatch.value)}
+                            />
+                          );
+                        })}
+                      </div>
+                      <label className="dock-custom-color">
+                        <span>自定义颜色</span>
+                        <span className="dock-custom-picker">
+                          <input
+                            type="color"
+                            value={fillColorValue}
+                            onChange={(event) => applyFillColor(event.target.value)}
+                          />
+                          <code>{firstPaint?.fill === 'transparent' ? '透明' : fillColorValue}</code>
+                        </span>
+                      </label>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 边框 / 线条样式（12 色 + 自定义取色 + 实/虚/点线 + 粗细 + 圆角 + 透明度） */}
+              {strokeTargets.length > 0 && (
+                <div className="dock-popover-anchor">
+                  <button
+                    type="button"
+                    className={`dock-prop-btn${activePopover === 'stroke' ? ' is-open' : ''}`}
+                    title={connectorTargets.length > 0 ? '线条颜色、线型与粗细' : '边框颜色、线型、圆角与透明度'}
+                    onClick={() => togglePopover('stroke')}
+                  >
+                    <span
+                      className="dock-stroke-ring"
+                      style={{
+                        borderColor:
+                          currentStrokeColor === 'transparent' ? '#cbd5e1' : currentStrokeColor,
+                        borderStyle: currentStrokeStyle,
+                      }}
+                    />
+                    <span className="dock-prop-label">{connectorTargets.length > 0 ? '线条' : '边框'}</span>
+                    <span className="dock-caret">▾</span>
+                  </button>
+                  {activePopover === 'stroke' && (
+                    <div className="dock-popover dock-popover-down dock-stroke-popover" role="menu">
+                      <div className="dock-pop-title">{connectorTargets.length > 0 ? '线条颜色' : '边框颜色'}</div>
+                      <div className="dock-swatch-grid is-6col">
+                        {STROKE_SWATCHES.map((swatch) => {
+                          const isCurrent = currentStrokeColor.toLowerCase() === swatch.value.toLowerCase();
+                          return (
+                            <button
+                              key={swatch.label}
+                              type="button"
+                              className={`dock-swatch-cell${isCurrent ? ' is-active' : ''}`}
+                              style={
+                                swatch.value === 'transparent'
+                                  ? { background: 'repeating-linear-gradient(45deg, #cbd5e1 0 3px, #fff 3px 6px)' }
+                                  : { background: swatch.value }
+                              }
+                              aria-label={`边框色 ${swatch.label}`}
+                              title={swatch.label}
+                              onClick={() =>
+                                applyStrokeOrBoxStyle(
+                                  swatch.value === 'transparent'
+                                    ? { stroke: 'transparent', strokeWidth: 0 }
+                                    : {
+                                        stroke: swatch.value,
+                                        ...(currentStrokeWidth <= 0 ? { strokeWidth: 1.5 } : {}),
+                                      },
+                                )
+                              }
+                            />
+                          );
+                        })}
+                      </div>
+                      <label className="dock-custom-color">
+                        <span>自定义色</span>
+                        <span className="dock-custom-picker">
+                          <input
+                            type="color"
+                            value={strokeColorValue}
+                            onChange={(event) =>
+                              applyStrokeOrBoxStyle({
+                                stroke: event.target.value,
+                                ...(currentStrokeWidth <= 0 ? { strokeWidth: 1.5 } : {}),
+                              })
+                            }
+                          />
+                          <code>{currentStrokeColor === 'transparent' ? '无' : strokeColorValue}</code>
+                        </span>
+                      </label>
+
+                      <div className="dock-pop-section">
+                        <div className="dock-pop-title">线型与粗细</div>
+                        <div className="dock-seg-row">
+                          {STROKE_STYLES.map((item) => (
+                            <button
+                              key={item.value}
+                              type="button"
+                              className={`dock-seg-btn${currentStrokeStyle === item.value ? ' is-active' : ''}`}
+                              onClick={() => applyStrokeOrBoxStyle({ strokeStyle: item.value })}
+                            >
+                              {item.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="dock-seg-row">
+                          {BORDER_WIDTH_OPTIONS.map((w) => (
+                            <button
+                              key={w}
+                              type="button"
+                              className={`dock-seg-btn${Math.abs(currentStrokeWidth - w) < 0.15 ? ' is-active' : ''}`}
+                              onClick={() => applyStrokeOrBoxStyle({ strokeWidth: w })}
+                            >
+                              {w}px
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {radiusTargets.length > 0 && (
+                        <div className="dock-pop-section">
+                          <div className="dock-pop-title">圆角</div>
+                          <div className="dock-seg-row">
+                            {CORNER_RADII.map((item) => (
+                              <button
+                                key={item.value}
+                                type="button"
+                                className={`dock-seg-btn${Math.round(currentCornerRadius) === item.value ? ' is-active' : ''}`}
+                                onClick={() => applyStrokeOrBoxStyle({ cornerRadius: item.value }, radiusTargets)}
+                              >
+                                {item.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {paintTargets.length > 0 && (
+                        <div className="dock-pop-section">
+                          <div className="dock-pop-title">不透明度</div>
+                          <div className="dock-seg-row">
+                            {OPACITY_PRESETS.map((item) => (
+                              <button
+                                key={item.value}
+                                type="button"
+                                className={`dock-seg-btn${Math.abs(currentOpacity - item.value) < 0.05 ? ' is-active' : ''}`}
+                                onClick={() => applyStrokeOrBoxStyle({ opacity: item.value }, paintTargets)}
+                              >
+                                {item.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 文字排版与颜色 */}
+              {(textTargets.length > 0 || connectorTargets.length > 0) && (
+                <>
+                  <span className="dock-sep" />
+                  <div className="dock-stepper" aria-label="字号">
+                    <button
+                      type="button"
+                      title="减小字号"
+                      aria-label="字小一点"
+                      onClick={() => applyTextStyle({ fontSize: stepFontSize(currentFontSize, -1) })}
+                    >
+                      −
+                    </button>
+                    <span className="dock-step-val" title="当前字号（px）">
+                      {currentFontSize}
+                    </span>
+                    <button
+                      type="button"
+                      title="增大字号"
+                      aria-label="字大一点"
+                      onClick={() => applyTextStyle({ fontSize: stepFontSize(currentFontSize, 1) })}
+                    >
+                      +
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {textTargets.length > 0 && (
+                <>
+                  <div className="dock-popover-anchor">
+                    <button
+                      type="button"
+                      className={`dock-prop-btn dock-text-color-btn${activePopover === 'textColor' ? ' is-open' : ''}`}
+                      title="文字颜色（10 色 + 自定义取色）"
+                      onClick={() => togglePopover('textColor')}
+                    >
+                      <span className="dock-letter-a">
+                        A
+                        <i style={{ background: textStyle.color }} />
+                      </span>
+                      <span className="dock-caret">▾</span>
+                    </button>
+                    {activePopover === 'textColor' && (
+                      <div className="dock-popover dock-popover-down dock-color-popover" role="menu">
+                        <div className="dock-pop-title">文字颜色</div>
+                        <div className="dock-swatch-grid is-5col">
+                          {TEXT_COLORS.map((color) => (
+                            <button
+                              key={color}
+                              type="button"
+                              className={`dock-swatch-cell${color.toLowerCase() === textStyle.color.toLowerCase() ? ' is-active' : ''}`}
+                              style={{ background: color }}
+                              aria-label={`文字颜色 ${color}`}
+                              title={color}
+                              onClick={() => applyTextStyle({ color })}
+                            />
+                          ))}
+                        </div>
+                        <label className="dock-custom-color">
+                          <span>自定义字色</span>
+                          <span className="dock-custom-picker">
+                            <input
+                              type="color"
+                              value={textColorValue}
+                              onChange={(event) => applyTextStyle({ color: event.target.value })}
+                            />
+                            <code>{textColorValue}</code>
+                          </span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`dock-icon-btn dock-bold-btn${textStyle.fontWeight === 'bold' ? ' is-active' : ''}`}
+                    aria-pressed={textStyle.fontWeight === 'bold'}
+                    title="加粗"
+                    onClick={() =>
+                      applyTextStyle({ fontWeight: textStyle.fontWeight === 'bold' ? 'normal' : 'bold' })
+                    }
+                  >
+                    B
+                  </button>
+
+                  <div className="dock-align-group" role="group" aria-label="对齐方式">
+                    {ALIGN_BUTTONS.map((item) => (
+                      <button
+                        key={item.value}
+                        type="button"
+                        className={`dock-icon-btn${textStyle.textAlign === item.value ? ' is-active' : ''}`}
+                        aria-pressed={textStyle.textAlign === item.value}
+                        title={item.label}
+                        onClick={() => applyTextStyle({ textAlign: item.value })}
+                      >
+                        {item.value === 'left' ? '⯇' : item.value === 'center' ? '≡' : '⯈'}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {/* 风格预设下拉 */}
+              {usablePresets.length > 0 && (
+                <div className="dock-popover-anchor">
+                  <button
+                    type="button"
+                    className={`dock-prop-btn${activePopover === 'preset' ? ' is-open' : ''}`}
+                    title="一键套用预设样式"
+                    onClick={() => togglePopover('preset')}
+                  >
+                    <span className="dock-prop-label">预设</span>
+                    <span className="dock-caret">▾</span>
+                  </button>
+                  {activePopover === 'preset' && (
+                    <div className="dock-popover dock-popover-down dock-preset-popover" role="menu">
+                      <div className="dock-pop-title">快捷样式预设</div>
+                      <div className="dock-preset-list">
+                        {usablePresets.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            className="dock-preset-item"
+                            title={preset.hint}
+                            onClick={() => applyPreset(preset)}
+                          >
+                            <strong>{preset.label}</strong>
+                            <span>{preset.hint.split('——')[0]?.trim()}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 连线专属走线与箭头 */}
+              {connectorTargets.length > 0 && (
+                <>
+                  <span className="dock-sep" />
+                  <button
+                    type="button"
+                    className="dock-prop-btn"
+                    title="在柔和曲线、圆角折线、直线之间切换"
+                    onClick={toggleConnectorRouting}
+                  >
+                    {connectorRouting === 'curve'
+                      ? '〰 曲线'
+                      : connectorRouting === 'elbow'
+                        ? '⤴ 折线'
+                        : '╱ 直线'}
+                  </button>
+                  <button
+                    type="button"
+                    className="dock-prop-btn"
+                    title={`${describeArrowMode(arrowMode)}（点一下切换）`}
+                    onClick={cycleArrow}
+                  >
+                    {arrowMode === 'none' ? '— 无箭头' : arrowMode === 'both' ? '↔ 双箭头' : '→ 单箭头'}
+                  </button>
+                </>
+              )}
+
+              {/* 快捷操作：复制 / 置顶 / 置底 / 删除 */}
+              <span className="dock-sep" />
+              <button
+                type="button"
+                className="dock-icon-btn"
+                title="复制（Ctrl+D）"
+                onClick={duplicateSelected}
+              >
+                ❐
+              </button>
+              <button
+                type="button"
+                className="dock-icon-btn"
+                title="置于顶层"
+                onClick={() => reorderSelected('front')}
+              >
+                ⤒
+              </button>
+              <button
+                type="button"
+                className="dock-icon-btn"
+                title="置于底层"
+                onClick={() => reorderSelected('back')}
+              >
+                ⤓
+              </button>
+              <button
+                type="button"
+                className="dock-icon-btn is-danger"
+                title="删除选中（Delete）"
+                onClick={deleteSelected}
+              >
+                <TrashIcon />
+              </button>
+            </div>
+          )}
+
           <CanvasView
             foundIds={foundSet}
             store={store}
@@ -1437,150 +2165,210 @@ export function App({
             editTarget={editTarget}
             onEditStarted={() => setEditTarget(null)}
           />
-          {/* 选中项样式条：贴在画布左下角，文本/图形/便签和连线标签共用字号/颜色，
-              连线额外提供箭头与线宽切换。 */}
-          {(textTargets.length > 0 || connectorTargets.length > 0) && (
-            <div className="text-style-bar" role="toolbar" aria-label="选中项样式">
-              <span className="tsb-label">
-                {textTargets.length > 0 ? '文字' : '连线'}
-              </span>
-              <button
-                type="button"
-                className="tsb-step"
-                title="字小一点"
-                aria-label="字小一点"
-                onClick={() => applyTextStyle({ fontSize: stepFontSize(currentFontSize, -1) })}
-              >
-                −
-              </button>
-              <span className="tsb-size" title="当前字号（px）">
-                {currentFontSize}
-              </span>
-              <button
-                type="button"
-                className="tsb-step"
-                title="字大一点"
-                aria-label="字大一点"
-                onClick={() => applyTextStyle({ fontSize: stepFontSize(currentFontSize, 1) })}
-              >
-                +
-              </button>
-              <span className="tsb-sep" />
-              {usablePresets.map((preset) => (
+
+          {/* 画布悬浮主绘图坞：支持按住左侧握把自由拖动、双击回到默认居中位置 */}
+          <div
+            ref={mainDockRef}
+            className={`canvas-dock${draggingDock === 'main' ? ' is-dragging' : ''}`}
+            style={{ transform: `translate(calc(-50% + ${dockOffset.x}px), ${dockOffset.y}px)` }}
+            role="toolbar"
+            aria-label="画布工具栏"
+          >
+            {/* 非默认模式时，轻提示贴着主绘图坞上方一起移动，Esc 立即回到选择模式 */}
+            {(tool !== 'select' || connectFrom !== null) && (
+              <div className="canvas-mode-pill" role="status">
+                <span>{describeToolMode(tool, connectFrom !== null)}</span>
                 <button
-                  key={preset.id}
                   type="button"
-                  className="tsb-preset"
-                  title={preset.hint}
-                  onClick={() => applyPreset(preset)}
+                  onClick={() => {
+                    setConnectFrom(null);
+                    pickTool(DEFAULT_TOOL_MODE);
+                  }}
                 >
-                  {preset.label}
+                  退出
                 </button>
-              ))}
-              {textTargets.length > 0 && (
-                <>
-                  <span className="tsb-sep" />
-                  {ALIGN_BUTTONS.map((item) => (
-                    <button
-                      key={item.value}
-                      type="button"
-                      className={`tsb-align${textStyle.textAlign === item.value ? ' is-active' : ''}`}
-                      aria-pressed={textStyle.textAlign === item.value}
-                      title={item.label}
-                      onClick={() => applyTextStyle({ textAlign: item.value })}
-                    >
-                      {item.value === 'left' ? '⯇' : item.value === 'center' ? '≡' : '⯈'}
-                    </button>
-                  ))}
-                </>
-              )}
-              {paintTargets.length > 0 && (
-                <>
-                  <span className="tsb-sep" />
-                  {FILL_SWATCHES.map((swatch) => (
-                    <button
-                      key={swatch.label}
-                      type="button"
-                      className={`tsb-fill${(firstPaint?.fill ?? null) === swatch.value ? ' is-active' : ''}`}
-                      style={
-                        swatch.value === null
-                          ? { background: 'repeating-linear-gradient(45deg, #e2e8f0 0 3px, #fff 3px 6px)' }
-                          : { background: swatch.value }
-                      }
-                      aria-label={`底色 ${swatch.label}`}
-                      title={`底色 ${swatch.label}`}
-                      onClick={() =>
-                        applyTextStyle({ fill: swatch.value === null ? 'transparent' : swatch.value })
-                      }
-                    />
-                  ))}
-                </>
-              )}
-              {/* 颜色和加粗只对文字元素有意义：连线没有文字，按钮点了不会有任何反应。
-                  之前这两个按钮对连线也渲染出来，于是「点了没反应」，比不显示更难查。 */}
-              {textTargets.length > 0 && (
-                <>
-                  <span className="tsb-sep" />
-                  {TEXT_COLORS.map((color) => (
-                    <button
-                      key={color}
-                      type="button"
-                      className={`tsb-color${color === textStyle.color ? ' is-active' : ''}`}
-                      style={{ background: color }}
-                      aria-label={`文字颜色 ${color}`}
-                      title={`文字颜色 ${color}`}
-                      onClick={() => applyTextStyle({ color })}
-                    />
-                  ))}
-                  <span className="tsb-sep" />
-                  <button
-                    type="button"
-                    className={`tsb-bold${textStyle.fontWeight === 'bold' ? ' is-active' : ''}`}
-                    aria-pressed={textStyle.fontWeight === 'bold'}
-                    title="加粗"
-                    onClick={() =>
-                      applyTextStyle({ fontWeight: textStyle.fontWeight === 'bold' ? 'normal' : 'bold' })
-                    }
-                  >
-                    B
-                  </button>
-                </>
-              )}
-              {connectorTargets.length > 0 && (
-                <>
-                  <span className="tsb-sep" />
-                  <button
-                    type="button"
-                    className="tsb-arrow"
-                    title="在柔和曲线、圆角折线、直线之间切换"
-                    onClick={toggleConnectorRouting}
-                  >
-                    {connectorRouting === 'curve'
-                      ? '〰 柔和曲线'
-                      : connectorRouting === 'elbow'
-                        ? '⤴ 圆角折线'
-                        : '╱ 直线'}
-                  </button>
-                  <button
-                    type="button"
-                    className="tsb-arrow"
-                    title={`${describeArrowMode(arrowMode)}（点一下换一种）`}
-                    onClick={cycleArrow}
-                  >
-                    {arrowMode === 'none' ? '— 无箭头' : arrowMode === 'both' ? '↔ 双箭头' : '→ 单箭头'}
-                  </button>
-                  <button
-                    type="button"
-                    className="tsb-arrow"
-                    title={`线宽 ${connectorWidth}px（点一下换一档）`}
-                    onClick={cycleStrokeWidth}
-                  >
-                    {connectorWidth}px
-                  </button>
-                </>
-              )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="dock-drag-handle"
+              aria-label="拖动工具栏"
+              title="按住拖动工具栏 · 双击回到居中"
+              onPointerDown={(event) => beginDockDrag(event, 'main')}
+              onPointerMove={moveDockDrag}
+              onPointerUp={endDockDrag}
+              onPointerCancel={endDockDrag}
+              onDoubleClick={() => resetDockOffset('main')}
+            >
+              <span />
+              <span />
+              <span />
+              <span />
+              <span />
+              <span />
+            </button>
+
+            <div className="dock-group" role="group" aria-label="鼠标模式">
+              <button
+                type="button"
+                className={`dock-btn${tool === 'select' ? ' is-active' : ''}`}
+                aria-pressed={tool === 'select'}
+                onClick={() => pickTool('select')}
+                title={`选择与框选（${TOOL_SHORTCUTS.select.toUpperCase()}）`}
+              >
+                <CursorIcon />
+                <span>选择</span>
+              </button>
+              <button
+                type="button"
+                className={`dock-btn${tool === 'pan' ? ' is-active' : ''}`}
+                aria-pressed={tool === 'pan'}
+                onClick={() => pickTool('pan')}
+                title={`抓手平移画布（${TOOL_SHORTCUTS.pan.toUpperCase()}）`}
+              >
+                <HandIcon />
+                <span>平移</span>
+              </button>
+              <button
+                type="button"
+                className={`dock-btn${tool === 'connect' ? ' is-active' : ''}`}
+                aria-pressed={tool === 'connect'}
+                onClick={() => pickTool('connect')}
+                title={`连线：先点起点再点终点（${TOOL_SHORTCUTS.connect.toUpperCase()}）`}
+              >
+                <ConnectIcon />
+                <span>连线</span>
+              </button>
             </div>
-          )}
+
+            <span className="dock-sep" />
+
+            <div className="dock-group" role="group" aria-label="新建元素">
+              <button
+                type="button"
+                className={`dock-btn${tool === 'text' ? ' is-active' : ''}`}
+                aria-pressed={tool === 'text'}
+                onClick={() => pickTool('text')}
+                title={`文本（${TOOL_SHORTCUTS.text.toUpperCase()}）`}
+              >
+                {TOOL_ICONS.text}
+                <span>文本</span>
+              </button>
+              <button
+                type="button"
+                className={`dock-btn${tool === 'note' ? ' is-active' : ''}`}
+                aria-pressed={tool === 'note'}
+                onClick={() => pickTool('note')}
+                title={`便签（${TOOL_SHORTCUTS.note.toUpperCase()}）`}
+              >
+                {TOOL_ICONS.note}
+                <span>便签</span>
+              </button>
+              <button
+                type="button"
+                className={`dock-btn${tool === 'rounded' || tool === 'rect' ? ' is-active' : ''}`}
+                aria-pressed={tool === 'rounded' || tool === 'rect'}
+                onClick={() => pickTool('rounded')}
+                title="矩形（可在属性栏随时切换直角 / 圆角，快捷键 R / U）"
+              >
+                {TOOL_ICONS.rounded}
+                <span>矩形</span>
+              </button>
+
+              {/* 更多图形弹出网格（去重合并后 6 种几何图形） */}
+              <div className="dock-popover-anchor">
+                <button
+                  type="button"
+                  className={`dock-btn${activeExtraShape !== null || activePopover === 'dockShapes' ? ' is-active' : ''}`}
+                  aria-expanded={activePopover === 'dockShapes'}
+                  onClick={() => togglePopover('dockShapes')}
+                  title="更多图形：椭圆、菱形、三角形、六边形、圆柱"
+                >
+                  {activeExtraShape !== null ? TOOL_ICONS[activeExtraShape] : <DiamondIcon />}
+                  <span>{activeExtraShape !== null ? TOOL_LABELS[activeExtraShape] : '图形'}</span>
+                  <span className="dock-caret">▴</span>
+                </button>
+                {activePopover === 'dockShapes' && (
+                  <div className="dock-popover dock-popover-up dock-shape-popover" role="menu">
+                    <div className="dock-pop-title">选择要放置的图形</div>
+                    <div className="dock-shape-grid">
+                      {PICKER_SHAPES.map((kind) => {
+                        const isCurrent = kind === 'rounded' ? tool === 'rounded' || tool === 'rect' : tool === kind;
+                        return (
+                          <button
+                            key={kind}
+                            type="button"
+                            className={`dock-shape-item${isCurrent ? ' is-active' : ''}`}
+                            onClick={() => {
+                              pickTool(kind);
+                              setActivePopover(null);
+                            }}
+                          >
+                            {TOOL_ICONS[kind]}
+                            <span>{shapeDisplayLabel(kind)}</span>
+                            <kbd>{(kind === 'rounded' ? TOOL_SHORTCUTS.rect : TOOL_SHORTCUTS[kind]).toUpperCase()}</kbd>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <span className="dock-sep" />
+
+            <div className="dock-group" role="group" aria-label="快捷操作">
+              <button
+                type="button"
+                className="dock-btn dock-btn-icon"
+                onClick={() => store.undo()}
+                disabled={store.getHistory().length === 0}
+                title="撤销（Ctrl+Z）"
+                aria-label="撤销"
+              >
+                <UndoIcon />
+              </button>
+              <button
+                type="button"
+                className="dock-btn dock-btn-icon"
+                onClick={() => store.redo()}
+                disabled={store.getRedoHistory().length === 0}
+                title="重做（Ctrl+Shift+Z）"
+                aria-label="重做"
+              >
+                <RedoIcon />
+              </button>
+              <button
+                type="button"
+                className="dock-btn dock-btn-accent"
+                onClick={tidyAndBeautify}
+                disabled={doc.elements.length === 0}
+                title="一键排版美化：确定性对齐 + 丝滑曲线/折线 + 分层配色（可 Ctrl+Z 撤销）"
+              >
+                <span>✦ 整理美化</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 画布右下角 · 缩放与全览悬浮胶囊 */}
+          <div className="canvas-zoom-dock" role="group" aria-label="缩放控制">
+            <button type="button" onClick={() => zoomBy(1 / ZOOM_STEP)} title="缩小">
+              −
+            </button>
+            <button type="button" className="zoom-val" onClick={resetZoom} title="重置为 100%">
+              {Math.round(doc.viewport.zoom * 100)}%
+            </button>
+            <button type="button" onClick={() => zoomBy(ZOOM_STEP)} title="放大">
+              +
+            </button>
+            <span className="zoom-sep" />
+            <button type="button" onClick={fitAllToView} title="缩放并居中显示全部内容">
+              全览
+            </button>
+          </div>
+
           {menu !== null && (
             <div
               ref={menuRef}
@@ -1605,14 +2393,33 @@ export function App({
               ))}
             </div>
           )}
+
           <div className="canvas-hint">
-            拖动空白处框选 · 滚轮缩放 · 双击元素改文字 · 拖连线改走向 · 右键更多操作 · Shift 点击多选
+            滚轮缩放 · 双击改字 · 右键菜单 · Shift 多选
           </div>
         </div>
 
         {/* 收起时用 CSS 藏起来而不是卸载；切项目时用 key 隔离会话，
             避免把上一个项目的聊天历史和元素 id 带到新项目里。 */}
-        <aside className={`side-panel${panelOpen ? '' : ' is-hidden'}`} aria-hidden={!panelOpen}>
+        {panelOpen && (
+          <div
+            className={`panel-resizer is-right${resizingPane === 'side' ? ' is-active' : ''}`}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整对话栏宽度"
+            title="拖动调整对话栏宽度 · 双击恢复默认"
+            onPointerDown={(event) => beginPanelResize(event, 'side')}
+            onPointerMove={movePanelResize}
+            onPointerUp={endPanelResize}
+            onPointerCancel={endPanelResize}
+            onDoubleClick={() => resetPanelWidth('side')}
+          />
+        )}
+        <aside
+          className={`side-panel${panelOpen ? '' : ' is-hidden'}`}
+          style={panelOpen ? { width: sideWidth } : undefined}
+          aria-hidden={!panelOpen}
+        >
           <LogPanel store={store} />
 
           <ChatPanel

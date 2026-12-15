@@ -16,13 +16,17 @@ export const DEFAULT_FONT_SIZE = 16;
 /** 界面上的常用字号，第一档是正文。 */
 export const FONT_PRESETS: readonly number[] = [12, 14, 16, 20, 24, 32, 48];
 
-/** 六种颜色就够了：正文黑、警示红、链接蓝、成功绿、便签橙、强调紫。 */
+/** 10 种常用文字颜色：第一档固定正文黑（兼容默认回落），新增纯白适配深色卡片及冷灰/深蓝/深棕。 */
 export const TEXT_COLORS: readonly string[] = [
   '#0b1220',
-  '#dc2626',
+  '#ffffff',
+  '#475569',
+  '#1e3a5f',
   '#2563eb',
+  '#4f46e5',
   '#059669',
   '#d97706',
+  '#dc2626',
   '#7c3aed',
 ];
 
