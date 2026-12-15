@@ -587,14 +587,24 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
       const text = spec.text ?? '';
       if (typeof text !== 'string') fail('VALIDATION_FAILED', 'text 必须是字符串');
 
+      let linkProjectId: string | undefined;
+      if (spec.linkProjectId !== undefined) {
+        if (typeof spec.linkProjectId !== 'string') {
+          fail('VALIDATION_FAILED', 'linkProjectId 必须是字符串');
+        }
+        const trimmed = spec.linkProjectId.trim();
+        if (trimmed !== '') linkProjectId = trimmed;
+      }
+      const linkField = linkProjectId === undefined ? {} : { linkProjectId };
+
       if (type === 'shape') {
         const shape = (spec.shape ?? 'rect') as ShapeElement['shape'];
         if (!KNOWN_SHAPES.has(shape)) fail('VALIDATION_FAILED', `未知 shape：${JSON.stringify(spec.shape)}`);
-        created.push({ id, type: 'shape', z, style, meta, shape, x, y, width, height, rotation, text });
+        created.push({ id, type: 'shape', z, style, meta, shape, x, y, width, height, rotation, text, ...linkField });
       } else if (type === 'text') {
-        created.push({ id, type: 'text', z, style, meta, x, y, width, height, rotation, text });
+        created.push({ id, type: 'text', z, style, meta, x, y, width, height, rotation, text, ...linkField });
       } else {
-        created.push({ id, type: 'note', z, style, meta, x, y, width, height, rotation, text });
+        created.push({ id, type: 'note', z, style, meta, x, y, width, height, rotation, text, ...linkField });
       }
     }
 
@@ -616,7 +626,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     if (before.type === 'connector') {
       const next: ConnectorElement = { ...before, meta };
       // 几何字段对连线毫无意义 —— 显式传了就拒绝，不静默忽略。
-      for (const key of ['x', 'y', 'width', 'height', 'rotation', 'text', 'shape']) {
+      for (const key of ['x', 'y', 'width', 'height', 'rotation', 'text', 'shape', 'linkProjectId']) {
         if (p[key] !== undefined) fail('VALIDATION_FAILED', `连线没有 ${key} 字段`);
       }
       if (p.from !== undefined) next.from = validateEndpointValue(p.from, 'from', before.id);
@@ -649,6 +659,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     let z = before.z;
     let style = before.style;
     let shape: ShapeElement['shape'] | undefined = before.type === 'shape' ? before.shape : undefined;
+    let linkProjectId = before.linkProjectId;
 
     for (const key of ['x', 'y', 'rotation'] as const) {
       const v = p[key];
@@ -678,8 +689,26 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
       }
       shape = p.shape as ShapeElement['shape'];
     }
+    if (p.linkProjectId !== undefined) {
+      if (p.linkProjectId === null) {
+        linkProjectId = undefined;
+      } else if (typeof p.linkProjectId === 'string') {
+        const trimmed = p.linkProjectId.trim();
+        linkProjectId = trimmed === '' ? undefined : trimmed;
+      } else {
+        fail('VALIDATION_FAILED', 'linkProjectId 必须是字符串或 null');
+      }
+    }
 
-    const base = { id: before.id, z, style, meta, ...geom, text };
+    const base = {
+      id: before.id,
+      z,
+      style,
+      meta,
+      ...geom,
+      text,
+      ...(linkProjectId === undefined ? {} : { linkProjectId }),
+    };
     if (before.type === 'shape') return { ...base, type: 'shape', shape: shape ?? 'rect' };
     if (before.type === 'text') return { ...base, type: 'text' };
     return { ...base, type: 'note' };

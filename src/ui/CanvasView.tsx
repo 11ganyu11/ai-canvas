@@ -46,6 +46,7 @@ import { isSubmitEnter } from './enter-key';
 import { canDrag, canResize, doubleClickEdits } from './interaction';
 import { creationFor, specAt, type ToolMode } from './tool-mode';
 import { DEFAULT_CANVAS_BG, type CanvasBackground } from './canvas-prefs';
+import { DrillOutIcon } from './icons';
 import { useCanvasState } from './useCanvasState';
 
 interface CanvasViewProps {
@@ -82,6 +83,10 @@ interface CanvasViewProps {
   foundIds?: ReadonlySet<ElementId>;
   /** 画布背景纹理：点阵（默认）/ 方格 / 纯白。 */
   background?: CanvasBackground;
+  /** 项目 ID → 名称映射，用于给已关联子画布的节点渲染下钻角标与提示。 */
+  projectNameById?: ReadonlyMap<string, string>;
+  /** 点击节点下钻角标时跳转到目标画布。 */
+  onOpenLinkedProject?: (projectId: string, sourceElementId: ElementId) => void;
   onEditStarted?: () => void;
 }
 
@@ -271,6 +276,8 @@ export function CanvasView({
   onEditStarted,
   foundIds,
   background = DEFAULT_CANVAS_BG,
+  projectNameById,
+  onOpenLinkedProject,
 }: CanvasViewProps) {
   const { doc, selection } = useCanvasState(store);
   const viewport = doc.viewport;
@@ -1416,6 +1423,30 @@ export function CanvasView({
               >
                 {el.text}
               </div>
+              {el.linkProjectId !== undefined && el.linkProjectId !== '' && editing !== el.id && (() => {
+                const targetName = projectNameById?.get(el.linkProjectId);
+                const broken = targetName === undefined;
+                return (
+                  <button
+                    type="button"
+                    className={`cv-el-link${broken ? ' is-broken' : ''}`}
+                    aria-label={broken ? '关联的子画布已删除' : `打开子画布「${targetName}」`}
+                    title={
+                      broken
+                        ? '关联的画布已删除（选中后可在顶部属性栏解除或重新关联）'
+                        : `打开子画布「${targetName}」`
+                    }
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onOpenLinkedProject?.(el.linkProjectId!, el.id);
+                    }}
+                  >
+                    <DrillOutIcon width={10} height={10} />
+                  </button>
+                );
+              })()}
             </div>
           );
         })}

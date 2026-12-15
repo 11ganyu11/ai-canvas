@@ -42,6 +42,12 @@ export interface SettingsModalProps {
   embedding: EmbeddingSettings;
   onEmbedding: (next: EmbeddingSettings) => void;
   /* ---- 画布与通用 ---- */
+  currentProjectName: string;
+  /** 当前项目专属背景（undefined 表示跟随全局默认）。 */
+  projectBg?: CanvasBackground;
+  /** 设置当前项目专属背景；传 null 表示恢复跟随全局默认。 */
+  onProjectBg: (next: CanvasBackground | null) => void;
+  /** 全局默认背景（供新建项目与「跟随默认」项目使用）。 */
   canvasBg: CanvasBackground;
   onCanvasBg: (next: CanvasBackground) => void;
   minimapOpen: boolean;
@@ -81,6 +87,9 @@ export function SettingsModal({
   onStepLimit,
   embedding,
   onEmbedding,
+  currentProjectName,
+  projectBg,
+  onProjectBg,
   canvasBg,
   onCanvasBg,
   minimapOpen,
@@ -577,21 +586,54 @@ export function SettingsModal({
                 <div className="settings-card-head">
                   <div>
                     <h3 className="settings-card-title">画布外观</h3>
-                    <p className="settings-card-desc">背景纹理与辅助控件偏好仅保存在本机浏览器。</p>
+                    <p className="settings-card-desc">
+                      可为每张画布单独指定背景底纹，互不影响；未单独设定时自动跟随全局默认。
+                    </p>
                   </div>
                   <span className="settings-pill">即时生效</span>
                 </div>
 
-                <div className="settings-bg-grid" role="group" aria-label="画布背景样式">
+                <div className="settings-row-info">
+                  <span className="settings-row-label">
+                    当前项目「{currentProjectName}」背景
+                  </span>
+                  <span className="settings-hint">
+                    {projectBg === undefined
+                      ? '当前跟随全局默认背景'
+                      : '已为本项目单独指定背景，切换其他项目不受影响'}
+                  </span>
+                </div>
+
+                <div className="settings-bg-grid is-4" role="group" aria-label="当前项目画布背景样式">
+                  {(() => {
+                    const defaultLabel =
+                      CANVAS_BG_OPTIONS.find((item) => item.value === canvasBg)?.label ?? '点阵';
+                    const followActive = projectBg === undefined;
+                    return (
+                      <button
+                        type="button"
+                        className={`settings-bg-card${followActive ? ' is-active' : ''}`}
+                        aria-pressed={followActive}
+                        onClick={() => onProjectBg(null)}
+                      >
+                        <span
+                          className={`settings-bg-preview is-${canvasBg}`}
+                          aria-hidden="true"
+                        />
+                        <span className="settings-bg-name">跟随默认</span>
+                        <span className="settings-bg-hint">当前：{defaultLabel}</span>
+                      </button>
+                    );
+                  })()}
                   {CANVAS_BG_OPTIONS.map((option) => {
-                    const active = canvasBg === option.value;
+                    const active = projectBg === option.value;
                     return (
                       <button
                         key={option.value}
                         type="button"
                         className={`settings-bg-card${active ? ' is-active' : ''}`}
                         aria-pressed={active}
-                        onClick={() => onCanvasBg(option.value)}
+                        onClick={() => onProjectBg(option.value)}
                       >
                         <span className={`settings-bg-preview is-${option.value}`} aria-hidden="true" />
                         <span className="settings-bg-name">{option.label}</span>
@@ -599,6 +641,28 @@ export function SettingsModal({
                       </button>
                     );
                   })}
+                </div>
+
+                <div className="settings-divider" />
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <span className="settings-row-label">全局默认背景</span>
+                    <span className="settings-hint">新建画布及选择「跟随默认」的项目将使用此底纹。</span>
+                  </div>
+                  <div className="settings-segment is-compact" role="group" aria-label="全局默认背景">
+                    {CANVAS_BG_OPTIONS.map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        className={`settings-seg-btn${canvasBg === option.value ? ' is-active' : ''}`}
+                        aria-pressed={canvasBg === option.value}
+                        onClick={() => onCanvasBg(option.value)}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="settings-divider" />

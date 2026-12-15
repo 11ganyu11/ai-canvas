@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildThumbnail, type Thumbnail } from '../canvas/thumbnail';
-import { readProject, type ProjectMeta } from '../canvas/projects';
+import { ancestorIdsOf, filterProjectTree, readProject, type ProjectMeta } from '../canvas/projects';
 import type { DocBackend } from '../canvas/persistence';
 import { createDeferredSelect } from './deferred-select';
-import { EditIcon } from './icons';
+import { EditIcon, PlusIcon, SearchIcon } from './icons';
 
 interface ProjectPanelProps {
   backend: DocBackend;
@@ -25,9 +25,8 @@ interface ProjectPanelProps {
 /**
  * 左侧项目栏。
  *
- * 缩略图**不在 meta 里存**：那是「上一次存的时候长什么样」，切一次项目、
- * 拖两个框就过期了，而用户会以为它坏了。这里直接读每个项目的文档现画一张 ——
- * 一次读几十 KB，比维护一份会过期的缓存便宜得多。
+ * 顶部放置通栏浅灰圆角「＋ 新建画布」按钮；下方列表按主画布与下钻子画布的
+ * 父子目录树展示，保持稳定顺序不跳位。
  */
 export function ProjectPanel({
   backend,
@@ -48,11 +47,12 @@ export function ProjectPanel({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [confirmId, setConfirmId] = useState<string | null>(null);
-  /**
-   * 单击是「切过去」，双击是「改名」。浏览器在双击之前**总会先派两次 click**，
-   * 所以单击得压一小会儿再执行：压住的这段时间里来了第二次，就当成双击。
-   */
-  // 单击选中要让位给双击改名：攒 160ms 再选，双击一到就取消（兼顾响应速度和双击识别）。
+  /** 用户主动折叠了子目录的父项目 ID 集合（默认全部展开）。 */
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
+  /** 左侧项目栏实时搜索词（空串表示展示完整项目树）。 */
+  const [searchQuery, setSearchQuery] = useState('');
+  const searching = searchQuery.trim() !== '';
+
   const selectRef = useRef(onSelect);
   selectRef.current = onSelect;
   const deferred = useMemo(() => createDeferredSelect((id) => selectRef.current(id), 160), []);
@@ -60,7 +60,6 @@ export function ProjectPanel({
   // 同步镜像当前正在编辑的项目 id：按回车提交、按 Esc 取消、或直接点另一个项目的铅笔切过去时，
   // 立刻改写这个 ref，旧输入框紧接着触发的 onBlur 会因为 id 不匹配而被安全忽略，绝不会误覆盖。
   const editingIdRef = useRef<string | null>(null);
-  // 只在面板展开时算缩略图：收起状态下没人看，读十几个文档纯属浪费。
   const visible = open;
 
   // 仅看会影响缩略图的字段（id / updatedAt / elementCount），改名不会触发重新读盘重绘缩略图。
@@ -110,18 +109,36 @@ export function ProjectPanel({
     }
   }, [editingId]);
 
-  // 保持项目列表稳定顺序（新建项目出现在顶部，之后切换/改名/编辑都不跳位重排），
-  // 避免用户点选某个项目后顺序乱跳破坏空间记忆。
-  const ordered = projects;
+  // 若当前激活项目位于被折叠的父项目之下，自动展开它的祖先目录，避免当前项被隐藏。
+  useEffect(() => {
+    const ancestors = ancestorIdsOf(projects, currentId);
+    if (ancestors.length === 0) return;
+    setCollapsedIds((prev) => {
+      if (!ancestors.some((id) => prev.has(id))) return prev;
+      const next = new Set(prev);
+      for (const id of ancestors) next.delete(id);
+      return next;
+    });
+  }, [projects, currentId]);
 
-  // 只取消攒着的那次，**不能 dispose**：StrictMode 在开发环境会把挂载时的 effect
-  // 跑一遍再清理一遍，而 useMemo 造出来的这个实例还会继续用 —— dispose 之后
-  // 每次 `later()` 都直接返回，整个项目栏就点不动了（真机上表现为「切项目没反应」）。
+  function toggleBranch(id: string): void {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  const rows = useMemo(
+    () => filterProjectTree(projects, searchQuery, collapsedIds),
+    [projects, searchQuery, collapsedIds],
+  );
+
   useEffect(() => () => deferred.cancel(), [deferred]);
 
   function beginRename(meta: ProjectMeta): void {
     deferred.cancel();
-    // 如果之前正在编辑另一个项目，先把它的修改落下去再切到新项目。
     if (editingIdRef.current !== null && editingIdRef.current !== meta.id) {
       const prevName = draft.trim();
       if (prevName !== '') onRename(editingIdRef.current, prevName);
@@ -181,26 +198,86 @@ export function ProjectPanel({
     >
       <div className="proj-head">
         <span className="proj-title">项目</span>
-        <button type="button" className="proj-toggle" onClick={onToggle} aria-label={open ? '收起项目栏' : '展开项目栏'}>
+        <button
+          type="button"
+          className="proj-toggle"
+          onClick={onToggle}
+          aria-label={open ? '收起项目栏' : '展开项目栏'}
+          title={open ? '收起项目栏' : '展开项目栏'}
+        >
           {open ? '‹' : '›'}
         </button>
       </div>
 
       {open && (
         <>
+          <div className="proj-create-wrap">
+            <button type="button" className="proj-create-btn" onClick={onCreate}>
+              <PlusIcon width={14} height={14} />
+              <span>新建画布</span>
+            </button>
+            <div className="proj-search-box">
+              <SearchIcon width={13} height={13} className="proj-search-icon" />
+              <input
+                type="text"
+                className="proj-search-input"
+                value={searchQuery}
+                placeholder="搜索项目…"
+                aria-label="搜索画布项目"
+                onChange={(event) => setSearchQuery(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  event.stopPropagation();
+                  if (event.key === 'Escape') {
+                    setSearchQuery('');
+                    event.currentTarget.blur();
+                  }
+                }}
+              />
+              {searching && (
+                <button
+                  type="button"
+                  className="proj-search-clear"
+                  aria-label="清空项目搜索"
+                  title="清空搜索"
+                  onClick={() => setSearchQuery('')}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          </div>
+
           <div className="proj-list">
-            {ordered.map((meta) => {
+            {searching && rows.length === 0 && (
+              <div className="proj-empty-search" role="status">
+                <span>未找到「{searchQuery.trim()}」</span>
+                <button type="button" onClick={() => setSearchQuery('')}>
+                  清空搜索
+                </button>
+              </div>
+            )}
+            {rows.map(({ meta, depth, childCount, matched }) => {
               const active = meta.id === currentId;
               const editing = editingId === meta.id;
               const thumb = thumbs[meta.id];
+              const isChild = depth > 0;
+              const collapsed = collapsedIds.has(meta.id);
+              const indent = Math.min(depth, 3) * 14;
+              const isContextAncestor = searching && matched === false;
+              const metaSummary =
+                childCount > 0 ? `${meta.elementCount} 元素 · ${childCount} 子图` : `${meta.elementCount} 个元素`;
+
               return (
                 <div
                   key={meta.id}
-                  className={`proj-item${active ? ' is-active' : ''}${editing ? ' is-editing' : ''}`}
+                  className={`proj-item${active ? ' is-active' : ''}${editing ? ' is-editing' : ''}${isChild ? ' is-child' : ''}${isContextAncestor ? ' is-search-context' : ''}`}
+                  style={isChild ? { marginLeft: indent } : undefined}
                   data-project={meta.id}
+                  data-depth={depth}
                 >
+                  {isChild && <span className="proj-tree-guide" aria-hidden="true" />}
+
                   {editing ? (
-                    // 编辑态必须脱离 <button>，且保留下方元素数行，原地只替换标题，高度 0 跳动。
                     <div className="proj-main is-editing">
                       {renderThumb(thumb)}
                       <span className="proj-text">
@@ -220,7 +297,6 @@ export function ProjectPanel({
                           }}
                           onKeyDown={(event) => {
                             event.stopPropagation();
-                            // 中文输入法（IME）选词时按回车不提前提交。
                             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                             if (event.key === 'Enter') {
                               event.preventDefault();
@@ -231,7 +307,7 @@ export function ProjectPanel({
                             }
                           }}
                         />
-                        <span className="proj-meta">{meta.elementCount} 个元素</span>
+                        <span className="proj-meta">{metaSummary}</span>
                       </span>
                     </div>
                   ) : (
@@ -242,19 +318,43 @@ export function ProjectPanel({
                         if (!active) deferred.later(meta.id);
                       }}
                       onDoubleClick={() => beginRename(meta)}
-                      title={`${meta.name} · ${meta.elementCount} 个元素（双击可重命名）`}
+                      title={`${meta.name} · ${metaSummary}（双击可重命名）`}
                       aria-current={active ? 'true' : undefined}
                     >
                       {renderThumb(thumb)}
                       <span className="proj-text">
                         <span className="proj-name">{meta.name}</span>
-                        <span className="proj-meta">{meta.elementCount} 个元素</span>
+                        <span className="proj-meta">{metaSummary}</span>
                       </span>
                       {active && (
                         <span className="proj-check" aria-hidden="true">
                           ✓
                         </span>
                       )}
+                    </button>
+                  )}
+
+                  {childCount > 0 && !editing && !searching && (
+                    <button
+                      type="button"
+                      className={`proj-branch-toggle${collapsed ? ' is-collapsed' : ''}`}
+                      aria-label={
+                        collapsed
+                          ? `展开「${meta.name}」的 ${childCount} 个子画布`
+                          : `收起「${meta.name}」的子画布`
+                      }
+                      aria-expanded={!collapsed}
+                      title={collapsed ? `展开 ${childCount} 个子画布` : '收起子画布'}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                      }}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        toggleBranch(meta.id);
+                      }}
+                    >
+                      {collapsed ? '▸' : '▾'}
                     </button>
                   )}
 
@@ -267,14 +367,12 @@ export function ProjectPanel({
                         title="重命名项目"
                         onMouseDown={(event) => {
                           if (event.button !== 0) return;
-                          // 在按下瞬间立刻切入编辑态并同步聚焦，不等 mouseup/click，手感零延迟且不怕手抖。
                           event.preventDefault();
                           event.stopPropagation();
                           beginRename(meta);
                         }}
                         onClick={(event) => {
                           event.stopPropagation();
-                          // 兼容键盘（Tab + Enter/Space）触发；鼠标已在 onMouseDown 处理。
                           if (event.detail === 0) beginRename(meta);
                         }}
                       >
@@ -298,7 +396,14 @@ export function ProjectPanel({
                   {confirmId === meta.id && (
                     <div className="proj-confirm" role="status">
                       <span>删掉这个项目？</span>
-                      <button type="button" className="is-danger" onClick={() => { setConfirmId(null); onDelete(meta.id); }}>
+                      <button
+                        type="button"
+                        className="is-danger"
+                        onClick={() => {
+                          setConfirmId(null);
+                          onDelete(meta.id);
+                        }}
+                      >
                         删除
                       </button>
                       <button type="button" onClick={() => setConfirmId(null)}>
@@ -310,10 +415,6 @@ export function ProjectPanel({
               );
             })}
           </div>
-
-          <button type="button" className="proj-new" onClick={onCreate}>
-            <span aria-hidden="true">＋</span> 新建画布项目
-          </button>
         </>
       )}
     </aside>

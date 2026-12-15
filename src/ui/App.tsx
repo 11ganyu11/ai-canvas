@@ -28,6 +28,7 @@ import {
   renameProjectDocTitle,
   touchInList,
   uniqueProjectName,
+  updateProjectPrefs,
   writeIndex,
   writeProject,
   saveCurrentProjectId,
@@ -54,6 +55,7 @@ import {
   type ConnectorElement,
   type ElementId,
   type ElementStyle,
+  type GeometricElement,
   type ShapeElement,
   type ShapeKind,
 } from '../types/canvas';
@@ -68,6 +70,7 @@ import {
   EllipseIcon,
   HandIcon,
   HexagonIcon,
+  LinkIcon,
   NoteIcon,
   RectIcon,
   RefreshIcon,
@@ -99,6 +102,14 @@ import {
   saveCanvasBackground,
   type CanvasBackground,
 } from './canvas-prefs';
+import {
+  deriveSubCanvasName,
+  popNavTo,
+  pruneNavTrail,
+  pushNavCrumb,
+  trailFromParentChain,
+  type NavCrumb,
+} from './canvas-nav';
 import { loadExecutionMode, saveExecutionMode } from './execution-mode';
 import { loadModelConfig, saveModelConfig, type ModelConfig } from './model-config';
 import {
@@ -326,6 +337,16 @@ export function App({
   /** 项目清单。每次新建/改名/删除/切换都换一个新数组，ProjectPanel 靠它重画缩略图。 */
   const [projects, setProjects] = useState<ProjectMeta[]>(() => [...initialProjects]);
   const [currentProjectId, setCurrentProjectId] = useState(initialProjectId);
+  /** 节点下钻子画布的返回路径栈（刷新或直接点开子画布时也会自动从 parentId 链恢复）。 */
+  const [navTrail, setNavTrail] = useState<NavCrumb[]>(() =>
+    trailFromParentChain(initialProjects, initialProjectId),
+  );
+  const projectNameById = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
+  const currentProjectMeta = useMemo(
+    () => projects.find((p) => p.id === currentProjectId),
+    [projects, currentProjectId],
+  );
+  const currentProjectName = currentProjectMeta?.name ?? doc.title;
   /** 项目栏展开状态。默认展开 —— 不点开就看不见「新建」，这个功能等于不存在。 */
   const [projectsOpen, setProjectsOpen] = useState(true);
   const [minimapOpen, setMinimapOpen] = useState<boolean>(() => loadMinimapOpen());
@@ -358,6 +379,18 @@ export function App({
     saveCanvasBackground(next);
     setCanvasBg(next);
   }
+
+  /** 为当前项目单独设置背景（传 null 恢复跟随全局默认），仅保存在当前项目元数据中。 */
+  function applyProjectBg(next: CanvasBackground | null): void {
+    setProjects((prev) => {
+      const updated = updateProjectPrefs(prev, currentProjectId, { background: next });
+      void writeIndex(backend, updated, currentProjectId);
+      return updated;
+    });
+  }
+
+  const currentProjectBg = currentProjectMeta?.prefs?.background;
+  const effectiveCanvasBg: CanvasBackground = currentProjectBg ?? canvasBg;
 
   function applyModelConfig(next: ModelConfig): void {
     saveModelConfig(next);
@@ -520,7 +553,7 @@ export function App({
   const [connectFrom, setConnectFrom] = useState<ElementId | null>(null);
   /** 画布内悬浮工具栏 / 样式栏当前展开的弹出面板（同一时间只开一个，点外部或 Esc 自动收起）。 */
   const [activePopover, setActivePopover] = useState<
-    'dockShapes' | 'fill' | 'stroke' | 'textColor' | 'shape' | 'preset' | null
+    'dockShapes' | 'fill' | 'stroke' | 'textColor' | 'shape' | 'preset' | 'link' | null
   >(null);
   const [dockOffset, setDockOffset] = useState<{ x: number; y: number }>(() => loadDockOffset(DOCK_POS_KEY));
   const [styleDockOffset, setStyleDockOffset] = useState<{ x: number; y: number }>(() =>
@@ -638,6 +671,9 @@ export function App({
   const strokeTargets = selectedElements.filter(
     (el) => el.type === 'shape' || el.type === 'note' || isConnector(el),
   );
+  /** 单选一个几何节点时可关联/下钻子画布。 */
+  const singleLinkTarget: GeometricElement | null =
+    selectedElements.length === 1 && isGeometric(selectedElements[0]!) ? selectedElements[0]! : null;
   /** 支持圆角调节的矩形/圆角矩形目标。 */
   const radiusTargets = shapeTargets.filter((el) => el.shape === 'rect' || el.shape === 'rounded');
   const arrowMode = arrowModeOf(connectorTargets[0]?.style);
@@ -1503,7 +1539,10 @@ export function App({
    * 反过来的话，那个 300ms 的定时器会在换完之后醒来，把新项目的图写进
    * 旧项目的 key —— 两张画布就串了，而且串得毫无痕迹。
    */
-  async function switchProject(id: string): Promise<void> {
+  async function switchProject(
+    id: string,
+    options: { keepTrail?: boolean; focusElementId?: ElementId } = {},
+  ): Promise<void> {
     if (id === currentProjectId || switchingProject) return;
     const target = projects.find((item) => item.id === id);
     if (target === undefined) return;
@@ -1521,9 +1560,11 @@ export function App({
       autosaveRef.current?.setKey(id);
       // 连接线两拍的那个起点属于上一张画布，不能带过来。
       setConnectFrom(null);
+      setActivePopover(null);
       setCurrentChat(loadedChat);
       setCurrentProjectId(id);
       saveCurrentProjectId(id);
+      if (!options.keepTrail) setNavTrail(trailFromParentChain(projects, id));
       // 切换查看项目不改 updatedAt、也不重排列表顺序；仅同步可能变化的元素数量。
       const next = projects.map((item) => {
         if (item.id === leavingId && item.elementCount !== leavingCount) {
@@ -1536,13 +1577,123 @@ export function App({
       });
       setProjects(next);
       await writeIndex(backend, next, id);
+      // 返回上级画布时自动选中并聚焦刚才下钻的源节点，快速找回上下文。
+      if (options.focusElementId !== undefined) {
+        const sourceEl = store.getElement(options.focusElementId);
+        if (sourceEl !== undefined) {
+          store.setSelection([sourceEl.id]);
+          const bounds = getElementBounds(sourceEl, (eid) => store.getElement(eid));
+          const visible = visibleWorldRect(store.getDoc().viewport, size);
+          const outside =
+            bounds.x + bounds.width < visible.x ||
+            bounds.x > visible.x + visible.width ||
+            bounds.y + bounds.height < visible.y ||
+            bounds.y > visible.y + visible.height;
+          if (outside) store.setViewport(fitBounds(bounds, size, { padding: 140, maxZoom: 1 }));
+        }
+      }
       setFileNote(`打开项目「${target.name}」（${loaded.doc.elements.length} 个元素）。撤销栈已清空。`);
     } finally {
       setSwitchingProject(false);
     }
   }
 
-  /** 新建一个空项目并切过去。名字自动避开重名。 */
+  /** 给单个节点设置或解除关联画布（走 store 可一步 Ctrl+Z 撤销）。 */
+  function linkElementToProject(elementId: ElementId, targetProjectId: string | null): void {
+    store.updateElements([{ id: elementId, patch: { linkProjectId: targetProjectId } }], 'user');
+    setActivePopover(null);
+    if (targetProjectId === null) {
+      setFileNote('已解除节点的子画布关联。');
+    } else {
+      const targetName = projectNameById.get(targetProjectId) ?? '目标画布';
+      setFileNote(`已关联到画布「${targetName}」，点击节点右上角 ↗ 即可直达。`);
+    }
+  }
+
+  /** 点击节点上的 ↗ 下钻角标，压入返回栈并切入目标画布。 */
+  async function openLinkedProject(targetProjectId: string, sourceElementId?: ElementId): Promise<void> {
+    if (switchingProject) return;
+    if (targetProjectId === currentProjectId) {
+      setFileNote('该节点关联的是当前画布本身。');
+      return;
+    }
+    const target = projects.find((item) => item.id === targetProjectId);
+    if (target === undefined) {
+      setFileNote('关联的画布已被删除，请在选中属性栏中解除或重新关联。');
+      return;
+    }
+    setNavTrail((prev) => pushNavCrumb(prev, currentProjectId, targetProjectId, sourceElementId));
+    await switchProject(targetProjectId, { keepTrail: true });
+  }
+
+  /** 点击画布左上角面包屑的某一祖先层，跳回对应上级画布并聚焦源节点。 */
+  async function navigateBreadcrumb(index: number): Promise<void> {
+    if (switchingProject) return;
+    const res = popNavTo(navTrail, index);
+    if (res === null) return;
+    setNavTrail(res.nextTrail);
+    await switchProject(res.target.projectId, {
+      keepTrail: true,
+      focusElementId: res.target.elementId,
+    });
+  }
+
+  /** 从当前选中节点一键新建子画布、写入关联并立即下钻进入。 */
+  async function createAndLinkSubCanvas(source: GeometricElement): Promise<void> {
+    if (switchingProject) return;
+    setSwitchingProject(true);
+    try {
+      const newId = makeProjectId();
+      const name = deriveSubCanvasName(
+        source.text,
+        projects.map((item) => item.name),
+      );
+      const at = new Date().toISOString();
+      const leavingId = currentProjectId;
+      // 挂到当前项目的 parentId 下，左侧项目栏会自动归拢到父项目子目录中。
+      const meta: ProjectMeta = {
+        id: newId,
+        name,
+        createdAt: at,
+        updatedAt: at,
+        elementCount: 0,
+        parentId: leavingId,
+      };
+      const empty = createEmptyDoc(`doc-${newId}`, name);
+
+      // 先把父画布上的节点关联写进 store 并落盘，确保返回父画布时链接已持久化。
+      store.updateElements([{ id: source.id, patch: { linkProjectId: newId } }], 'user');
+      await writeProject(backend, newId, empty, []);
+      autosaveRef.current?.stop();
+      const leavingCount = store.listElements().length;
+      await writeProject(backend, leavingId, store.getDoc(), store.getLog());
+
+      store.replaceDoc(empty, []);
+      autosaveRef.current?.setKey(newId);
+      setConnectFrom(null);
+      setActivePopover(null);
+      setNavTrail((prev) => pushNavCrumb(prev, leavingId, newId, source.id));
+
+      const next = [
+        ...projects.map((item) =>
+          item.id === leavingId && item.elementCount !== leavingCount
+            ? { ...item, elementCount: leavingCount }
+            : item,
+        ),
+        meta,
+      ];
+      setProjects(next);
+      setCurrentChat(null);
+      setCurrentProjectId(newId);
+      saveCurrentProjectId(newId);
+      await writeIndex(backend, next, newId);
+      setFileNote(`已创建并关联子画布「${name}」，点击左上角可随时返回上级画布。`);
+    } finally {
+      setSwitchingProject(false);
+    }
+  }
+
+  /** 新建一个空画布项目并切过去。名字自动避开重名。 */
   async function createProject(): Promise<void> {
     if (switchingProject) return;
     setSwitchingProject(true);
@@ -1572,6 +1723,7 @@ export function App({
       setProjects(next);
       setCurrentChat(null);
       setCurrentProjectId(id);
+      setNavTrail([]);
       saveCurrentProjectId(id);
       await writeIndex(backend, next, id);
       setFileNote(`新建了「${name}」。这块画布是空的，画点东西或者直接跟 Agent 说。`);
@@ -1618,6 +1770,7 @@ export function App({
         await backend.remove(logKeyFor(id));
         await removeChatState(backend, id);
         setProjects(remaining);
+        setNavTrail((prev) => pruneNavTrail(prev, new Set(remaining.map((p) => p.id))));
         await writeIndex(backend, remaining, currentProjectId);
         setFileNote(`删掉了「${target.name}」。`);
         return;
@@ -1646,6 +1799,7 @@ export function App({
         autosaveRef.current?.setKey(freshId);
         setConnectFrom(null);
         setProjects([meta]);
+        setNavTrail([]);
         setCurrentChat(null);
         setCurrentProjectId(freshId);
         saveCurrentProjectId(freshId);
@@ -1661,6 +1815,7 @@ export function App({
       autosaveRef.current?.setKey(nextCurrent.id);
       setConnectFrom(null);
       setProjects(remaining);
+      setNavTrail((prev) => pruneNavTrail(prev, new Set(remaining.map((p) => p.id))));
       setCurrentChat(nextChat);
       setCurrentProjectId(nextCurrent.id);
       saveCurrentProjectId(nextCurrent.id);
@@ -1962,6 +2117,53 @@ export function App({
           />
         )}
         <div className="canvas-shell" ref={shellRef}>
+          {/* 下钻子画布时的左上角轻量返回面包屑：平时隐藏，零视觉干扰。 */}
+          {navTrail.length > 0 && (
+            <nav className="canvas-breadcrumb" aria-label="画布下钻路径">
+              {navTrail.length === 1 ? (
+                <button
+                  type="button"
+                  className="canvas-crumb-btn is-back"
+                  onClick={() => void navigateBreadcrumb(0)}
+                  title={`返回上级画布「${projectNameById.get(navTrail[0]!.projectId) ?? '上级画布'}」`}
+                >
+                  <span aria-hidden="true">←</span>
+                  <span>返回「{projectNameById.get(navTrail[0]!.projectId) ?? '上级画布'}」</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="canvas-crumb-btn is-back"
+                    onClick={() => void navigateBreadcrumb(navTrail.length - 1)}
+                    title="返回上一层画布"
+                  >
+                    <span aria-hidden="true">←</span>
+                  </button>
+                  {navTrail.map((crumb, idx) => (
+                    <span className="canvas-crumb-seg" key={`${crumb.projectId}-${idx}`}>
+                      {idx > 0 && (
+                        <span className="canvas-crumb-sep" aria-hidden="true">
+                          /
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className="canvas-crumb-btn"
+                        onClick={() => void navigateBreadcrumb(idx)}
+                      >
+                        {projectNameById.get(crumb.projectId) ?? '未命名项目'}
+                      </button>
+                    </span>
+                  ))}
+                  <span className="canvas-crumb-sep" aria-hidden="true">
+                    /
+                  </span>
+                  <span className="canvas-crumb-current">{currentProjectName}</span>
+                </>
+              )}
+            </nav>
+          )}
           {fileNote !== null && (
             <div className="canvas-toast" role="status">
               {fileNote}
@@ -2397,6 +2599,113 @@ export function App({
                 </>
               )}
 
+              {/* 单选几何节点专属：关联 / 下钻子画布 */}
+              {singleLinkTarget !== null && (() => {
+                const linkedId = singleLinkTarget.linkProjectId;
+                const linkedName = linkedId !== undefined ? projectNameById.get(linkedId) : undefined;
+                const hasLink = linkedId !== undefined && linkedId !== '';
+                const brokenLink = hasLink && linkedName === undefined;
+                const otherProjects = projects.filter((p) => p.id !== currentProjectId);
+                const suggestedSubName = deriveSubCanvasName(
+                  singleLinkTarget.text,
+                  projects.map((p) => p.name),
+                );
+                return (
+                  <div className="dock-popover-anchor">
+                    <button
+                      type="button"
+                      className={`dock-prop-btn dock-link-btn${activePopover === 'link' ? ' is-open' : ''}${hasLink ? ' is-linked' : ''}${brokenLink ? ' is-broken' : ''}`}
+                      aria-label={
+                        brokenLink
+                          ? '关联的画布已删除'
+                          : linkedName !== undefined
+                            ? `已关联子画布「${linkedName}」`
+                            : '关联子画布'
+                      }
+                      title={
+                        brokenLink
+                          ? '关联的画布已删除（点击重新关联或解除）'
+                          : linkedName !== undefined
+                            ? `已关联子画布「${linkedName}」（点击管理或切换）`
+                            : '关联子画布（支持下钻到另一张画布）'
+                      }
+                      onClick={() => togglePopover('link')}
+                    >
+                      <LinkIcon width={13} height={13} />
+                      {hasLink && <span className="dock-link-dot" aria-hidden="true" />}
+                      <span className="dock-caret">▾</span>
+                    </button>
+                    {activePopover === 'link' && (
+                      <div className="dock-popover dock-popover-down dock-link-popover" role="menu">
+                        <div className="dock-pop-title">关联子画布</div>
+
+                        {hasLink && (
+                          <div className={`dock-link-current${brokenLink ? ' is-broken' : ''}`}>
+                            <div className="dock-link-current-info">
+                              <strong>{brokenLink ? '关联画布已删除' : linkedName}</strong>
+                              <span>{brokenLink ? '目标项目已不存在' : '当前已关联'}</span>
+                            </div>
+                            <div className="dock-link-current-ops">
+                              {!brokenLink && (
+                                <button
+                                  type="button"
+                                  className="dock-link-go"
+                                  onClick={() => void openLinkedProject(linkedId, singleLinkTarget.id)}
+                                >
+                                  进入 ↗
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="dock-link-clear"
+                                onClick={() => linkElementToProject(singleLinkTarget.id, null)}
+                              >
+                                解除
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          className="dock-link-create"
+                          onClick={() => void createAndLinkSubCanvas(singleLinkTarget)}
+                        >
+                          <span aria-hidden="true">＋</span>
+                          <span>新建子画布「{suggestedSubName}」并进入</span>
+                        </button>
+
+                        <div className="dock-link-divider" />
+                        <div className="dock-link-subtitle">关联到已有画布</div>
+
+                        {otherProjects.length === 0 ? (
+                          <div className="dock-link-empty">暂无其他画布，可直接点击上方新建子画布</div>
+                        ) : (
+                          <div className="dock-link-list">
+                            {otherProjects.map((proj) => {
+                              const selected = linkedId === proj.id;
+                              return (
+                                <button
+                                  key={proj.id}
+                                  type="button"
+                                  className={`dock-link-item${selected ? ' is-selected' : ''}`}
+                                  onClick={() => linkElementToProject(singleLinkTarget.id, proj.id)}
+                                >
+                                  <span className="dock-link-item-name">{proj.name}</span>
+                                  <span className="dock-link-item-meta">
+                                    {selected ? '✓ 已关联' : `${proj.elementCount} 元素`}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* 快捷操作：复制 / 复制为图片 / 置顶 / 置底 / 删除 */}
               <span className="dock-sep" />
               <button
@@ -2444,7 +2753,9 @@ export function App({
 
           <CanvasView
             foundIds={foundSet}
-            background={canvasBg}
+            background={effectiveCanvasBg}
+            projectNameById={projectNameById}
+            onOpenLinkedProject={(targetId, elId) => void openLinkedProject(targetId, elId)}
             store={store}
             mode={tool}
             onPlaced={() => pickTool(DEFAULT_TOOL_MODE)}
@@ -2776,6 +3087,9 @@ export function App({
         onStepLimit={applyStepLimit}
         embedding={embedding}
         onEmbedding={applyEmbedding}
+        currentProjectName={currentProjectName}
+        projectBg={currentProjectBg}
+        onProjectBg={applyProjectBg}
         canvasBg={canvasBg}
         onCanvasBg={applyCanvasBg}
         minimapOpen={minimapOpen}

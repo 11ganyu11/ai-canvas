@@ -225,3 +225,43 @@ export function SettingsIcon(props: IconProps): ReactElement {
     </Icon>
   );
 }
+
+/** 关联子画布：双环链条。 */
+export function LinkIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M6.7 9.3 9.3 6.7" />
+      <path d="M9 10.6 7.4 12.2a2.6 2.6 0 0 1-3.6-3.6L5.4 7" />
+      <path d="M7 5.4 8.6 3.8a2.6 2.6 0 0 1 3.6 3.6L10.6 9" />
+    </Icon>
+  );
+}
+
+/** 下钻跳转：斜向右上的微型箭头。 */
+export function DrillOutIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M4.5 11.5 11.5 4.5" />
+      <path d="M6 4.5h5.5V10" />
+    </Icon>
+  );
+}
+
+/** 加号：新建画布主按钮图标。 */
+export function PlusIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M8 3.2v9.6M3.2 8h9.6" />
+    </Icon>
+  );
+}
+
+/** 搜索：简洁放大镜图标。 */
+export function SearchIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <circle cx="7.2" cy="7.2" r="4.3" />
+      <path d="m10.5 10.5 3 3" />
+    </Icon>
+  );
+}

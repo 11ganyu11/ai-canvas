@@ -26,6 +26,18 @@ export const PROJECTS_KEY = 'projects:index';
 /** 上次打开的是哪个项目。放 localStorage：它是一台机器的偏好，不是画布数据。 */
 export const CURRENT_PROJECT_KEY = 'ai-canvas.project.current';
 export const DEFAULT_PROJECT_NAME = '未命名项目';
+
+/** 单个画布项目支持的背景底纹类型。 */
+export type ProjectBackground = 'dots' | 'grid' | 'blank';
+
+/**
+ * 项目级独立偏好设置（可扩展）。
+ * 省略某个字段表示「跟随全局默认设置」，显式设置后仅对当前项目生效。
+ */
+export interface ProjectPrefs {
+  background?: ProjectBackground;
+}
+
 /** 列表里一条记录的字段。别往这儿加 `thumbnail` —— 缩略图能现算，存下来只会过期。 */
 export interface ProjectMeta {
   id: string;
@@ -35,6 +47,10 @@ export interface ProjectMeta {
   updatedAt: string;
   /** 只用来在列表里显示「12 个元素」，不参与任何判断。 */
   elementCount: number;
+  /** 可选：所属父项目 ID。通过节点「新建子画布」创建的子图会自动挂在父项目子目录下。 */
+  parentId?: string;
+  /** 可选：项目专属属性（如背景底纹等，优先覆盖全局默认）。 */
+  prefs?: ProjectPrefs;
 }
 
 /* -------------------------------------------------------------- 钥匙 ---- */
@@ -75,6 +91,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isProjectBackground(value: unknown): value is ProjectBackground {
+  return value === 'dots' || value === 'grid' || value === 'blank';
+}
+
+function parseProjectPrefs(raw: unknown): ProjectPrefs | undefined {
+  if (!isRecord(raw)) return undefined;
+  const next: ProjectPrefs = {};
+  if (isProjectBackground(raw['background'])) next.background = raw['background'];
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
 function toMeta(raw: unknown): ProjectMeta | null {
   if (!isRecord(raw)) return null;
   const id = raw['id'];
@@ -82,10 +109,18 @@ function toMeta(raw: unknown): ProjectMeta | null {
   const createdAt = raw['createdAt'];
   const updatedAt = raw['updatedAt'];
   const elementCount = raw['elementCount'];
+  const parentId = raw['parentId'];
+  // 忽略历史实验性的文件夹占位条目（其内部画布会自动回退为顶层项目，不丢数据）。
+  if (raw['kind'] === 'folder') return null;
+  const prefs = parseProjectPrefs(raw['prefs']);
   if (typeof id !== 'string' || id === '') return null;
   if (typeof name !== 'string' || name.trim() === '') return null;
   if (typeof createdAt !== 'string') return null;
   if (typeof updatedAt !== 'string') return null;
+  const cleanParent =
+    typeof parentId === 'string' && parentId.trim() !== '' && parentId.trim() !== id
+      ? parentId.trim()
+      : undefined;
   return {
     id,
     name,
@@ -93,6 +128,8 @@ function toMeta(raw: unknown): ProjectMeta | null {
     updatedAt,
     // 老版本没有这个字段：当 0 就行，它只影响列表里显示的数字。
     elementCount: typeof elementCount === 'number' && Number.isFinite(elementCount) ? elementCount : 0,
+    ...(cleanParent === undefined ? {} : { parentId: cleanParent }),
+    ...(prefs === undefined ? {} : { prefs }),
   };
 }
 
@@ -122,8 +159,157 @@ export function renameInList(list: readonly ProjectMeta[], id: string, name: str
   return list.map((meta) => (meta.id === id ? { ...meta, name: clean } : meta));
 }
 
+export interface ProjectPrefsPatch {
+  /** 传 null 表示清除项目专属背景，恢复跟随全局默认。 */
+  background?: ProjectBackground | null;
+}
+
+/** 更新单个项目的专属属性，不影响其他项目，也不改动排序或 updatedAt。 */
+export function updateProjectPrefs(
+  list: readonly ProjectMeta[],
+  id: string,
+  patch: ProjectPrefsPatch,
+): ProjectMeta[] {
+  return list.map((meta) => {
+    if (meta.id !== id) return meta;
+    const nextPrefs: ProjectPrefs = { ...(meta.prefs ?? {}) };
+    if (patch.background === null) {
+      delete nextPrefs.background;
+    } else if (patch.background !== undefined && isProjectBackground(patch.background)) {
+      nextPrefs.background = patch.background;
+    }
+    if (Object.keys(nextPrefs).length === 0) {
+      const { prefs: _drop, ...rest } = meta;
+      return rest;
+    }
+    return { ...meta, prefs: nextPrefs };
+  });
+}
+
 export function removeFromList(list: readonly ProjectMeta[], id: string): ProjectMeta[] {
-  return list.filter((meta) => meta.id !== id);
+  const removed = list.find((meta) => meta.id === id);
+  const promotedParent = removed?.parentId;
+  return list
+    .filter((meta) => meta.id !== id)
+    .map((meta) => {
+      if (meta.parentId !== id) return meta;
+      // 删掉父项目时，不连坐删除用户已画好的子画布，而是将其平滑提升一级。
+      if (promotedParent === undefined || promotedParent === meta.id) {
+        const { parentId: _drop, ...rest } = meta;
+        return rest;
+      }
+      return { ...meta, parentId: promotedParent };
+    });
+}
+
+export interface ProjectTreeRow {
+  meta: ProjectMeta;
+  /** 层级深度：0 为顶层项目，1 为一级子画布，以此类推。 */
+  depth: number;
+  /** 直接子画布数量。 */
+  childCount: number;
+  /** 搜索模式下标记当前行是否直接命中关键字（false 表示仅作为命中子画布的上级路径展示）。 */
+  matched?: boolean;
+}
+
+/**
+ * 将带可选 `parentId` 的项目列表按父子目录结构展开为渲染行。
+ *
+ * 保持同级原有顺序；若存在指向不存在父项目的孤儿或异常环引用，自动兜底为顶层展示，
+ * 确保任何项目都不会在侧栏里「隐身」。
+ */
+export function flattenProjectTree(
+  list: readonly ProjectMeta[],
+  collapsedIds: ReadonlySet<string> = new Set(),
+): ProjectTreeRow[] {
+  const byId = new Map(list.map((item) => [item.id, item]));
+  const childrenMap = new Map<string, ProjectMeta[]>();
+  const roots: ProjectMeta[] = [];
+
+  for (const item of list) {
+    const pid = item.parentId;
+    if (pid !== undefined && pid !== item.id && byId.has(pid)) {
+      const bucket = childrenMap.get(pid);
+      if (bucket === undefined) childrenMap.set(pid, [item]);
+      else bucket.push(item);
+    } else {
+      roots.push(item);
+    }
+  }
+
+  const rows: ProjectTreeRow[] = [];
+  const visited = new Set<string>();
+
+  function markHidden(item: ProjectMeta): void {
+    if (visited.has(item.id)) return;
+    visited.add(item.id);
+    for (const child of childrenMap.get(item.id) ?? []) markHidden(child);
+  }
+
+  function walk(item: ProjectMeta, depth: number): void {
+    if (visited.has(item.id)) return;
+    visited.add(item.id);
+    const children = childrenMap.get(item.id) ?? [];
+    rows.push({ meta: item, depth, childCount: children.length });
+    if (children.length === 0) return;
+    if (collapsedIds.has(item.id)) {
+      // 被折叠的子树标记已访问但不输出行，防止下面的闭环兜底误把折叠子图吐回顶层。
+      for (const child of children) markHidden(child);
+      return;
+    }
+    for (const child of children) walk(child, depth + 1);
+  }
+
+  for (const root of roots) walk(root, 0);
+  // 极端情况（如手工改数据形成互相指向的闭环）：兜底把未访问节点挂到顶层展示。
+  for (const item of list) {
+    if (!visited.has(item.id)) walk(item, 0);
+  }
+  return rows;
+}
+
+/** 找出某项目的全部祖先 ID（由近及远），用于自动展开包含当前项目的折叠目录。 */
+export function ancestorIdsOf(list: readonly ProjectMeta[], id: string): string[] {
+  const byId = new Map(list.map((item) => [item.id, item]));
+  const result: string[] = [];
+  const seen = new Set<string>([id]);
+  let cursor = byId.get(id)?.parentId;
+  while (cursor !== undefined && !seen.has(cursor) && byId.has(cursor)) {
+    seen.add(cursor);
+    result.push(cursor);
+    cursor = byId.get(cursor)?.parentId;
+  }
+  return result;
+}
+
+/**
+ * 按关键字过滤项目树（大小写不敏感子串匹配项目名称）。
+ * - 关键字为空时退回正常的 `flattenProjectTree(list, collapsedIds)`；
+ * - 有关键字时自动展开被折叠的分支，并保留命中子画布的祖先路径，避免上下文丢失。
+ */
+export function filterProjectTree(
+  list: readonly ProjectMeta[],
+  query: string,
+  collapsedIds: ReadonlySet<string> = new Set(),
+): ProjectTreeRow[] {
+  const needle = query.trim().toLowerCase();
+  if (needle === '') return flattenProjectTree(list, collapsedIds);
+
+  const matchedIds = new Set<string>();
+  const keepIds = new Set<string>();
+  for (const item of list) {
+    if (item.name.toLowerCase().includes(needle)) {
+      matchedIds.add(item.id);
+      keepIds.add(item.id);
+      for (const ancId of ancestorIdsOf(list, item.id)) keepIds.add(ancId);
+    }
+  }
+  if (keepIds.size === 0) return [];
+
+  // 搜索态临时展开全部命中分支，确保折叠目录里的子画布也能直接呈现。
+  return flattenProjectTree(list, new Set())
+    .filter((row) => keepIds.has(row.meta.id))
+    .map((row) => ({ ...row, matched: matchedIds.has(row.meta.id) }));
 }
 
 export function touchInList(

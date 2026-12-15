@@ -123,6 +123,8 @@ export interface TextElement extends ElementCommon {
    * 是两种活法，用户亲手定了尺寸之后就不该再被自动改回去。
    */
   autoSize?: boolean;
+  /** 可选：关联的目标子画布项目 ID，用于在画布节点上直接下钻跳转。 */
+  linkProjectId?: string;
 }
 
 /**
@@ -154,6 +156,8 @@ export interface ShapeElement extends ElementCommon {
   height: number;
   rotation: number;
   text: string;
+  /** 可选：关联的目标子画布项目 ID，用于在画布节点上直接下钻跳转。 */
+  linkProjectId?: string;
 }
 
 /** 便签。和 shape 的区别是语义（Agent 能识别「便签」这个意图）和默认配色。 */
@@ -165,6 +169,8 @@ export interface NoteElement extends ElementCommon {
   height: number;
   rotation: number;
   text: string;
+  /** 可选：关联的目标子画布项目 ID，用于在画布节点上直接下钻跳转。 */
+  linkProjectId?: string;
 }
 
 /** 连线端点。anchor 决定接线落在目标元素的哪一侧。 */
@@ -559,6 +565,8 @@ export interface CreateElementSpec {
   label?: string;
   /** 只对 text 有意义。见 `TextElement.autoSize`；复制一个文本时要一起带过去。 */
   autoSize?: boolean;
+  /** 可选：关联的目标子画布项目 ID（仅几何节点）。 */
+  linkProjectId?: string;
 
   /* 连线端点 */
   from?: EndpointSpec;
@@ -593,6 +601,8 @@ export interface ElementPatch {
   style?: ElementStyle;
   /** 只有文本元素有；设成 false 就是「别再自动帮我长高」。 */
   autoSize?: boolean;
+  /** 几何节点关联的目标画布项目 ID；传 null 或空串可解除关联。 */
+  linkProjectId?: string | null;
 }
 
 export interface UpdateElementSpec {

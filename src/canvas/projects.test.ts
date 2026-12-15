@@ -3,7 +3,10 @@ import {
   CURRENT_PROJECT_KEY,
   DEFAULT_PROJECT_NAME,
   PROJECTS_KEY,
+  ancestorIdsOf,
   docKeyFor,
+  filterProjectTree,
+  flattenProjectTree,
   loadCurrentProjectId,
   loadProjectState,
   logKeyFor,
@@ -17,6 +20,7 @@ import {
   sortForDisplay,
   touchInList,
   uniqueProjectName,
+  updateProjectPrefs,
   writeProject,
   type ProjectMeta,
 } from './projects';
@@ -237,5 +241,100 @@ describe('readProject / writeProject', () => {
     await writeProject(backend, 'p-3', docWith([], '原名'), []);
     await renameProjectDocTitle(backend, 'p-3', '   ');
     expect((await readProject(backend, meta('p-3'))).doc.title).toBe('原名');
+  });
+});
+
+describe('父子子画布目录树 · flattenProjectTree / removeFromList / ancestorIdsOf', () => {
+  it('子画布按父子层级缩进紧跟在父项目下方，支持折叠与展开', () => {
+    const list: ProjectMeta[] = [
+      meta('root-a', { name: '系统总览' }),
+      meta('root-b', { name: '独立草图' }),
+      meta('sub-1', { name: '支付子图', parentId: 'root-a' }),
+      meta('sub-2', { name: '风控详图', parentId: 'sub-1' }),
+    ];
+
+    const expanded = flattenProjectTree(list);
+    expect(expanded.map((r) => [r.meta.id, r.depth, r.childCount])).toEqual([
+      ['root-a', 0, 1],
+      ['sub-1', 1, 1],
+      ['sub-2', 2, 0],
+      ['root-b', 0, 0],
+    ]);
+
+    const collapsed = flattenProjectTree(list, new Set(['root-a']));
+    expect(collapsed.map((r) => [r.meta.id, r.depth, r.childCount])).toEqual([
+      ['root-a', 0, 1],
+      ['root-b', 0, 0],
+    ]);
+  });
+
+  it('删除父项目时子画布不会被误删，而是平滑提升一级', () => {
+    const list: ProjectMeta[] = [
+      meta('root', { name: '根' }),
+      meta('mid', { name: '中层', parentId: 'root' }),
+      meta('leaf', { name: '叶子', parentId: 'mid' }),
+    ];
+    const afterDelMid = removeFromList(list, 'mid');
+    expect(afterDelMid.find((p) => p.id === 'leaf')?.parentId).toBe('root');
+
+    const afterDelRoot = removeFromList(afterDelMid, 'root');
+    expect(afterDelRoot.find((p) => p.id === 'leaf')?.parentId).toBeUndefined();
+  });
+
+  it('孤儿与异常环引用不会让项目在树中消失', () => {
+    const list: ProjectMeta[] = [
+      meta('orphan', { parentId: 'gone' }),
+      meta('loop-a', { parentId: 'loop-b' }),
+      meta('loop-b', { parentId: 'loop-a' }),
+    ];
+    const rows = flattenProjectTree(list);
+    expect(rows.map((r) => r.meta.id).sort()).toEqual(['loop-a', 'loop-b', 'orphan']);
+    expect(ancestorIdsOf(list, 'loop-a')).toEqual(['loop-b']);
+  });
+});
+
+describe('项目专属属性 · prefs 持久化解析与独立更新', () => {
+  it('按项目独立设置背景，不影响其他项目，且传 null 可恢复跟随默认', () => {
+    const list = [meta('p-1', { name: '架构图' }), meta('p-2', { name: '脑图' })];
+    const next = updateProjectPrefs(list, 'p-1', { background: 'grid' });
+    expect(next[0]?.prefs?.background).toBe('grid');
+    expect(next[1]?.prefs).toBeUndefined();
+
+    const cleared = updateProjectPrefs(next, 'p-1', { background: null });
+    expect(cleared[0]?.prefs).toBeUndefined();
+  });
+
+  it('parseProjects 能保留合法 prefs 并静默丢弃非法值', () => {
+    const parsed = parseProjects([
+      { ...meta('p-1'), prefs: { background: 'blank' } },
+      { ...meta('p-2'), prefs: { background: 'neon-invalid' } },
+    ]);
+    expect(parsed?.[0]?.prefs).toEqual({ background: 'blank' });
+    expect(parsed?.[1]?.prefs).toBeUndefined();
+  });
+});
+
+describe('搜索项目 · filterProjectTree', () => {
+  const list: ProjectMeta[] = [
+    meta('root-a', { name: '电商系统架构' }),
+    meta('sub-pay', { name: 'Payment 支付流程', parentId: 'root-a' }),
+    meta('root-b', { name: 'Q3 产品路线图' }),
+  ];
+
+  it('空关键字保持原有折叠树逻辑', () => {
+    const rows = filterProjectTree(list, '   ', new Set(['root-a']));
+    expect(rows.map((r) => r.meta.id)).toEqual(['root-a', 'root-b']);
+  });
+
+  it('搜索命中子画布时自动展开折叠父项目并区分 matched 标记', () => {
+    const rows = filterProjectTree(list, 'payment', new Set(['root-a']));
+    expect(rows.map((r) => [r.meta.id, r.depth, r.matched])).toEqual([
+      ['root-a', 0, false],
+      ['sub-pay', 1, true],
+    ]);
+  });
+
+  it('无匹配时返回空数组', () => {
+    expect(filterProjectTree(list, '不存在的名字')).toEqual([]);
   });
 });

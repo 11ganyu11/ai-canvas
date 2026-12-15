@@ -62,6 +62,7 @@ export function duplicateSpecs(
     };
     if (el.type === 'shape') spec.shape = el.shape;
     if (el.type === 'text') spec.autoSize = el.autoSize;
+    if (el.linkProjectId !== undefined) spec.linkProjectId = el.linkProjectId;
     return spec;
   });
 }

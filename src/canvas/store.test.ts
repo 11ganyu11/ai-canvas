@@ -1527,3 +1527,41 @@ describe('P0 回归 · 选中态同步、不可变工具署名与远端 add 冲�
     expect(after?.type === 'shape' ? after.text : '').toBe('远端新版本');
   });
 });
+
+describe('linkProjectId · 节点关联子画布与撤销恢复', () => {
+  it('几何节点支持创建、更新、解除 linkProjectId，且完整支持撤销/重做', () => {
+    const store = createCanvasStore();
+    const p1 = store.createElements([
+      { type: 'shape', x: 0, y: 0, text: '支付模块', linkProjectId: 'p-pay' },
+    ]);
+    const id = p1.ops[0]?.kind === 'add' ? p1.ops[0].element.id : '';
+    const el1 = store.getElement(id);
+    expect(el1?.type === 'shape' ? el1.linkProjectId : undefined).toBe('p-pay');
+
+    // 换绑目标画布
+    store.updateElements([{ id, patch: { linkProjectId: 'p-pay-v2' } }]);
+    const el2 = store.getElement(id);
+    expect(el2?.type === 'shape' ? el2.linkProjectId : undefined).toBe('p-pay-v2');
+
+    // 传 null 解除关联
+    store.updateElements([{ id, patch: { linkProjectId: null } }]);
+    const el3 = store.getElement(id);
+    expect(el3?.type === 'shape' ? el3.linkProjectId : 'unexpected').toBeUndefined();
+
+    // 撤销恢复关联
+    store.undo();
+    const elUndo = store.getElement(id);
+    expect(elUndo?.type === 'shape' ? elUndo.linkProjectId : undefined).toBe('p-pay-v2');
+  });
+
+  it('连线不允许设置 linkProjectId', () => {
+    const store = createCanvasStore();
+    const p = store.createElements([
+      { type: 'connector', from: { x: 0, y: 0 }, to: { x: 100, y: 0 } },
+    ]);
+    const id = p.ops[0]?.kind === 'add' ? p.ops[0].element.id : '';
+    expect(() =>
+      store.updateElements([{ id, patch: { linkProjectId: 'p-1' } }]),
+    ).toThrow(/linkProjectId/);
+  });
+});
