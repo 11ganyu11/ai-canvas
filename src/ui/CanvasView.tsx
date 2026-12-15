@@ -45,6 +45,7 @@ import { targetGone } from './element-presence';
 import { isSubmitEnter } from './enter-key';
 import { canDrag, canResize, doubleClickEdits } from './interaction';
 import { creationFor, specAt, type ToolMode } from './tool-mode';
+import { DEFAULT_CANVAS_BG, type CanvasBackground } from './canvas-prefs';
 import { useCanvasState } from './useCanvasState';
 
 interface CanvasViewProps {
@@ -79,6 +80,8 @@ interface CanvasViewProps {
   editTarget?: ElementId | null;
   /** 搜索命中的元素：画一圈虚线标出来，不改任何数据。 */
   foundIds?: ReadonlySet<ElementId>;
+  /** 画布背景纹理：点阵（默认）/ 方格 / 纯白。 */
+  background?: CanvasBackground;
   onEditStarted?: () => void;
 }
 
@@ -267,6 +270,7 @@ export function CanvasView({
   editTarget,
   onEditStarted,
   foundIds,
+  background = DEFAULT_CANVAS_BG,
 }: CanvasViewProps) {
   const { doc, selection } = useCanvasState(store);
   const viewport = doc.viewport;
@@ -964,7 +968,7 @@ export function CanvasView({
 
   return (
     <div
-      className={`cv-viewport is-mode-${mode}${pan ? ' is-panning' : ''}${marquee !== null ? ' is-marquee' : ''}${lineDrag !== null ? ' is-lining' : ''}`}
+      className={`cv-viewport is-bg-${background} is-mode-${mode}${pan ? ' is-panning' : ''}${marquee !== null ? ' is-marquee' : ''}${lineDrag !== null ? ' is-lining' : ''}`}
       ref={viewportRef}
       onPointerDown={beginPan}
       // 中键的默认动作要拦掉：Windows 的「自动滚屏」十字箭头、Linux 的中键粘贴，

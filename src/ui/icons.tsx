@@ -205,3 +205,23 @@ export function SendIcon(props: IconProps): ReactElement {
     </Icon>
   );
 }
+
+/** 重命名 / 编辑：一支细线斜铅笔。 */
+export function EditIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.8 12.4 2.5 13.5l1.1-3.3z" />
+      <path d="M9.8 4.2l2.1 2.1" />
+    </Icon>
+  );
+}
+
+/** 设置：极简六齿细线齿轮。 */
+export function SettingsIcon(props: IconProps): ReactElement {
+  return (
+    <Icon {...props}>
+      <circle cx="8" cy="8" r="2.2" />
+      <path d="M8 2.2v1.5M8 12.3v1.5M2.2 8h1.5M12.3 8h1.5M3.9 3.9l1.1 1.1M11 11l1.1 1.1M12.1 3.9 11 5M5 11l-1.1 1.1" />
+    </Icon>
+  );
+}

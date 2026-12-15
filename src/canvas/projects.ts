@@ -222,6 +222,27 @@ export async function writeIndex(
 }
 
 /**
+ * 同步非当前项目的落盘文档标题，保证改名后切过去导出文件名也是最新名称。
+ * 读不到或写入失败时静默返回，绝不打断改名流程。
+ */
+export async function renameProjectDocTitle(
+  backend: DocBackend,
+  id: string,
+  name: string,
+): Promise<void> {
+  const clean = name.trim();
+  if (clean === '') return;
+  try {
+    const key = docKeyFor(id);
+    const loaded = await loadDoc(backend, createEmptyDoc(`doc-${id}`, clean), key);
+    if (loaded.source !== 'stored' || loaded.doc.title === clean) return;
+    await saveDoc(backend, { ...loaded.doc, title: clean }, key);
+  } catch {
+    /* 写盘失败不影响清单改名，下次打开时会再按清单名兜底对齐 */
+  }
+}
+
+/**
  * 启动时把「项目清单 + 当前项目 + 这份文档」一起读出来。
  *
  * 迁移：老版本只有一条 `doc:current`。第一次跑新版时把它变成一个项目

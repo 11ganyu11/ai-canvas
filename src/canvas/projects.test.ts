@@ -12,6 +12,7 @@ import {
   readProject,
   removeFromList,
   renameInList,
+  renameProjectDocTitle,
   saveCurrentProjectId,
   sortForDisplay,
   touchInList,
@@ -218,5 +219,23 @@ describe('readProject / writeProject', () => {
     await writeProject(backend, 'p-2', docWith([shape('b'), shape('c')]), []);
     expect((await readProject(backend, meta('p-1'))).doc.elements.map((el) => el.id)).toEqual(['a']);
     expect((await readProject(backend, meta('p-2'))).doc.elements).toHaveLength(2);
+  });
+
+  it('renameProjectDocTitle 会同步更新已落盘项目的文档标题', async () => {
+    const backend = createMemoryBackend();
+    await writeProject(backend, 'p-2', docWith([shape('b')], '旧名字'), []);
+    await renameProjectDocTitle(backend, 'p-2', '  Q3 路线图  ');
+    const read = await readProject(backend, meta('p-2', { name: 'Q3 路线图' }));
+    expect(read.doc.title).toBe('Q3 路线图');
+    expect(read.doc.elements).toHaveLength(1);
+  });
+
+  it('renameProjectDocTitle 遇到空白名或不存在的项目不会误写空文档', async () => {
+    const backend = createMemoryBackend();
+    await renameProjectDocTitle(backend, 'missing', '新名字');
+    expect(await backend.read(docKeyFor('missing'))).toBeUndefined();
+    await writeProject(backend, 'p-3', docWith([], '原名'), []);
+    await renameProjectDocTitle(backend, 'p-3', '   ');
+    expect((await readProject(backend, meta('p-3'))).doc.title).toBe('原名');
   });
 });

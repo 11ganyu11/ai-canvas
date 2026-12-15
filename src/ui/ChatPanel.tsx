@@ -20,12 +20,9 @@ import {
 import { acceptsResponse } from './interaction';
 import { ModelSettings } from './ModelSettings';
 import { RefreshIcon, SendIcon } from './icons';
-import { describeExecutionMode, loadExecutionMode, saveExecutionMode } from './execution-mode';
-import { loadStepLimit, saveStepLimit } from './step-limit';
+import { describeExecutionMode } from './execution-mode';
 import {
   createRetrieverFor,
-  loadEmbeddingSettings,
-  saveEmbeddingSettings,
   type EmbeddingSettings,
 } from './retrieval-config';
 import { parseInline } from './rich-text';
@@ -40,8 +37,6 @@ import { runCanvasAction } from './surface-action';
 import {
   createSwitchableRuntime,
   describeModel,
-  loadModelConfig,
-  saveModelConfig,
   type ModelConfig,
   type SwitchableRuntime,
 } from './model-config';
@@ -136,6 +131,12 @@ export interface ChatPanelProps {
    * 只看 `token`：同一个 token 不重复覆盖，免得用户已经改了字又被冲掉。
    */
   draft?: { text: string; token: number } | null;
+  /** 全局模型与执行设置（由 App 统一管理，与顶栏设置弹窗实时同步）。 */
+  modelConfig: ModelConfig;
+  execMode: ExecutionMode;
+  stepLimit: number;
+  embedding: EmbeddingSettings;
+  onOpenSettings: () => void;
 }
 
 export function ChatPanel({
@@ -146,13 +147,18 @@ export function ChatPanel({
   canvasSize,
   onClose,
   draft,
+  modelConfig,
+  execMode,
+  stepLimit,
+  embedding,
+  onOpenSettings,
 }: ChatPanelProps) {
   const uidRef = useRef(nextBlockId(initialChat?.blocks ?? []));
   const nextUid = (): number => {
     uidRef.current += 1;
     return uidRef.current;
   };
-  const [config, setConfig] = useState<ModelConfig>(() => loadModelConfig());
+  const config = modelConfig;
   // Runtime 要能读到「最新」的配置，但它只能在挂载时造一次 ——
   // 所以用一个 ref 兜住配置，切换模型时手动 refresh，会话本身不重建（聊天记录不丢）。
   //
@@ -184,7 +190,6 @@ export function ChatPanel({
 
   // 语义检索：检索器自己会去读「当前」配置，所以一开一关立刻生效，
   // 不需要重建会话（注册表只在挂载时造一次）。
-  const [embedding, setEmbedding] = useState<EmbeddingSettings>(() => loadEmbeddingSettings());
   const embeddingRef = useRef(embedding);
   const retrieverRef = useRef(
     createRetrieverFor(() => ({ model: configRef.current, embedding: embeddingRef.current })),
@@ -196,13 +201,8 @@ export function ChatPanel({
       store,
       runtime,
       builder,
-      // 默认「自动执行 + 可回滚」：说一句就动，不满意一键撤销。
-      // 高风险工具（delete_elements）自己带 requiresConfirmation，
-      // 但要用户把开关切到「先确认」才会真的停下来问 —— 见下面的模式开关。
-      mode: loadExecutionMode(),
-      // 不传的话会落到 session 的默认值。这里显式传，是因为用户可能
-      // 上次就把上限调大过 —— 刷新一次又变回默认，他会以为设置没保存。
-      maxToolSteps: loadStepLimit(),
+      mode: execMode,
+      maxToolSteps: stepLimit,
       initialMessages: initialChat?.messages,
       initialHistory: initialChat?.history,
     }),
@@ -225,7 +225,6 @@ export function ChatPanel({
     };
   }, [backend, projectId, session]);
 
-  const [execMode, setExecMode] = useState<ExecutionMode>(() => loadExecutionMode());
   // 第几轮对话。用 ref 不用 state：事件回调里要读到「刚加过 1」的值，
   // state 在同一批事件里还是旧的。
   const turnRef = useRef(initialChat?.turn ?? 0);
@@ -233,36 +232,25 @@ export function ChatPanel({
   // 执行过程默认收起：跑完就没用了，摊在对话里会把真正要看的那段回答顶远。
   // 跑的时候自动展开（那会儿过程就是有用信息），跑完自动收回。
   const [openRuns, setOpenRuns] = useState<readonly number[]>([]);
-  const [stepLimit, setStepLimit] = useState<number>(() => loadStepLimit());
 
-  // 不重建会话：AgentSession 的 mode 和步数上限都是运行时可切的
-  // （`setMode` / `setMaxToolSteps`），重建会丢掉聊天记录 ——
-  // 用户只是想换个审批方式或者多跑几步，不期望对话消失。
-  function applyExecMode(next: ExecutionMode): void {
-    saveExecutionMode(next);
-    session.setMode(next);
-    setExecMode(next);
-  }
-
-  function applyStepLimit(next: number): void {
-    saveStepLimit(next);
-    session.setMaxToolSteps(next);
-    setStepLimit(next);
-  }
-
-  function applyConfig(next: ModelConfig): void {
-    configRef.current = next;
-    saveModelConfig(next);
+  // 全局设置变化时实时同步到运行中的 runtime / session / retriever，不重建会话、聊天记录不丢。
+  useEffect(() => {
+    if (configRef.current === config) return;
+    configRef.current = config;
     runtime.refresh();
-    setConfig(next);
-  }
+  }, [config, runtime]);
 
-  // 和「执行方式」一样即时生效：勾上就下一句开始用，不用重启会话。
-  function applyEmbedding(next: EmbeddingSettings): void {
-    embeddingRef.current = next;
-    saveEmbeddingSettings(next);
-    setEmbedding(next);
-  }
+  useEffect(() => {
+    session.setMode(execMode);
+  }, [execMode, session]);
+
+  useEffect(() => {
+    session.setMaxToolSteps(stepLimit);
+  }, [stepLimit, session]);
+
+  useEffect(() => {
+    embeddingRef.current = embedding;
+  }, [embedding]);
 
   const [blocks, setBlocks] = useState<Block[]>(() => initialChat?.blocks ?? []);
   latestBlocksRef.current = blocks;
@@ -659,17 +647,12 @@ export function ChatPanel({
         )}
       </div>
 
-      {/* 模型、执行方式、单轮上限放在一起 —— 都是「这台机器怎么跑 Agent」的设定，
-          摊在对话栏里占三行会把消息挤得没地方。收起那一行仍然写着当前值。 */}
+      {/* 顶部保留一行精简状态条，让当前模型与执行策略随时可见；点击「设置」统一打开居中设置弹窗。 */}
       <ModelSettings
         config={config}
-        onSave={applyConfig}
         execMode={execMode}
-        onExecMode={applyExecMode}
         stepLimit={stepLimit}
-        onStepLimit={applyStepLimit}
-        embedding={embedding}
-        onEmbedding={applyEmbedding}
+        onOpenSettings={onOpenSettings}
       />
 
       <div

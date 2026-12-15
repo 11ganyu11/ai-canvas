@@ -25,6 +25,7 @@ import {
   readProject,
   removeFromList,
   renameInList,
+  renameProjectDocTitle,
   touchInList,
   uniqueProjectName,
   writeIndex,
@@ -71,6 +72,7 @@ import {
   RectIcon,
   RefreshIcon,
   RoundedIcon,
+  SettingsIcon,
   TextIcon,
   TrashIcon,
   DownloadIcon,
@@ -90,6 +92,21 @@ import {
   type ToolMode,
 } from './tool-mode';
 import { ChatPanel } from './ChatPanel';
+import { SettingsModal, type SettingsDialogHandle, type SettingsTab } from './SettingsModal';
+import type { ExecutionMode } from '../agent/protocol';
+import {
+  loadCanvasBackground,
+  saveCanvasBackground,
+  type CanvasBackground,
+} from './canvas-prefs';
+import { loadExecutionMode, saveExecutionMode } from './execution-mode';
+import { loadModelConfig, saveModelConfig, type ModelConfig } from './model-config';
+import {
+  loadEmbeddingSettings,
+  saveEmbeddingSettings,
+  type EmbeddingSettings,
+} from './retrieval-config';
+import { loadStepLimit, saveStepLimit } from './step-limit';
 import {
   TEXT_COLORS,
   stepFontSize,
@@ -318,6 +335,55 @@ export function App({
       saveMinimapOpen(next);
       return next;
     });
+  }
+  /** 画布背景偏好（点阵 / 方格 / 纯白）与全局 AI / Agent 设置，统一由居中设置弹窗管理。 */
+  const [canvasBg, setCanvasBg] = useState<CanvasBackground>(() => loadCanvasBackground());
+  const [modelConfig, setModelConfig] = useState<ModelConfig>(() => loadModelConfig());
+  const [execMode, setExecMode] = useState<ExecutionMode>(() => loadExecutionMode());
+  const [stepLimit, setStepLimit] = useState<number>(() => loadStepLimit());
+  const [embedding, setEmbedding] = useState<EmbeddingSettings>(() => loadEmbeddingSettings());
+  // 弹窗开关状态由 SettingsModal 内部持有，通过 ref 命令式打开，
+  // 这样开关弹窗时整棵 App 与画布 0 次重渲染，彻底消除主线程卡顿。
+  const settingsDialogRef = useRef<SettingsDialogHandle | null>(null);
+  const settingsOpenRef = useRef(false);
+
+  function openSettings(tab: SettingsTab = 'ai'): void {
+    if (fileMenu) setFileMenu(false);
+    if (healthMenu) setHealthMenu(false);
+    if (activePopover !== null) setActivePopover(null);
+    settingsDialogRef.current?.open(tab);
+  }
+
+  function applyCanvasBg(next: CanvasBackground): void {
+    saveCanvasBackground(next);
+    setCanvasBg(next);
+  }
+
+  function applyModelConfig(next: ModelConfig): void {
+    saveModelConfig(next);
+    setModelConfig(next);
+  }
+
+  function applyExecMode(next: ExecutionMode): void {
+    saveExecutionMode(next);
+    setExecMode(next);
+  }
+
+  function applyStepLimit(next: number): void {
+    saveStepLimit(next);
+    setStepLimit(next);
+  }
+
+  function applyEmbedding(next: EmbeddingSettings): void {
+    saveEmbeddingSettings(next);
+    setEmbedding(next);
+  }
+
+  function resetAllLayout(): void {
+    resetPanelWidth('project');
+    resetPanelWidth('side');
+    resetDockOffset('main');
+    resetDockOffset('style');
   }
   const [projectWidth, setProjectWidth] = useState<number>(() =>
     loadPanelWidth(PROJECT_WIDTH_KEY, DEFAULT_PROJECT_WIDTH, MIN_PROJECT_WIDTH),
@@ -1013,6 +1079,7 @@ export function App({
   // 输入框里打字时一律不拦 —— 否则在便签里打一个 v 就被拽走了。
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent): void {
+      if (settingsOpenRef.current) return;
       const target = event.target as HTMLElement | null;
       const typing =
         target !== null && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/u.test(target.tagName));
@@ -1444,22 +1511,29 @@ export function App({
     try {
       autosaveRef.current?.stop();
       const leavingCount = store.listElements().length;
-      const at = new Date().toISOString();
-      await writeProject(backend, currentProjectId, store.getDoc(), store.getLog());
+      const leavingId = currentProjectId;
+      await writeProject(backend, leavingId, store.getDoc(), store.getLog());
       const loaded = await readProject(backend, target);
       const loadedChat = await loadChatState(backend, id);
-      store.replaceDoc(loaded.doc, loaded.log);
+      const alignedDoc =
+        loaded.doc.title === target.name ? loaded.doc : { ...loaded.doc, title: target.name };
+      store.replaceDoc(alignedDoc, loaded.log);
       autosaveRef.current?.setKey(id);
       // 连接线两拍的那个起点属于上一张画布，不能带过来。
       setConnectFrom(null);
       setCurrentChat(loadedChat);
       setCurrentProjectId(id);
       saveCurrentProjectId(id);
-      const next = touchInList(
-        touchInList(projects, currentProjectId, { elementCount: leavingCount, at }),
-        id,
-        { elementCount: loaded.doc.elements.length, at },
-      );
+      // 切换查看项目不改 updatedAt、也不重排列表顺序；仅同步可能变化的元素数量。
+      const next = projects.map((item) => {
+        if (item.id === leavingId && item.elementCount !== leavingCount) {
+          return { ...item, elementCount: leavingCount };
+        }
+        if (item.id === id && item.elementCount !== loaded.doc.elements.length) {
+          return { ...item, elementCount: loaded.doc.elements.length };
+        }
+        return item;
+      });
       setProjects(next);
       await writeIndex(backend, next, id);
       setFileNote(`打开项目「${target.name}」（${loaded.doc.elements.length} 个元素）。撤销栈已清空。`);
@@ -1489,7 +1563,11 @@ export function App({
       setConnectFrom(null);
       const next = [
         meta,
-        ...touchInList(projects, currentProjectId, { elementCount: leavingCount, at }),
+        ...projects.map((item) =>
+          item.id === currentProjectId && item.elementCount !== leavingCount
+            ? { ...item, elementCount: leavingCount }
+            : item,
+        ),
       ];
       setProjects(next);
       setCurrentChat(null);
@@ -1503,12 +1581,20 @@ export function App({
   }
 
   function renameProject(id: string, name: string): void {
-    const next = renameInList(projects, id, name);
-    setProjects(next);
-    void writeIndex(backend, next, currentProjectId);
-    // 当前项目的改名也要落到文档标题上：导出的文件名、图片里的标题
-    // 都读 doc.title，只改清单的话导出还是旧名字。
-    if (id === currentProjectId) store.setDocTitle(name);
+    const clean = name.trim();
+    if (clean === '') return;
+    setProjects((prev) => {
+      const next = renameInList(prev, id, clean);
+      void writeIndex(backend, next, currentProjectId);
+      return next;
+    });
+    // 当前项目的改名落到内存文档标题，非当前项目同步写回落盘文档，
+    // 保证无论是否切过去，导出的文件名与画布标题始终与列表一致。
+    if (id === currentProjectId) {
+      store.setDocTitle(clean);
+    } else {
+      void renameProjectDocTitle(backend, id, clean);
+    }
   }
 
   /**
@@ -1822,6 +1908,17 @@ export function App({
               <span>{actorName}</span>
             </button>
           )}
+          <button
+            className="header-action-btn header-settings-btn"
+            type="button"
+            aria-haspopup="dialog"
+            aria-label="打开设置"
+            onClick={() => openSettings('ai')}
+            title="设置（AI 模型、画布背景与通用偏好）"
+          >
+            <SettingsIcon />
+            <span>设置</span>
+          </button>
           <button
             className="reset-button"
             type="button"
@@ -2347,6 +2444,7 @@ export function App({
 
           <CanvasView
             foundIds={foundSet}
+            background={canvasBg}
             store={store}
             mode={tool}
             onPlaced={() => pickTool(DEFAULT_TOOL_MODE)}
@@ -2644,6 +2742,11 @@ export function App({
             store={store}
             canvasSize={size}
             draft={chatDraft}
+            modelConfig={modelConfig}
+            execMode={execMode}
+            stepLimit={stepLimit}
+            embedding={embedding}
+            onOpenSettings={() => openSettings('ai')}
             onClose={() => setPanelOpen(false)}
           />
         </aside>
@@ -2659,6 +2762,30 @@ export function App({
           </button>
         )}
       </main>
+
+      <SettingsModal
+        dialogRef={settingsDialogRef}
+        onOpenChange={(next) => {
+          settingsOpenRef.current = next;
+        }}
+        modelConfig={modelConfig}
+        onSaveModelConfig={applyModelConfig}
+        execMode={execMode}
+        onExecMode={applyExecMode}
+        stepLimit={stepLimit}
+        onStepLimit={applyStepLimit}
+        embedding={embedding}
+        onEmbedding={applyEmbedding}
+        canvasBg={canvasBg}
+        onCanvasBg={applyCanvasBg}
+        minimapOpen={minimapOpen}
+        onToggleMinimap={toggleMinimap}
+        actorName={actorName}
+        onActorName={commitActorName}
+        remoteRoom={remoteRoom}
+        remoteStatus={remoteStatus}
+        onResetLayout={resetAllLayout}
+      />
     </div>
   );
 }
