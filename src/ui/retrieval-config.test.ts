@@ -195,11 +195,40 @@ describe('probeEmbedding · 「试一下」按钮', () => {
     expect(calls).toBe(0);
   });
 
-  it('接口报错时把状态码带到界面上', async () => {
+  it('接口报错时把状态码带到界面上并给出人话提示', async () => {
     const result = await probeEmbedding(REAL, ON, {
       fetchImpl: (async () => new Response('model not found', { status: 404 })) as unknown as typeof fetch,
     });
     expect(result.ok).toBe(false);
-    if (result.ok === false) expect(result.message).toContain('404');
+    if (result.ok === false) {
+      expect(result.message).toContain('404');
+      expect(result.message).toContain('/embeddings');
+    }
+  });
+
+  it('配置独立向量网关与 Key 时可不依赖聊天网关直接使用', async () => {
+    const custom: EmbeddingSettings = {
+      enabled: true,
+      model: 'text-embedding-3-small',
+      baseUrl: 'https://embed.example.com/v1',
+      apiKey: 'sk-embed',
+    };
+    expect(embeddingReady({ ...REAL, useMock: true, apiKey: '' }, custom)).toBe(true);
+    let capturedUrl = '';
+    const result = await probeEmbedding(
+      { ...REAL, useMock: true, apiKey: '' },
+      custom,
+      {
+        fetchImpl: (async (url: unknown) => {
+          capturedUrl = String(url);
+          return new Response(JSON.stringify({ data: [{ index: 0, embedding: [0.2, 0.8] }] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }) as unknown as typeof fetch,
+      },
+    );
+    expect(result).toEqual({ ok: true, dims: 2 });
+    expect(capturedUrl).toContain('/embeddings');
   });
 });

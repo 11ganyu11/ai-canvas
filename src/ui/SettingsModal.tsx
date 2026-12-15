@@ -14,6 +14,7 @@ import {
   type ModelConfig,
 } from './model-config';
 import {
+  EMBEDDING_MODEL_OPTIONS,
   describeEmbedding,
   probeEmbedding,
   type EmbeddingSettings,
@@ -66,6 +67,182 @@ function modelConfigEqual(a: ModelConfig, b: ModelConfig): boolean {
     a.apiKey.trim() === b.apiKey.trim() &&
     a.baseUrl.trim() === b.baseUrl.trim() &&
     a.temperature === b.temperature
+  );
+}
+
+interface ComboboxOption {
+  value: string;
+  label: string;
+}
+
+interface ModelComboboxProps {
+  value: string;
+  options: readonly ComboboxOption[];
+  ariaLabel: string;
+  placeholder?: string;
+  /** 下拉弹出方向：默认向下；位于弹窗底部时可设 `'up'` 防裁切。 */
+  placement?: 'down' | 'up';
+  onChange: (next: string) => void;
+}
+
+/**
+ * 轻量可输入下拉组合框：替代浏览器原生 `<datalist>`。
+ *
+ * 解决原生 datalist 两大硬伤：
+ * 1. 输入框已有值时点右侧下拉按钮，依然展示完整模型清单（不再被当前文本过滤空）；
+ * 2. 用统一细线 SVG 箭头替代粗糙的系统黑三角，支持实时输入筛选与点选。
+ */
+function ModelCombobox({
+  value,
+  options,
+  ariaLabel,
+  placeholder,
+  placement = 'down',
+  onChange,
+}: ModelComboboxProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  /** true = 用户点击了右侧下拉按钮，展示全量列表；false = 用户正在键入，按关键字过滤。 */
+  const [showAll, setShowAll] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target;
+      if (target instanceof Node && wrapRef.current?.contains(target)) return;
+      setMenuOpen(false);
+    };
+    // 在捕获阶段拦截 Esc，无论焦点在输入框还是下拉按钮上，都优先只收起下拉而不关设置弹窗。
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [menuOpen]);
+
+  const query = value.trim().toLowerCase();
+  const visibleOptions =
+    showAll || query === ''
+      ? options
+      : options.filter(
+          (item) =>
+            item.value.toLowerCase().includes(query) || item.label.toLowerCase().includes(query),
+        );
+
+  return (
+    <div className="settings-combo" ref={wrapRef}>
+      <input
+        className="settings-combo-input"
+        aria-label={ariaLabel}
+        role="combobox"
+        aria-expanded={menuOpen}
+        aria-autocomplete="list"
+        value={value}
+        placeholder={placeholder}
+        onFocus={() => {
+          setShowAll(true);
+          setMenuOpen(true);
+        }}
+        onChange={(event) => {
+          onChange(event.target.value);
+          setShowAll(false);
+          setMenuOpen(true);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && menuOpen) {
+            event.preventDefault();
+            event.stopPropagation();
+            setMenuOpen(false);
+          } else if (event.key === 'ArrowDown' && !menuOpen) {
+            event.preventDefault();
+            setShowAll(true);
+            setMenuOpen(true);
+          }
+        }}
+      />
+      <button
+        type="button"
+        className={`settings-combo-toggle${menuOpen ? ' is-open' : ''}`}
+        aria-label={`展开${ariaLabel}下拉列表`}
+        tabIndex={-1}
+        onMouseDown={(event) => {
+          event.preventDefault();
+          if (menuOpen) {
+            setMenuOpen(false);
+          } else {
+            setShowAll(true);
+            setMenuOpen(true);
+          }
+        }}
+      >
+        <svg
+          width="13"
+          height="13"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M4.2 6.2 8 10l3.8-3.8" />
+        </svg>
+      </button>
+
+      {menuOpen && (
+        <div
+          className={`settings-combo-menu${placement === 'up' ? ' is-up' : ''}`}
+          role="listbox"
+          aria-label={`${ariaLabel}候选列表`}
+        >
+          {visibleOptions.length === 0 ? (
+            <div className="settings-combo-empty">
+              无预设匹配，可直接使用自定义名称「{value.trim()}」
+            </div>
+          ) : (
+            visibleOptions.map((option) => {
+              const selected = option.value === value.trim();
+              const hasExtraLabel = option.label !== option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  className={`settings-combo-item${selected ? ' is-selected' : ''}`}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    onChange(option.value);
+                    setMenuOpen(false);
+                  }}
+                >
+                  <span className="settings-combo-item-main">
+                    <span className="settings-combo-value">{option.value}</span>
+                    {hasExtraLabel && (
+                      <span className="settings-combo-sub">{option.label}</span>
+                    )}
+                  </span>
+                  {selected && (
+                    <span className="settings-combo-check" aria-hidden="true">
+                      ✓
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -128,7 +305,6 @@ export function SettingsModal({
   const onTabChange = (nextTab: SettingsTab): void => setTab(nextTab);
 
   const [draft, setDraft] = useState<ModelConfig>(modelConfig);
-  const [showKey, setShowKey] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [chatProbe, setChatProbe] = useState<ChatProbe | null>(null);
@@ -152,7 +328,6 @@ export function SettingsModal({
     if (!open) return;
     probeSeqRef.current += 1;
     setDraft(modelConfig);
-    setShowKey(false);
     setSavedNotice(false);
     setChatProbe(null);
     setChatProbing(false);
@@ -164,19 +339,20 @@ export function SettingsModal({
     setCopiedRoom(false);
   }, [open, modelConfig, actorName]);
 
-  // Esc 关闭弹窗（捕获阶段拦截，避免穿透到画布快捷键）。
+  // Esc 关闭弹窗（先让内部打开的下拉框自己吞掉 Esc，没下拉框时才关整个弹窗）。
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
+        if (event.defaultPrevented) return;
         event.preventDefault();
         event.stopPropagation();
         setDialogOpen(false);
       }
     };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keydown', onKeyDown, false);
+    return () => window.removeEventListener('keydown', onKeyDown, false);
   }, [open]);
 
   if (!open) return null;
@@ -328,51 +504,38 @@ export function SettingsModal({
                 ) : (
                   <div className="settings-fields">
                     <div className="settings-grid-2">
-                      <label className="settings-field">
+                      <div className="settings-field">
                         <span>模型名</span>
-                        <input
-                          aria-label="模型名"
-                          list="settings-model-options"
+                        <ModelCombobox
+                          ariaLabel="模型名"
                           value={draft.model}
-                          onChange={(event) => {
-                            setDraft({ ...draft, model: event.target.value });
+                          options={modelSuggestions}
+                          placeholder="输入或下拉选择模型"
+                          onChange={(nextModel) => {
+                            setDraft({ ...draft, model: nextModel });
                             setSavedNotice(false);
                           }}
                         />
-                        <datalist id="settings-model-options">
-                          {modelSuggestions.map((option) => (
-                            <option key={option.value} value={option.value}>
-                              {option.label}
-                            </option>
-                          ))}
-                        </datalist>
                         {detectedModels !== null && (
-                          <span className="settings-hint">已按接口检测更新 {detectedModels.length} 个可选模型</span>
+                          <span className="settings-hint">
+                            已检测到 {detectedModels.length} 个可用模型，点击上方下拉框即可选择
+                          </span>
                         )}
-                      </label>
+                      </div>
 
                       <label className="settings-field">
                         <span>API Key</span>
-                        <div className="settings-input-row">
-                          <input
-                            aria-label="API Key"
-                            type={showKey ? 'text' : 'password'}
-                            value={draft.apiKey}
-                            placeholder="sk-..."
-                            onChange={(event) => {
-                              setDraft({ ...draft, apiKey: event.target.value });
-                              setDetectedModels(null);
-                              setSavedNotice(false);
-                            }}
-                          />
-                          <button
-                            type="button"
-                            className="settings-inline-btn"
-                            onClick={() => setShowKey((prev) => !prev)}
-                          >
-                            {showKey ? '隐藏' : '显示'}
-                          </button>
-                        </div>
+                        <input
+                          aria-label="API Key"
+                          type="password"
+                          value={draft.apiKey}
+                          placeholder="sk-..."
+                          onChange={(event) => {
+                            setDraft({ ...draft, apiKey: event.target.value });
+                            setDetectedModels(null);
+                            setSavedNotice(false);
+                          }}
+                        />
                       </label>
                     </div>
 
@@ -516,10 +679,15 @@ export function SettingsModal({
 
                 {advancedOpen && (
                   <div className="settings-collapse-body">
+                    <p className="settings-note">
+                      <strong>这是做什么的？</strong>仅在画布超大（50+ 节点）时，帮 AI 按「意思相近」搜索节点（例如用「付款」找到写着「收银台」的框）。
+                      普通画布保持关闭即可，默认已内置纯本地关键词与同义词检索。
+                    </p>
+
                     <div className="settings-row">
                       <div className="settings-row-info">
                         <span className="settings-row-label">启用向量重排</span>
-                        <span className="settings-hint">复用上方网关与 Key；接口不可用时自动退回本地关键词。</span>
+                        <span className="settings-hint">需要支持 <code>/embeddings</code> 的专用向量模型；失败时自动退回本地检索。</span>
                       </div>
                       <button
                         type="button"
@@ -536,18 +704,57 @@ export function SettingsModal({
                       </button>
                     </div>
 
-                    <label className="settings-field">
-                      <span>向量模型名</span>
-                      <input
-                        aria-label="向量模型"
+                    <div className="settings-field">
+                      <span>向量模型名（不能填对话模型）</span>
+                      <ModelCombobox
+                        ariaLabel="向量模型"
+                        placement="up"
                         value={embedding.model}
-                        placeholder="qwen3.7-text-embedding-flash"
-                        onChange={(event) => {
+                        options={EMBEDDING_MODEL_OPTIONS}
+                        placeholder="如 text-embedding-3-small / BAAI/bge-m3"
+                        onChange={(nextModel) => {
                           setEmbedProbe(null);
-                          onEmbedding({ ...embedding, model: event.target.value });
+                          onEmbedding({ ...embedding, model: nextModel });
                         }}
                       />
-                    </label>
+                    </div>
+
+                    <div className="settings-grid-2">
+                      <label className="settings-field">
+                        <span>独立向量网关（选填）</span>
+                        <input
+                          aria-label="独立向量 Base URL"
+                          value={embedding.baseUrl ?? ''}
+                          placeholder="留空复用上方 Base URL"
+                          onChange={(event) => {
+                            setEmbedProbe(null);
+                            const v = event.target.value;
+                            const next: EmbeddingSettings = { ...embedding };
+                            if (v.trim() === '') delete next.baseUrl;
+                            else next.baseUrl = v;
+                            onEmbedding(next);
+                          }}
+                        />
+                      </label>
+
+                      <label className="settings-field">
+                        <span>独立向量 Key（选填）</span>
+                        <input
+                          aria-label="独立向量 API Key"
+                          type="password"
+                          value={embedding.apiKey ?? ''}
+                          placeholder="留空复用上方 Key"
+                          onChange={(event) => {
+                            setEmbedProbe(null);
+                            const v = event.target.value;
+                            const next: EmbeddingSettings = { ...embedding };
+                            if (v.trim() === '') delete next.apiKey;
+                            else next.apiKey = v;
+                            onEmbedding(next);
+                          }}
+                        />
+                      </label>
+                    </div>
 
                     <div className="settings-probe-row">
                       <button

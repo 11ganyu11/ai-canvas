@@ -20,7 +20,19 @@ export interface EmbeddingSettings {
   enabled: boolean;
   /** 向量模型名。留空就等于关掉。 */
   model: string;
+  /** 可选：独立向量网关地址；留空时默认复用上方聊天模型的 Base URL。 */
+  baseUrl?: string;
+  /** 可选：独立向量 API Key；留空时默认复用上方聊天模型的 API Key。 */
+  apiKey?: string;
 }
+
+/** 常见兼容 OpenAI `/embeddings` 协议的专用向量模型示例，供设置面板下拉提示。 */
+export const EMBEDDING_MODEL_OPTIONS: readonly { value: string; label: string }[] = [
+  { value: 'qwen3.7-text-embedding-flash', label: 'qwen3.7-text-embedding-flash（默认）' },
+  { value: 'text-embedding-v3', label: 'text-embedding-v3（阿里云百炼）' },
+  { value: 'text-embedding-3-small', label: 'text-embedding-3-small（OpenAI）' },
+  { value: 'BAAI/bge-m3', label: 'BAAI/bge-m3（硅基流动 / 开源中文）' },
+];
 
 export const DEFAULT_EMBEDDING_SETTINGS: EmbeddingSettings = {
   // 默认关：clone 下来不填 key 也不会每轮发一个必然失败的请求。
@@ -35,10 +47,14 @@ export function normalizeEmbeddingSettings(raw: unknown): EmbeddingSettings {
   }
   const source = raw as Record<string, unknown>;
   const model = source['model'];
+  const baseUrl = typeof source['baseUrl'] === 'string' ? source['baseUrl'].trim() : '';
+  const apiKey = typeof source['apiKey'] === 'string' ? source['apiKey'].trim() : '';
   return {
     enabled: typeof source['enabled'] === 'boolean' ? source['enabled'] : DEFAULT_EMBEDDING_SETTINGS.enabled,
     model:
       typeof model === 'string' && model.trim() !== '' ? model.trim() : DEFAULT_EMBEDDING_SETTINGS.model,
+    ...(baseUrl === '' ? {} : { baseUrl }),
+    ...(apiKey === '' ? {} : { apiKey }),
   };
 }
 
@@ -61,22 +77,40 @@ export function saveEmbeddingSettings(settings: EmbeddingSettings): void {
   }
 }
 
+function resolveEmbeddingEndpoint(
+  model: ModelConfig,
+  settings: EmbeddingSettings,
+): { baseUrl: string; apiKey: string; independent: boolean } {
+  const ownBase = settings.baseUrl?.trim() ?? '';
+  const ownKey = settings.apiKey?.trim() ?? '';
+  const independent = ownBase !== '' && ownKey !== '';
+  return {
+    baseUrl: ownBase !== '' ? ownBase : model.baseUrl,
+    apiKey: ownKey !== '' ? ownKey : model.apiKey.trim(),
+    independent,
+  };
+}
+
 /**
  * 现在到底会不会真的去算向量。
  *
- * 三个条件缺一不可，缺哪个都说明「开了也白开」：
- * 用户勾了开关、不是 Mock 模式、填了 Key。界面上要照着这三条给提示，
- * 不然用户会以为「勾了就是生效了」。
+ * 条件：用户开了开关、填了向量模型名；
+ * 且要么配置了独立向量网关+Key，要么聊天处于真实模型模式并有可用 Key。
  */
 export function embeddingReady(model: ModelConfig, settings: EmbeddingSettings): boolean {
-  return settings.enabled && !model.useMock && model.apiKey.trim() !== '' && settings.model.trim() !== '';
+  if (!settings.enabled || settings.model.trim() === '') return false;
+  const endpoint = resolveEmbeddingEndpoint(model, settings);
+  if (endpoint.independent) return true;
+  return !model.useMock && endpoint.apiKey !== '';
 }
 
 /** 为什么没生效 —— 给设置面板显示一句话，不要让人猜。 */
 export function describeEmbedding(model: ModelConfig, settings: EmbeddingSettings): string {
-  if (!settings.enabled) return '关闭 · 检索只用关键词和同义词';
-  if (model.useMock) return '已勾选，但 Mock 模式不联网 · 暂时只用关键词';
-  if (model.apiKey.trim() === '') return '已勾选，但还没填 API Key · 暂时只用关键词';
+  if (!settings.enabled) return '已关闭（推荐普通画布保持关闭，默认使用本地关键词与同义词）';
+  const endpoint = resolveEmbeddingEndpoint(model, settings);
+  if (endpoint.independent) return `向量重排已开 · ${settings.model}（独立网关）`;
+  if (model.useMock) return '已开启，但当前是 Mock 模式且未填独立向量网关 · 暂走本地检索';
+  if (endpoint.apiKey === '') return '已开启，但还没填 API Key · 暂走本地检索';
   return `向量重排已开 · ${settings.model}`;
 }
 
@@ -92,8 +126,9 @@ export function createEmbedderFor(
   deps: RetrievalDeps = {},
 ): EmbeddingProvider | null {
   if (!embeddingReady(model, settings)) return null;
+  const endpoint = resolveEmbeddingEndpoint(model, settings);
   const http = createHttpEmbedder(
-    { baseUrl: model.baseUrl, apiKey: model.apiKey, model: settings.model },
+    { baseUrl: endpoint.baseUrl, apiKey: endpoint.apiKey, model: settings.model },
     { fetchImpl: deps.fetchImpl },
   );
   return createCachedEmbedder(http);
@@ -122,6 +157,8 @@ export function createRetrieverFor(
       model.apiKey,
       settings.enabled ? 'on' : 'off',
       settings.model,
+      settings.baseUrl ?? '',
+      settings.apiKey ?? '',
     ].join('\u0000');
   }
 
@@ -163,15 +200,26 @@ export async function probeEmbedding(
   if (!embeddingReady(model, settings)) {
     return { ok: false, message: describeEmbedding(model, settings) };
   }
+  const endpoint = resolveEmbeddingEndpoint(model, settings);
   try {
     const http = createHttpEmbedder(
-      { baseUrl: model.baseUrl, apiKey: model.apiKey, model: settings.model },
+      { baseUrl: endpoint.baseUrl, apiKey: endpoint.apiKey, model: settings.model },
       { fetchImpl: deps.fetchImpl, batchSize: 1 },
     );
     const [vector] = await http.embed(['测试']);
     if (vector === undefined) return { ok: false, message: '接口没有返回向量' };
     return { ok: true, dims: vector.length };
   } catch (error) {
-    return { ok: false, message: error instanceof Error ? error.message : String(error) };
+    const raw = error instanceof Error ? error.message : String(error);
+    if (/\b404\b/u.test(raw)) {
+      return {
+        ok: false,
+        message: '404 · 当前网关不支持 /embeddings 或填成了对话模型名（请改用专用向量模型，或在下方填写独立向量网关）',
+      };
+    }
+    if (/\b(401|403)\b/u.test(raw)) {
+      return { ok: false, message: '401/403 · 向量接口鉴权失败，请检查 API Key' };
+    }
+    return { ok: false, message: raw };
   }
 }

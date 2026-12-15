@@ -14,6 +14,13 @@ import {
 import { actorIdFor, loadActorName, saveActorName } from './identity';
 import { buildMenu, clampMenuPosition, selectionAfterContextMenu, type MenuItem } from './context-menu';
 import { duplicateSpecs, reorderZ, zSpecs } from '../canvas/element-ops';
+import {
+  buildClipboardPayload,
+  buildPasteSpecs,
+  loadClipboardPayload,
+  saveClipboardPayload,
+  type ClipboardPayload,
+} from '../canvas/clipboard';
 import { buildBeautifySpecs, recenterAnchors } from '../canvas/tidy';
 import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/viewport';
 import { clearDoc, type DocBackend } from '../canvas/persistence';
@@ -755,10 +762,78 @@ export function App({
     setActivePopover(null);
   }
 
+  /** 画布元素剪贴板缓存（同时同步到 localStorage，支持跨项目和跨标签页粘贴）。 */
+  const clipboardRef = useRef<ClipboardPayload | null>(null);
+  const pasteCountRef = useRef(0);
+
+  /** 复制当前选中的画布元素（Ctrl+C），自动带上节点之间的内部连线。 */
+  function copySelected(): boolean {
+    if (selectedElements.length === 0) return false;
+    const payload = buildClipboardPayload(selectedElements, store.listElements(), currentProjectId);
+    if (payload === null) return false;
+    clipboardRef.current = payload;
+    pasteCountRef.current = 0;
+    saveClipboardPayload(payload);
+    setFileNote(`已复制 ${payload.elements.length} 个元素（按 Ctrl+V 粘贴，支持跨画布）`);
+    return true;
+  }
+
+  /** 剪切当前选中的画布元素（Ctrl+X）。 */
+  function cutSelected(): boolean {
+    if (selectedElements.length === 0) return false;
+    const payload = buildClipboardPayload(selectedElements, store.listElements(), currentProjectId);
+    if (payload === null) return false;
+    clipboardRef.current = payload;
+    pasteCountRef.current = 0;
+    saveClipboardPayload(payload);
+    deleteSelected();
+    setFileNote(`已剪切 ${payload.elements.length} 个元素（按 Ctrl+V 粘贴）`);
+    return true;
+  }
+
+  /** 将剪贴板中的画布元素粘贴到当前画布（Ctrl+V），同画布错开、跨画布自动视口居中。 */
+  function pasteFromClipboard(): boolean {
+    const payload = clipboardRef.current ?? loadClipboardPayload();
+    if (payload === null) return false;
+    clipboardRef.current = payload;
+    const nextIndex = pasteCountRef.current + 1;
+    const existingIds = new Set(store.listElements().map((el) => el.id));
+    const specs = buildPasteSpecs(payload, {
+      targetProjectId: currentProjectId,
+      viewport: store.getDoc().viewport,
+      canvasSize: size,
+      pasteIndex: nextIndex,
+      existingIds,
+    });
+    if (specs.length === 0) {
+      setFileNote('剪贴板中的元素无法粘贴到当前画布');
+      return false;
+    }
+    pasteCountRef.current = nextIndex;
+    const patch = store.createElements(specs, 'user');
+    const added: ElementId[] = [];
+    for (const op of patch.ops) if (op.kind === 'add') added.push(op.element.id);
+    if (added.length > 0) store.setSelection(added);
+    setFileNote(`已粘贴 ${added.length} 个元素（按 Ctrl+Z 可撤销）`);
+    return true;
+  }
+
   /** 快捷复制当前选中的元素（单条可撤销记录，并把选中落到新副本上）。 */
   function duplicateSelected(): void {
     if (selectedElements.length === 0) return;
-    const patch = store.createElements(duplicateSpecs(selectedElements), 'user');
+    const payload = buildClipboardPayload(selectedElements, store.listElements(), currentProjectId);
+    const specs =
+      payload !== null
+        ? buildPasteSpecs(payload, {
+            targetProjectId: currentProjectId,
+            viewport: store.getDoc().viewport,
+            canvasSize: size,
+            pasteIndex: 1,
+            existingIds: new Set(store.listElements().map((el) => el.id)),
+          })
+        : duplicateSpecs(selectedElements);
+    if (specs.length === 0) return;
+    const patch = store.createElements(specs, 'user');
     const added: ElementId[] = [];
     for (const op of patch.ops) if (op.kind === 'add') added.push(op.element.id);
     if (added.length > 0) store.setSelection(added);
@@ -1147,6 +1222,27 @@ export function App({
           store.setSelection(store.listElements().map((el) => el.id));
           return;
         }
+        if (key === 'c' && !event.shiftKey) {
+          // 若用户在对话气泡或侧栏划选了普通文本，放行浏览器原生文字复制。
+          const pageSelection = typeof window !== 'undefined' ? window.getSelection()?.toString().trim() ?? '' : '';
+          if (pageSelection !== '' || selectedElements.length === 0) return;
+          event.preventDefault();
+          copySelected();
+          return;
+        }
+        if (key === 'x' && !event.shiftKey) {
+          const pageSelection = typeof window !== 'undefined' ? window.getSelection()?.toString().trim() ?? '' : '';
+          if (pageSelection !== '' || selectedElements.length === 0) return;
+          event.preventDefault();
+          cutSelected();
+          return;
+        }
+        if (key === 'v' && !event.shiftKey) {
+          if (clipboardRef.current === null && loadClipboardPayload() === null) return;
+          event.preventDefault();
+          pasteFromClipboard();
+          return;
+        }
         if (key === 'd') {
           event.preventDefault();
           duplicateSelected();
@@ -1198,7 +1294,7 @@ export function App({
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activePopover, connectFrom, menu, selectedElements, store]);
+  }, [activePopover, connectFrom, currentProjectId, menu, selectedElements, size, store]);
 
   // 点击画布悬浮弹窗外部或滚轮缩放时自动收起弹窗，保持界面清爽。
   useEffect(() => {
@@ -1561,6 +1657,7 @@ export function App({
       // 连接线两拍的那个起点属于上一张画布，不能带过来。
       setConnectFrom(null);
       setActivePopover(null);
+      pasteCountRef.current = 0;
       setCurrentChat(loadedChat);
       setCurrentProjectId(id);
       saveCurrentProjectId(id);
@@ -2706,16 +2803,8 @@ export function App({
                 );
               })()}
 
-              {/* 快捷操作：复制 / 复制为图片 / 置顶 / 置底 / 删除 */}
+              {/* 快捷操作：复制为图片 / 置顶 / 置底 / 删除 */}
               <span className="dock-sep" />
-              <button
-                type="button"
-                className="dock-icon-btn"
-                title="复制元素（Ctrl+D）"
-                onClick={duplicateSelected}
-              >
-                ❐
-              </button>
               <button
                 type="button"
                 className="dock-prop-btn"
