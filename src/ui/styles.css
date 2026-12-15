@@ -1253,62 +1253,103 @@ button.ghost:hover:not(:disabled) {
 /* 标题栏里的重置按钮：比工具栏那些小一号，别喧宾夺主 */
 /* 署名：点一下就能改名。做成按钮不是输入框，是因为它 99% 的时间
    只是用来看的 —— 常驻一个输入框会让人以为「必须填点什么」。 */
+/* 当前用户昵称胶囊：极简人形图标 + 昵称，高度圆角与顶栏其余按钮完全统一 */
 .actor-button,
 .actor-input {
-  padding: 3px 9px;
+  height: 28px;
   border-radius: var(--r-pill);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1;
 }
 
 .actor-button {
-  border: 1px solid transparent;
-  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
   color: var(--text-2);
+  box-shadow: none;
   cursor: pointer;
-  font-weight: 600;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
-.actor-button::before {
-  content: '你是谁：';
-  font-weight: 400;
-  color: var(--text-3);
+.actor-icon {
+  flex: none;
+  opacity: 0.72;
+}
+
+.actor-button:hover .actor-icon {
+  opacity: 1;
 }
 
 .actor-button:hover {
-  border-color: var(--line-strong);
+  border-color: var(--accent-line);
   background: var(--surface);
   color: var(--text);
 }
 
 .actor-input {
-  width: 96px;
+  width: 100px;
+  padding: 0 10px;
   border: 1px solid var(--accent);
   background: var(--surface);
   color: var(--text);
   font-family: inherit;
-  font-weight: 600;
+  font-weight: 500;
   outline: none;
 }
 
 .reset-button {
-  padding: 3px 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--text-2);
   font-size: 12px;
-  /* 文案在「重置画布」和「确定重置？」之间切换，宽度一变按钮就在鼠标底下移位，
-     第二下很可能点空（实测点空之后它会自己收回，用户以为按钮坏了）。
-     给一个够放下两个文案的定宽，位置就不动了。 */
-  /* 88 还不够：确认态加了 font-weight: 600，字更宽，按钮还是会变宽 6px。
-     留够 104 —— 位置一动不动比省那十几个像素重要。 */
-  min-width: 104px;
-  text-align: center;
+  font-weight: 500;
+  line-height: 1;
+  box-shadow: none;
+  white-space: nowrap;
+  /* 定宽防止「重置画布」切到「确定重置？」时按钮移位导致第二下点空 */
+  min-width: 108px;
+}
+
+.reset-button svg {
+  flex: none;
+  opacity: 0.72;
+  transition: transform 180ms ease, opacity 120ms ease;
+}
+
+.reset-button:hover:not(:disabled) {
+  border-color: #fecaca;
+  background: var(--danger-weak);
+  color: var(--danger);
+}
+
+.reset-button:hover:not(:disabled) svg {
+  opacity: 1;
+  transform: rotate(-35deg);
 }
 
 /* 第二下才真的清空。红色是唯一一次用在这个界面上，因为它是唯一不可撤销的操作。 */
-.reset-button[data-confirm] {
+.reset-button[data-confirm],
+.reset-button[data-confirm]:hover:not(:disabled) {
   background: var(--danger);
   border-color: var(--danger);
   color: #fff;
   font-weight: 600;
+}
+
+.reset-button[data-confirm] svg {
+  opacity: 1;
 }
 
 .save-badge {

@@ -1790,7 +1790,7 @@ export function App({
               autoFocus
               defaultValue={actorName}
               maxLength={12}
-              aria-label="你的名字"
+              aria-label="当前用户昵称"
               onBlur={(event) => commitActorName(event.currentTarget.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') event.currentTarget.blur();
@@ -1802,9 +1802,24 @@ export function App({
               className="actor-button"
               type="button"
               onClick={() => setEditingActor(true)}
-              title="点一下改名字。多人同时编辑时，操作日志里靠它区分是谁改的。"
+              title="当前用户昵称（点击可修改，多人协作时在日志中区分操作者）"
             >
-              {actorName}
+              <svg
+                className="actor-icon"
+                width="13"
+                height="13"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="8" cy="5.2" r="2.7" />
+                <path d="M3 13.5c.8-2.4 2.7-3.7 5-3.7s4.2 1.3 5 3.7" />
+              </svg>
+              <span>{actorName}</span>
             </button>
           )}
           <button

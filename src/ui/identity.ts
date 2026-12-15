@@ -16,7 +16,7 @@ import type { ActorId } from '../types/canvas';
 
 export const ACTOR_KEY = 'ai-canvas.actor.v1';
 
-/** 没起名字的时候叫这个 —— 比 `user:local` 人话一点。 */
+/** 没起名字时的默认用户昵称 —— 日志里读作「我 · 3 次改动」最自然。 */
 export const DEFAULT_ACTOR_NAME = '我';
 
 /** 署名上限。日志那一行放不下更长的，而且长名字会把「3 次改动」挤出去。 */
