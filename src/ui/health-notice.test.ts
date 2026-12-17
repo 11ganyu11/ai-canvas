@@ -87,6 +87,8 @@ describe('画布体检提示 · 只报真正硬伤（warn），屏蔽 info 噪�
       {
         kind: 'overlap',
         title: '「b」和「c」叠住了',
+        detail: '',
+        suggestion: '',
         elementIds: ['b', 'c'],
         signature: 'overlap:b,c',
       },
@@ -123,7 +125,7 @@ describe('画布体检提示 · 只报真正硬伤（warn），屏蔽 info 噪�
     expect(loadDismissedItems(storage)).toEqual([]);
   });
 
-  it('多条 warn 时标题写成「N 处异常 · 第一条」，最多展示三条明细', () => {
+  it('多条 warn 时仅限制摘要，展开列表仍可查看全部明细', () => {
     const notice = buildHealthNotice(
       report(
         ['a', 'b', 'c', 'd'].map((id) =>
@@ -134,7 +136,7 @@ describe('画布体检提示 · 只报真正硬伤（warn），屏蔽 info 噪�
     expect(notice?.count).toBe(4);
     expect(notice?.headline).toBe('4 处异常 · 「a」重叠');
     expect(notice?.detail.split(' · ')).toHaveLength(2);
-    expect(notice?.items).toHaveLength(3);
+    expect(notice?.items).toHaveLength(4);
   });
 
   it('只有一条时不写「1 处异常」，标题本身就是一句话', () => {

@@ -466,7 +466,7 @@ export const arrangeElementsTool: ToolDefinition<ArrangeElementsArgs, ArrangeEle
     '想让连线跟着动，把它的两端一起列进来就行。它只改坐标，不删不建，随时可以一键撤销。',
   parameters,
   risk: 'low',
-  requiresConfirmation: false,
+  requiresConfirmation: true,
   validate,
   execute,
 };

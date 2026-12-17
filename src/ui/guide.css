@@ -15,97 +15,50 @@
 }
 .proj-guide:hover { background: var(--accent-weak); }
 
-/* 说明随世界坐标缩放。只有按钮接收指针事件，框选、拖动仍交给画布。 */
-.canvas-guide {
-  position: absolute;
-  width: 636px;
-  height: 600px;
-  color: var(--text);
-  pointer-events: none;
-}
-.canvas-guide header, .canvas-guide footer, .canvas-guide h3, .canvas-guide button {
-  display: flex;
-  align-items: center;
-}
-.canvas-guide header { height: 88px; gap: 12px; padding-bottom: 14px; }
-.canvas-guide h2 { font-size: 28px; line-height: 1.4; margin: 0; }
-.canvas-guide p { margin: 0; font-size: 15px; line-height: 1.85; color: var(--text-2); }
-.canvas-guide header p { font-size: 14px; }
-.guide-progress { margin-left: auto; font-size: 14px; color: var(--text-2); font-weight: 600; }
-.guide-progress div { display: flex; gap: 4px; margin-top: 6px; }
-.guide-progress i { width: 24px; height: 5px; border-radius: 6px; background: #dce2f0; }
-.guide-progress .is-done { background: var(--ok); }
-.canvas-guide button {
-  pointer-events: auto;
-  cursor: pointer;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--accent);
-  background: var(--surface);
-  border: 1px solid var(--accent-line);
-  border-radius: 10px;
-  padding: 9px 15px;
-  gap: 6px;
-  box-shadow: var(--shadow-sm);
-}
-.canvas-guide .guide-hide { margin-left: 8px; font-weight: 500; color: var(--text-2); border-color: var(--line); padding: 7px 12px; }
-.canvas-guide button:hover, .canvas-guide button[aria-pressed="true"] { background: var(--accent-weak); color: var(--accent-hover); }
-.canvas-guide button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.guide-sheet {
-  padding: 0 30px;
-  border-radius: 22px;
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--line), 0 3px 6px #29387206, 0 12px 36px #2938720c;
-}
-.guide-sheet > div { position: relative; padding-top: 20px; }
-.guide-note { height: 130px; }
-.guide-sheet .guide-flow { height: 168px; padding-top: 14px; border-top: 1px solid var(--line); }
-.guide-ai { height: 152px; border-top: 1px solid var(--line); }
-.canvas-guide h3 { margin: 0 0 6px; font-size: 18px; line-height: 30px; gap: 12px; }
-.canvas-guide h3 span {
-  width: 28px;
-  line-height: 28px;
-  border-radius: 50%;
-  font-size: 15px;
-  text-align: center;
-  background: var(--accent-weak);
-  color: var(--accent);
-}
-.canvas-guide h3.is-done span { color: white; background: var(--ok); }
-.guide-sheet p { margin-left: 40px; }
-.canvas-guide kbd {
-  padding: 1px 5px;
+/* Guide content is stored as ordinary editable canvas elements. Only progress remains in app chrome. */
+.guide-status {
+  flex: none;
+  margin: 12px 8px 16px;
+  padding: 12px 11px;
   border: 1px solid var(--line);
-  border-bottom-width: 2px;
-  border-radius: 5px;
-  background: var(--surface-2);
-  font: 500 13px/1.4 system-ui, sans-serif;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
 }
-.guide-flow button, .guide-ai button { position: absolute; right: 10px; top: 25px; }
-.guide-sheet .guide-ai { padding-top: 30px; }
-.canvas-guide .guide-prompt { top: 54px; color: white; background: var(--accent); border-color: var(--accent); }
-.canvas-guide .guide-prompt:hover { color: white; background: var(--accent-hover); }
-.canvas-guide footer { height: 62px; justify-content: space-between; color: var(--text-2); font-size: 14px; }
-.canvas-guide footer button { background: var(--accent-weak); border-color: transparent; }
-.canvas-guide footer button:hover { border-color: var(--accent-line); }
+.guide-status-head { display: flex; justify-content: space-between; align-items: center; color: var(--text); }
+.guide-status-head strong { font-size: 13px; }
+.guide-status-head span { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+.guide-status-track { display: flex; gap: 4px; margin: 8px 0 10px; }
+.guide-status-track i { height: 4px; flex: 1; border-radius: 4px; background: var(--surface-3); }
+.guide-status-track i.is-done { background: var(--ok); }
+.guide-status ol { display: grid; gap: 6px; list-style: none; padding: 0; margin: 0 0 9px; }
+.guide-status li { position: relative; padding-left: 16px; line-height: 1.5; }
+.guide-status li::before { content: ''; position: absolute; left: 1px; top: 4px; width: 8px; height: 8px; border: 1px solid var(--line-strong); border-radius: 50%; }
+.guide-status li.is-done { color: var(--ok); }
+.guide-status li.is-done::before { content: '✓'; top: 0; width: auto; height: auto; border: 0; font-size: 12px; font-weight: 700; }
+.guide-model { padding: 7px 0; margin: 0; border-top: 1px solid var(--line); line-height: 1.5; overflow-wrap: anywhere; }
+.guide-status button { width: 100%; display: flex; justify-content: center; align-items: center; gap: 5px; margin-top: 7px; padding: 7px 6px; border: 1px solid var(--accent-line); border-radius: 6px; color: var(--accent); background: var(--accent-weak); font: inherit; font-weight: 600; cursor: pointer; }
+.guide-status button:hover { border-color: var(--accent); }
+.guide-status .guide-status-create { color: var(--text-2); border-color: var(--line); background: var(--surface); }
 .canvas-shell.has-guide { container-type: inline-size; }
-.has-guide .canvas-hint { display: none; }
-.has-guide ~ .chat-launcher { bottom: auto; top: 66px; }
-@media (max-width: 980px) {
-  .has-guide ~ .chat-launcher { top: 10px; }
+.canvas-shell.has-guide .canvas-hint { display: none; }
+
+/* 给指南的「恢复指南布局」和右下角缩放控件各留出空间。 */
+@container (min-width: 700px) and (max-width: 1140px) {
+  .has-guide .canvas-dock { left: calc(50% - 102px); }
 }
-@container (min-width: 692px) and (max-width: 1120px) {
-  .has-guide .canvas-dock { left: calc(50% - 100px); }
-}
-@container (max-width: 940px) {
+@container (max-width: 960px) {
   .has-guide .canvas-dock .dock-btn { padding-inline: 5px; }
 }
-@container (max-width: 840px) {
-  .has-guide .canvas-dock .dock-btn:not(.dock-btn-accent) span:not(.dock-caret) { display: none; }
-  .has-guide .canvas-dock .dock-btn.dock-btn-accent span:not(.dock-caret) { display: inline; }
+@container (min-width: 861px) and (max-width: 900px) {
+  .has-guide .canvas-dock { gap: 2px; }
+  .has-guide .canvas-dock .dock-btn { padding-inline: 4px; gap: 3px; }
 }
-@container (max-width: 691px) {
+@container (max-width: 860px) {
+  .has-guide .canvas-dock .dock-btn:not(.dock-btn-accent) span:not(.dock-caret) { display: none; }
+}
+@container (max-width: 699px) {
   .has-guide .canvas-zoom-dock { bottom: 72px; }
   .has-guide .canvas-style-dock { flex-wrap: wrap; justify-content: center; }
 }

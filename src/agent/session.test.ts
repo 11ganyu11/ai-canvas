@@ -37,6 +37,7 @@ function fixtureStore(): CanvasStoreApi {
 }
 
 interface HarnessOptions {
+  reviewWholeTurn?: boolean;
   rules?: MockRule[];
   /** 注册测试专属工具。写成回调是为了不用 any —— register 是泛型的。 */
   tools?: (registry: ToolRegistry) => void;
@@ -60,6 +61,7 @@ function harness(options: HarnessOptions = {}): Harness {
   options.tools?.(registry);
 
   const session = createAgentSession({
+    reviewWholeTurn: options.reviewWholeTurn,
     registry,
     store,
     builder: createContextBuilder(),
@@ -359,7 +361,93 @@ describe('工具失败不拖垮画布', () => {
 
 /* ====================================================== 先确认后执行 ==== */
 
+describe('整轮方案确认', () => {
+  const setup = (maxToolSteps = 30) => harness({
+    mode: 'plan_then_execute', reviewWholeTurn: true, maxToolSteps,
+    tools: registry => registry.register(makeWipeTool()),
+    rules: [{
+      name: 'replace', match: /替换/, reply: '准备替换',
+      calls: ctx => [
+        { id: ctx.nextCallId(), name: 'wipe_elements', arguments: { ids: ['n1'] } },
+        { id: ctx.nextCallId(), name: 'create_elements',
+          arguments: { elements: [{ type: 'note', text: '重新设计', x: 32, y: 20 }] } },
+      ],
+    }],
+  });
+
+  it('两次写入只确认一次，预览和最终画布一致，撤销重做各一步', async () => {
+    const { session, store } = setup();
+    const before = store.listElements();
+    const events = await collect(session, '替换');
+    expect(events.filter(e => e.type === 'pending_approval')).toHaveLength(1);
+    expect(resultsOf(events)).toHaveLength(0);
+    const pending = session.getPendingAction()!;
+    expect(pending.review?.steps).toBe(2);
+    expect(pending.review?.patch.ops.map(op => op.kind)).toEqual(['add', 'remove']);
+    expect(store.listElements()).toEqual(before);
+    expect(store.getLog()).toHaveLength(0);
+    store.setViewport({ x: 20, y: 5, zoom: 0.5 });
+    for await (const e of session.resolveApproval({ kind: 'approve', actionId: pending.id })) {
+      expect(e.type).not.toBe('pending_approval');
+    }
+    expect(store.listElements()).toEqual(pending.review!.doc.elements);
+    expect(store.getLog()).toHaveLength(1);
+    expect(store.getLog()[0]?.source).toBe('agent');
+    store.undo();
+    expect(store.listElements()).toEqual(before);
+    store.redo();
+    expect(store.listElements()).toEqual(pending.review!.doc.elements);
+  });
+
+  it.each(['拒绝', '改动', '停止', '超限'])('%s时不发布中间结果', async reason => {
+    const { session, store } = setup(reason === '超限' ? 1 : 30);
+    await collect(session, '替换');
+    if (reason === '改动') store.updateElements([{ id: 'n1', patch: { text: '保留新编辑' } }]);
+    if (reason === '停止') session.abort();
+    const pending = session.getPendingAction();
+    if (reason === '超限') expect(pending).toBeNull();
+    else {
+      for await (const _ of session.resolveApproval({ kind: reason === '拒绝' ? 'reject' : 'approve', actionId: pending!.id })) { /* 完成响应 */ }
+    }
+    expect(store.getElement('n1')).toBeDefined();
+    if (reason === '改动') expect(store.getElement('n1')).toMatchObject({ text: '保留新编辑' });
+    expect(store.getLog().filter(p => p.source === 'agent')).toHaveLength(0);
+    expect(session.getMessages().some(m => m.role === 'tool')).toBe(false);
+  });
+
+  it('不涉及写入时正常回答，无需确认', async () => {
+    const { session } = harness({ mode: 'plan_then_execute', reviewWholeTurn: true });
+    const events = await collect(session, '画布上有什么');
+    expect(typesOf(events)).toContain('text_delta');
+    expect(session.getPendingAction()).toBeNull();
+  });
+});
+
 describe('先确认后执行（plan_then_execute）', () => {
+  it('新增便签先预览，批准前无写入，批准后仍能撤销', async () => {
+    const { session, store } = harness({ mode: 'plan_then_execute' });
+    const before = store.listElements();
+    await collect(session, '加个便签：周五开会');
+    const action = session.getPendingAction();
+    expect(action?.preview).toContain('周五开会');
+    expect(session.getHistory()[0]?.toolCalls[0]?.status).toBe('pending_approval');
+    expect(store.listElements()).toEqual(before);
+    expect(store.getLog()).toHaveLength(0);
+    for await (const _ of session.resolveApproval({ kind: 'approve', actionId: action!.id })) { /* 消费执行结果 */ }
+    expect(store.listElements()).toHaveLength(before.length + 1);
+    store.undo();
+    expect(store.listElements()).toEqual(before);
+  });
+
+  it('拒绝一批创建不会留下画布修改或撤销记录', async () => {
+    const { session, store } = harness({ mode: 'plan_then_execute' });
+    const before = store.listElements();
+    await collectApproving(session, '帮我画个流程图', [{ kind: 'reject', actionId: 'pending-1' }]);
+    expect(session.getHistory()[0]?.toolCalls[0]?.status).toBe('rejected');
+    expect(store.listElements()).toEqual(before);
+    expect(store.getLog()).toHaveLength(0);
+  });
+
   const planMode: HarnessOptions = { mode: 'plan_then_execute', rules: [wipeRule()], tools: (r) => r.register(makeWipeTool()) };
 
   it('高风险工具会停下来等用户点头', async () => {

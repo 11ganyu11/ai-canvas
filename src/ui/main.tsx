@@ -4,6 +4,7 @@ import { App } from './App';
 import { createDefaultBackend } from '../canvas/persistence';
 import { roomFromSearch } from '../canvas/http-sync';
 import { loadInitialWorkspace } from './initial-workspace';
+import { applyTheme, loadTheme } from './canvas-prefs';
 
 const container = document.getElementById('root');
 if (container === null) throw new Error('找不到 #root —— index.html 被改坏了');
@@ -20,6 +21,7 @@ if (container === null) throw new Error('找不到 #root —— index.html 被�
  * 兜底文档，这里拿到的一定是一份能用的画布。
  */
 async function bootstrap(): Promise<void> {
+  applyTheme(loadTheme());
   const backend = createDefaultBackend();
   // 项目清单 + 当前项目 + 它的文档/日志，一次读齐。
   //

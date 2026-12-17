@@ -3,6 +3,7 @@ import type { ExecutionMode } from '../agent/protocol';
 import {
   CANVAS_BG_OPTIONS,
   SHORTCUT_ENTRIES,
+  THEMES, applyTheme, loadTheme, saveTheme, type Theme,
   type CanvasBackground,
 } from './canvas-prefs';
 import { describeExecutionMode } from './execution-mode';
@@ -279,6 +280,15 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<SettingsTab>('ai');
+  const [theme, setTheme] = useState(loadTheme);
+  useEffect(() => {
+    if (theme !== 'system') return;
+    const system = window.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => applyTheme('system');
+    sync();
+    system.addEventListener('change', sync);
+    return () => system.removeEventListener('change', sync);
+  }, [theme]);
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
 
@@ -607,14 +617,14 @@ export function SettingsModal({
                 </div>
               </section>
 
-              {/* 2. Agent 执行策略（即时生效） */}
+              {/* 2. Agent 执行策略 */}
               <section className="settings-card">
                 <div className="settings-card-head">
                   <div>
                     <h3 className="settings-card-title">Agent 执行策略</h3>
-                    <p className="settings-card-desc">控制 Agent 修改画布的授权方式与单轮最大步数。</p>
+                    <p className="settings-card-desc">控制助手修改画布的权限和单轮最大步数。</p>
                   </div>
-                  <span className="settings-pill">即时生效</span>
+                  <span className="settings-pill">下一轮生效</span>
                 </div>
 
                 <div className="settings-row">
@@ -799,6 +809,27 @@ export function SettingsModal({
                   </div>
                   <span className="settings-pill">即时生效</span>
                 </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <span className="settings-row-label">界面主题</span>
+                    <span className="settings-hint">适用于所有项目，保留画布原始配色。</span>
+                  </div>
+                  <div className="settings-segment is-compact" role="group" aria-label="界面主题">
+                    {(Object.keys(THEMES) as Theme[]).map(value => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={`settings-seg-btn${theme === value ? ' is-active' : ''}`}
+                        aria-pressed={theme === value}
+                        onClick={() => { setTheme(value); saveTheme(value); }}
+                      >
+                        {THEMES[value]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="settings-divider" />
 
                 <div className="settings-row-info">
                   <span className="settings-row-label">

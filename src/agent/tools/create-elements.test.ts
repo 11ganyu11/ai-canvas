@@ -408,9 +408,9 @@ describe('create_elements · 元数据（写给模型看的那部分）', () => 
     for (const t of ['text', 'shape', 'note', 'connector']) expect(json).toContain(t);
   });
 
-  it('风险定成中风险，但不强制二次确认（整批一次 patch，一键可撤销）', () => {
+  it('风险分级与先确认策略独立', () => {
     expect(createElementsTool.risk).toBe('medium');
-    expect(createElementsTool.requiresConfirmation).toBe(false);
+    expect(createElementsTool.requiresConfirmation).toBe(true);
   });
 
   it('能进 registry 的模型视图，且不含任何函数', () => {

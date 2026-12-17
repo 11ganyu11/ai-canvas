@@ -43,6 +43,8 @@ export interface ProjectMeta {
   id: string;
   /** 以标记定位练习项目，重命名后仍可从指南入口返回。 */
   guide?: 'open' | 'hidden';
+  /** 已迁移到原生画布说明元素的布局版本。只在首次升级时整理一次。 */
+  guideLayout?: 2 | 3;
   name: string;
   createdAt: string;
   /** 最后一次改动的时间。列表按它倒序 —— 最近画的在最上面。 */
@@ -127,6 +129,7 @@ function toMeta(raw: unknown): ProjectMeta | null {
     id,
     name,
     ...(raw['guide'] === 'open' || raw['guide'] === 'hidden' ? { guide: raw['guide'] } : {}),
+    ...(raw['guideLayout'] === 2 || raw['guideLayout'] === 3 ? { guideLayout: raw['guideLayout'] } : {}),
     createdAt,
     updatedAt,
     // 老版本没有这个字段：当 0 就行，它只影响列表里显示的数字。

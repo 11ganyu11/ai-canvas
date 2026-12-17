@@ -1881,6 +1881,8 @@ button.ghost:hover:not(:disabled) {
   background: #10b981;
 }
 
+.run-dot.is-waiting { background: var(--warn); }
+
 .run-dot.is-live {
   background: #3b82f6;
   box-shadow: 0 0 0 3px color-mix(in srgb, #3b82f6 22%, transparent);
@@ -2007,6 +2009,7 @@ button.ghost:hover:not(:disabled) {
 }
 
 .approval-card {
+  overflow-wrap: anywhere;
   border: 1px solid #fcd34d;
   border-radius: var(--r-md);
   background: var(--warn-weak);
@@ -2035,6 +2038,12 @@ button.ghost:hover:not(:disabled) {
 
 .approval-actions button {
   box-shadow: none;
+}
+
+.approval-actions button:first-child {
+  background: var(--accent-solid, var(--accent));
+  color: white;
+  border-color: transparent;
 }
 
 .chat-status {
@@ -3605,7 +3614,11 @@ button.ghost:hover:not(:disabled) {
   top: calc(100% + 8px);
   right: 0;
   z-index: 60;
-  width: 300px;
+  width: min(420px, calc(100vw - 24px));
+  max-height: min(70vh, 620px);
+  display: flex;
+  flex-direction: column;
+  white-space: normal;
   padding: 10px 12px;
   border-radius: 13px;
   border: 1px solid rgba(15, 23, 42, 0.1);
@@ -3643,6 +3656,9 @@ button.ghost:hover:not(:disabled) {
 }
 
 .health-pop-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -3651,9 +3667,19 @@ button.ghost:hover:not(:disabled) {
 
 .health-pop-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 4px;
 }
+
+.health-pop-details { min-width: 0; flex: 1; }
+.health-pop-details[open] { background: var(--surface-2); border-radius: 8px; }
+.health-pop-item::after { content: '展开'; margin-left: auto; flex: none; font-size: 11px; color: var(--accent); }
+.health-pop-details[open] .health-pop-item::after { content: '收起'; }
+.health-pop-details[open] .health-pop-text { white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 600; }
+.health-pop-body { padding: 0 10px 10px; font-size: 12px; color: var(--text-2); line-height: 1.6; overflow-wrap: anywhere; }
+.health-pop-body p { margin: 0 0 6px; }
+.health-pop-body div { color: var(--text-3); white-space: pre-wrap; }
+.health-locate { padding: 5px; font-size: 12px; border: none; box-shadow: none; color: var(--accent); }
 
 .health-pop-item {
   display: flex;

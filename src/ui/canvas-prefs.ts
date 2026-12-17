@@ -5,6 +5,29 @@
  */
 
 export const CANVAS_BG_KEY = 'ai-canvas.bg.v1';
+const THEME_KEY = 'ai-canvas.theme.v1';
+export const THEMES = { light: '浅色', dark: '夜间', system: '跟随系统' } as const;
+export type Theme = keyof typeof THEMES;
+
+export function loadTheme(): Theme {
+  try {
+    const value = localStorage.getItem(THEME_KEY);
+    if (value === 'dark' || value === 'system') return value;
+  } catch { /* 存储不可用时沿用原有浅色界面 */ }
+  return 'light';
+}
+
+export function applyTheme(theme: Theme): void {
+  const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+}
+
+export function saveTheme(theme: Theme): void {
+  applyTheme(theme);
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch { /* 本次会话仍然生效 */ }
+}
 
 export type CanvasBackground = 'dots' | 'grid' | 'blank';
 
@@ -17,7 +40,7 @@ export const CANVAS_BG_OPTIONS: readonly {
 }[] = [
   { value: 'dots', label: '点阵', hint: '柔和参考点' },
   { value: 'grid', label: '方格', hint: '精细对齐网格' },
-  { value: 'blank', label: '纯白', hint: '纯净演示视图' },
+  { value: 'blank', label: '纯色', hint: '纯净演示视图' },
 ];
 
 export function normalizeCanvasBackground(raw: unknown): CanvasBackground {

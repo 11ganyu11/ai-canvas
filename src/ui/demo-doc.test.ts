@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryBackend } from '../canvas/persistence';
-import { loadProjectState, readProject, writeProject } from '../canvas/projects';
+import { loadProjectState, readProject, writeIndex, writeProject } from '../canvas/projects';
 import { loadInitialWorkspace } from './initial-workspace';
 import { saveChatState } from './chat-storage';
 import { createCanvasStore } from '../canvas/store';
@@ -18,7 +18,16 @@ describe('画布使用指南', () => {
     const state = await loadInitialWorkspace(backend, false);
     expect((await loadInitialWorkspace(backend, false)).projects).toMatchObject([{ guide: 'open' }]);
     expect(state.projects[0]?.name).toBe(GUIDE_TITLE);
-    expect(state.doc.elements).toHaveLength(7);
+    expect(state.doc.elements).toHaveLength(20);
+    expect(state.doc.elements.filter(el => el.type === 'text')).toHaveLength(13);
+    for (const [id, gesture, action] of [
+      ['zoom', '鼠标滚轮', '缩放'], ['pan', '按住鼠标中键拖动', '平移'], ['undo', 'Ctrl + Z', '撤销'],
+    ]) {
+      expect(state.doc.elements.find(el => el.id === 'g-key-' + id)).toMatchObject({
+        type: 'text', text: gesture, meta: { createdBy: 'system:guide' },
+      });
+      expect(state.doc.elements.find(el => el.id === 'g-action-' + id)).toMatchObject({ type: 'text', text: action });
+    }
     expect(state.log).toEqual([]);
     expect(analyzeCanvas(state.doc.elements).findings.filter(f => f.severity === 'warn')).toEqual([]);
     expect(guideProgress(state.doc, [])).toEqual([false, false, false]);
@@ -47,6 +56,58 @@ describe('画布使用指南', () => {
     expect(state.currentId).toBe(old.currentId);
     expect(state.chat?.blocks).toHaveLength(1);
     expect(state.projects).toHaveLength(1);
+  });
+
+  it('把已存在的旧指南升级为真实说明元素并保留练习进度与用户内容', async () => {
+    const backend = createMemoryBackend();
+    const state = await loadInitialWorkspace(backend, false);
+    await writeIndex(backend, state.projects.map(({ guideLayout: _layout, ...project }) => project), state.currentId);
+    const legacy = loadDemoDoc();
+    legacy.elements = legacy.elements.filter(el => !el.id.startsWith('g-'));
+    legacy.elements = legacy.elements.map(el => {
+      if (el.id === 'n1') return { ...el, text: '我的便签内容', x: 340, y: 52 };
+      if (el.id === 's1' && el.type === 'shape') return { ...el, x: 40, y: 212 };
+      return el;
+    });
+    legacy.elements.push({
+      id: 'user-note', type: 'note', text: '保留我的新内容', z: 30, x: 20, y: 500, width: 180, height: 80,
+      rotation: 0, style: {}, meta: { createdAt: legacy.updatedAt, updatedAt: legacy.updatedAt, createdBy: 'user:local' },
+    });
+    await writeProject(backend, state.currentId, legacy, []);
+    const migrated = await loadInitialWorkspace(backend, false);
+    expect(migrated.doc.elements).toHaveLength(21);
+    expect(migrated.doc.elements.find(el => el.id === 'g-title')?.type).toBe('text');
+    expect(migrated.doc.elements.find(el => el.id === 'n1')).toMatchObject({ text: '我的便签内容', x: 430, y: 150 });
+    expect(migrated.doc.elements.find(el => el.id === 's1')).toMatchObject({ x: 430, y: 322 });
+    expect(migrated.doc.elements.find(el => el.id === 'user-note')).toMatchObject({ text: '保留我的新内容', x: 20, y: 500 });
+    const movedTitle = migrated.doc.elements.map(el => el.id === 'g-title' && el.type === 'text' ? { ...el, x: 222 } : el);
+    await writeProject(backend, migrated.currentId, { ...migrated.doc, elements: movedTitle }, migrated.log);
+    expect((await loadInitialWorkspace(backend, false)).doc.elements.find(el => el.id === 'g-title')).toMatchObject({ x: 222 });
+  });
+
+  it.each(['默认', '改写', '删除'])('升级原生指南时尊重用户对提示和练习的修改（%s）', async mode => {
+    const backend = createMemoryBackend();
+    const state = await loadInitialWorkspace(backend, false);
+    const doc = state.doc;
+    doc.elements = doc.elements.filter(el => !/^g-(key|action)-/.test(el.id) && el.id !== 's4');
+    const title = doc.elements.find(el => el.id === 'g-title');
+    if (title?.type !== 'text') throw new Error('缺少标题');
+    Object.assign(title, { x: 40, y: 34, width: 580 });
+    const text = mode === '默认' ? '滚轮：缩放画布　·　按住鼠标中键并拖动：平移画布　·　Ctrl+Z：撤销' : '自定义提示';
+    if (mode !== '删除') doc.elements.push({ ...title, id: 'g-subtitle', text, x: 42, y: 88, width: 860, height: 32 });
+    const store = createCanvasStore({ doc });
+    store.updateElements([{ id: 'n1', patch: { x: 530, text: '我的练习' } }]);
+    await writeProject(backend, state.currentId, store.getDoc(), store.getLog());
+    await writeIndex(backend, [{ ...state.projects[0]!, guideLayout: 2 }], state.currentId);
+    const ready = await loadInitialWorkspace(backend, false);
+    const elements = ready.doc.elements;
+    expect(ready.projects[0]).toMatchObject({ guideLayout: 3, elementCount: elements.length });
+    expect(elements.some(el => el.id === 'g-key-pan')).toBe(mode === '默认');
+    expect(elements.some(el => el.id === 'g-subtitle')).toBe(mode === '改写');
+    expect(elements.some(el => el.id === 's4')).toBe(false);
+    expect(elements.find(el => el.id === 'n1')).toMatchObject({ x: 530, text: '我的练习' });
+    expect(ready.log).toEqual(store.getLog());
+    expect((await loadInitialWorkspace(backend, false)).doc).toEqual(ready.doc);
   });
 
   it('编辑、连线及 Agent 操作都由实际结果判定，撤销可回到上一步', async () => {
@@ -88,7 +149,7 @@ describe('画布使用指南', () => {
     store.updateElements(buildBeautifySpecs(before).specs);
     const broken = store.listElements();
     await writeProject(backend, state.currentId, store.getDoc(), store.getLog());
-    const loaded = await loadInitialWorkspace(backend, false);
+    const loaded = await readProject(backend, state.projects[0]!);
     const reopened = createCanvasStore({ doc: loaded.doc, log: loaded.log });
     expect(recoverTidiedGuide(reopened)).toBe(true);
     const layout = (elements: CanvasDoc['elements']) => elements.map(({ meta, ...rest }) => rest);
@@ -109,7 +170,7 @@ describe('画布使用指南', () => {
     const added = store.listElements().find(el => el.meta.createdBy !== 'system:guide');
     expect(recoverTidiedGuide(store)).toBe(false);
     store.updateElements(guideLayoutSpecs(store, template.elements));
-    expect(store.getElement('n1')).toMatchObject({ x: 340, y: 106, text: '整理后写的文字' });
+    expect(store.getElement('n1')).toMatchObject({ x: 430, y: 150, text: '整理后写的文字' });
     expect(store.getElement(added!.id)).toEqual(added);
     expect(guideLayoutSpecs(store, template.elements)).toEqual([]);
   });

@@ -30,7 +30,7 @@ export function normalizeExecutionMode(raw: unknown): ExecutionMode {
 
 /** 显示给用户看的一句话说明。 */
 export function describeExecutionMode(mode: ExecutionMode): string {
-  return mode === 'plan_then_execute' ? '先确认（改画布前停下来问你）' : '自动执行（随时可撤销）';
+  return mode === 'plan_then_execute' ? '整轮预览后只确认一次，可一次撤销。查询直接执行。' : '自动执行（随时可撤销）';
 }
 
 export function loadExecutionMode(): ExecutionMode {

@@ -336,9 +336,9 @@ describe('update_elements · 元数据', () => {
     expect(updateElementsTool.description.length).toBeGreaterThan(20);
   });
 
-  it('风险是 medium，不需要二次确认（可精确撤销）', () => {
+  it('风险分级与先确认策略独立', () => {
     expect(updateElementsTool.risk).toBe('medium');
-    expect(updateElementsTool.requiresConfirmation).toBe(false);
+    expect(updateElementsTool.requiresConfirmation).toBe(true);
   });
 
   it('描述里说清「颜色这类样式写在 style 里」', () => {

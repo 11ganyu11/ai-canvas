@@ -22,7 +22,8 @@ import {
   type ClipboardPayload,
 } from '../canvas/clipboard';
 import { buildBeautifySpecs, recenterAnchors } from '../canvas/tidy';
-import { guideLayoutSpecs, recoverTidiedGuide } from '../canvas/guide-layout';
+import { GUIDE_LAYOUT, guideLayoutSpecs, recoverTidiedGuide } from '../canvas/guide-layout';
+import { prepareGuideProject } from './initial-workspace';
 import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/viewport';
 import { clearDoc, type DocBackend } from '../canvas/persistence';
 import {
@@ -68,7 +69,7 @@ import {
   type ShapeKind,
 } from '../types/canvas';
 import { CanvasView } from './CanvasView';
-import { CanvasGuide, guideView } from './CanvasGuide';
+import { CanvasGuideStatus, guideView } from './CanvasGuide';
 import { GUIDE_ID, GUIDE_PROMPT, GUIDE_TITLE, guideProgress, loadDemoDoc } from './demo-doc';
 import { Minimap } from './Minimap';
 import { ProjectPanel } from './ProjectPanel';
@@ -157,6 +158,7 @@ import { LogPanel } from './LogPanel';
 import { useCanvasState } from './useCanvasState';
 import { createDocAutosave, type DocAutosave } from './doc-autosave';
 import './styles.css';
+import './night.css';
 
 /* 右键菜单的估算尺寸。真实值在挂上去之后由 `menuRef` 量，这里只是第一帧的兜底。 */
 const MENU_WIDTH = 208;
@@ -1700,7 +1702,7 @@ export function App({
       const leavingCount = store.listElements().length;
       const leavingId = currentProjectId;
       await writeProject(backend, leavingId, store.getDoc(), store.getLog());
-      const loaded = await readProject(backend, target);
+      const loaded = await prepareGuideProject(backend, target, await readProject(backend, target));
       const loadedChat = await loadChatState(backend, id);
       const alignedDoc =
         loaded.doc.title === target.name ? loaded.doc : { ...loaded.doc, title: target.name };
@@ -1719,8 +1721,8 @@ export function App({
         if (item.id === leavingId && item.elementCount !== leavingCount) {
           return { ...item, elementCount: leavingCount };
         }
-        if (item.id === id && (options.showGuide || item.elementCount !== loaded.doc.elements.length)) {
-          return { ...item, elementCount: loaded.doc.elements.length, ...(options.showGuide ? { guide: 'open' as const } : {}) };
+        if (item.id === id && (loaded.meta !== item || options.showGuide || item.elementCount !== loaded.doc.elements.length)) {
+          return { ...loaded.meta, elementCount: loaded.doc.elements.length, ...(options.showGuide ? { guide: 'open' as const } : {}) };
         }
         return item;
       });
@@ -1868,7 +1870,7 @@ export function App({
       const initial = asGuide ? { ...loadDemoDoc(), title: name } : createEmptyDoc(`doc-${id}`, name);
       const meta: ProjectMeta = {
         id, name, createdAt: at, updatedAt: at, elementCount: initial.elements.length,
-        ...(asGuide ? { guide: 'open' } : {}),
+        ...(asGuide ? { guide: 'open', guideLayout: GUIDE_LAYOUT } : {}),
       };
       // 先落盘：刷新之后这个「空项目」也得在，否则用户建完什么都没画就走了，
       // 回来发现项目列表里没有它。
@@ -1976,7 +1978,8 @@ export function App({
       }
 
       const nextCurrent = remaining[0]!;
-      const loaded = await readProject(backend, nextCurrent);
+      const loaded = await prepareGuideProject(backend, nextCurrent, await readProject(backend, nextCurrent));
+      remaining[0] = loaded.meta;
       const nextChat = await loadChatState(backend, nextCurrent.id);
       store.replaceDoc(loaded.doc, loaded.log);
       autosaveRef.current?.setKey(nextCurrent.id);
@@ -2137,15 +2140,21 @@ export function App({
                   <div className="health-pop-list">
                     {healthNotice.items.map((item, idx) => (
                       <div key={`${item.signature}-${idx}`} className="health-pop-row">
-                        <button
-                          type="button"
-                          className="health-pop-item"
-                          onClick={() => lookAtHealth(item.elementIds)}
-                          title="单击定位并选中查看"
-                        >
-                          <span className="health-pop-dot" aria-hidden="true" />
-                          <span className="health-pop-text">{item.title}</span>
-                        </button>
+                        <details className="health-pop-details">
+                          <summary className="health-pop-item">
+                            <span className="health-pop-dot" aria-hidden="true" />
+                            <span className="health-pop-text">{item.title}</span>
+                          </summary>
+                          <div className="health-pop-body">
+                            <p>{item.detail}</p>
+                            <p>{item.suggestion}</p>
+                            {item.elementIds.map(id => {
+                              const el = store.getElement(id);
+                              return el && <div key={id}>{id} · {isConnector(el) ? el.label || '连线' : el.text || '无文字'}</div>;
+                            })}
+                          </div>
+                        </details>
+                        <button type="button" className="health-locate" onClick={() => lookAtHealth(item.elementIds)}>定位</button>
                         <button
                           type="button"
                           className="health-pop-del"
@@ -2267,6 +2276,21 @@ export function App({
           onSelect={(id) => void switchProject(id)}
           onCreate={() => void createProject()}
           onGuide={remoteRoom === null ? openGuide : undefined}
+          guidePanel={showGuide ? (
+            <CanvasGuideStatus
+              progress={guideProgress(doc, store.getLog())}
+              missing={['n1', 's2', 's3'].some(id => !store.getElement(id))}
+              modelLabel={modelConfig.useMock ? '本地模拟，不会调用 AI 模型' : modelConfig.apiKey ? modelConfig.model : `${modelConfig.model}（缺少 API Key）`}
+              onPrompt={() => {
+                store.setSelection([]);
+                setChatDraft({ text: GUIDE_PROMPT, token: Date.now(), projectId: currentProjectId });
+                setPanelOpen(true);
+              }}
+              onCreate={() => void createProject()}
+              onRestore={() => void createProject(true)}
+              onHide={() => setGuideVisibility('hidden')}
+            />
+          ) : undefined}
           onRename={renameProject}
           onDelete={(id) => void deleteProject(id)}
         />
@@ -2912,23 +2936,6 @@ export function App({
           )}
 
           <CanvasView
-            guide={showGuide ? (
-              <CanvasGuide
-                progress={guideProgress(doc, store.getLog())}
-                missing={['n1', 's2', 's3'].some(id => !store.getElement(id))}
-                connecting={tool === 'connect'}
-                from={connectFrom}
-                onHide={() => setGuideVisibility('hidden')}
-                onConnect={() => { setConnectFrom(null); pickTool('connect'); }}
-                onPrompt={() => {
-                  store.setSelection([]);
-                  setChatDraft({ text: GUIDE_PROMPT, token: Date.now(), projectId: currentProjectId });
-                  setPanelOpen(true);
-                }}
-                onCreate={() => void createProject()}
-                onRestore={() => void createProject(true)}
-              />
-            ) : null}
             foundIds={foundSet}
             background={effectiveCanvasBg}
             projectNameById={projectNameById}
@@ -3223,6 +3230,7 @@ export function App({
           <LogPanel store={store} />
 
           <ChatPanel
+            background={effectiveCanvasBg}
             key={currentProjectId}
             backend={backend}
             projectId={currentProjectId}

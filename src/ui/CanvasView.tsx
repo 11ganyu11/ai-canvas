@@ -50,7 +50,6 @@ import { DrillOutIcon } from './icons';
 import { useCanvasState } from './useCanvasState';
 
 interface CanvasViewProps {
-  guide?: ReactElement | null;
   store: CanvasStoreApi;
   /** 鼠标现在干什么 —— 见 `src/ui/tool-mode.ts`。 */
   mode: ToolMode;
@@ -264,7 +263,6 @@ const SHAPE_OUTLINES: Partial<Record<ShapeKind, ReactElement>> = {
 };
 
 export function CanvasView({
-  guide,
   store,
   mode,
   onPlaced,
@@ -996,7 +994,6 @@ export function CanvasView({
       onDoubleClick={handleDoubleClick}
     >
       <div className="cv-world" style={worldStyle}>
-        {guide}
         <svg className="cv-connectors">
           {(() => {
             // 为同侧外绕连线（right→right 跨层长边 / left→left 回边）分配无遮挡外道 X 坐标：
@@ -1385,7 +1382,10 @@ export function CanvasView({
                 // 文字样式走内联：字号是世界坐标里的 px，`+` 放大时由
                 // `.cv-world` 的 transform 一并缩放，不需要另算。
                 style={{
-                  color: textStyleOf(el.style).color,
+                  // 只在深色底上提亮无填充的文字，保留实际样式和导出颜色。
+                  color: el.style?.fill === 'transparent' || (!el.style?.fill && el.type !== 'note')
+                    ? `light-dark(${textStyleOf(el.style).color}, oklch(from ${textStyleOf(el.style).color} max(l, 0.82) c h))`
+                    : textStyleOf(el.style).color,
                   fontSize: textStyleOf(el.style).fontSize,
                   fontWeight: textStyleOf(el.style).fontWeight,
                   textAlign: textStyleOf(el.style).textAlign,
@@ -1393,7 +1393,10 @@ export function CanvasView({
                 contentEditable={editing === el.id}
                 suppressContentEditableWarning
                 ref={(node) => {
-                  if (node && editing === el.id && document.activeElement !== node) node.focus();
+                  // 只在进入编辑时全选，后续重绘不能打断光标定位或中文输入。
+                  if (!node || editing !== el.id || document.activeElement === node) return;
+                  node.focus({ preventScroll: true });
+                  window.getSelection()?.selectAllChildren(node);
                 }}
                 onBlur={(event) => {
                   if (editing !== el.id) return;

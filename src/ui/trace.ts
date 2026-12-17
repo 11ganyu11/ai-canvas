@@ -122,6 +122,7 @@ export function summarizeRun(calls: readonly ToolCallView[]): RunSummary {
   const steps = calls.length;
   const changes = calls.reduce((sum, call) => sum + (call.patch?.ops.length ?? 0), 0);
   const failed = calls.filter((call) => call.status === 'failed').length;
+  const rejected = calls.filter((call) => call.status === 'rejected').length;
   const running = calls.filter(
     (call) => call.status === 'running' || call.status === 'pending_approval',
   ).length;
@@ -129,12 +130,17 @@ export function summarizeRun(calls: readonly ToolCallView[]): RunSummary {
   let text: string;
   if (steps === 0) {
     text = '没有调用工具';
+  } else if (calls.some(call => call.status === 'pending_approval')) {
+    text = changes ? `等待确认 · 此前已改动 ${changes} 处` : '等待确认 · 尚未改动画布';
   } else if (running > 0) {
     text = `执行中 · 已走 ${steps} 步`;
+  } else if (rejected === steps) {
+    text = '已跳过 · 未执行';
   } else {
     const parts = [`已完成 · ${steps} 步`];
     parts.push(changes > 0 ? `改动 ${changes} 处` : '只查看了画布');
     if (failed > 0) parts.push(`${failed} 步失败`);
+    if (rejected > 0) parts.push(`${rejected} 步跳过`);
     text = parts.join(' · ');
   }
 

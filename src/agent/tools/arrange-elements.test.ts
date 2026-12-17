@@ -401,9 +401,9 @@ describe('arrange_elements · 元数据', () => {
     expect(arrangeElementsTool.description.length).toBeGreaterThan(20);
   });
 
-  it('风险是 low，不需要二次确认（纯位置调整，一键撤销）', () => {
+  it('风险分级与先确认策略独立', () => {
     expect(arrangeElementsTool.risk).toBe('low');
-    expect(arrangeElementsTool.requiresConfirmation).toBe(false);
+    expect(arrangeElementsTool.requiresConfirmation).toBe(true);
   });
 
   it('描述里说清「连线不能摆」', () => {

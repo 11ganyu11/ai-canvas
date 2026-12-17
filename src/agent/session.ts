@@ -1,5 +1,6 @@
 import { isConnector, type ActorId, type CanvasStoreApi } from '../types/canvas';
 import { selectSkills } from './skills';
+import { beginReview, commitReview, reviewAction, type TurnReview } from './turn-review';
 import { SET_PLAN_TOOL_NAME, planStepsOf } from './tools/set-plan';
 import type {
   AgentEvent,
@@ -50,6 +51,8 @@ export interface AgentSessionOptions {
   builder: ContextBuilder;
   /** 默认 auto_with_rollback —— 先能用起来，高风险再切 plan_then_execute。 */
   mode?: ExecutionMode;
+  /** 内置工具只通过 canvas 产生改动，可以在隔离副本上完成整轮再确认。 */
+  reviewWholeTurn?: boolean;
   maxToolSteps?: number;
   actor?: ActorId;
   now?: () => Date;
@@ -108,6 +111,8 @@ export interface AgentSession {
 /* ============================================================ 内部状态 ==== */
 
 interface RunState {
+  draft?: TurnReview;
+  messages: AgentMessage[];
   text: string;
   record: ExecutionRecord;
   controller: AbortController;
@@ -173,22 +178,40 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
   }
 
   function needsApproval(s: RunState, call: ToolCall): boolean {
-    if (s.mode !== 'plan_then_execute') return false;
+    if (s.mode !== 'plan_then_execute' || s.draft) return false;
     return registry.get(call.name)?.requiresConfirmation === true;
   }
 
   /** 人类可读的预览文案。尽量说「改几个东西」，而不是把 JSON 糊到用户脸上。 */
   function describeCall(call: ToolCall): string {
     const args = call.arguments;
+    const brief = (text: string) => text.length > 28 ? text.slice(0, 28) + '…' : text;
+    const label = (id: unknown) => {
+      if (typeof id !== 'string') return '';
+      const el = store.getElement(id);
+      return brief(el && !isConnector(el) && el.text ? el.text : id);
+    };
+    const examples = (names: string[]) => names.length ? ' · ' + names.slice(0, 3).join('、') + (names.length > 3 ? '…' : '') : '';
+    if (call.name === 'tidy_canvas') return '整理整张画布的布局和样式，保留现有内容。';
     if (args !== null && typeof args === 'object') {
-      if ('elements' in args) {
-        const els = args.elements;
-        if (Array.isArray(els)) return `新建 ${els.length} 个元素`;
+      if ('elements' in args && Array.isArray(args.elements)) {
+        const names = args.elements.flatMap(el => typeof el?.text === 'string' && el.text ? [brief(el.text)] : []);
+        return `新建 ${args.elements.length} 个元素` + examples(names);
       }
-      if ('ids' in args) {
-        const ids = args.ids;
-        if (Array.isArray(ids)) return `影响 ${ids.length} 个元素`;
+      if ('updates' in args && Array.isArray(args.updates)) {
+        const names = args.updates.map(u => label(u?.id) +
+          (typeof u?.patch?.text === 'string' ? ' → ' + brief(u.patch.text) : ''));
+        return `修改 ${args.updates.length} 个元素` + examples(names);
       }
+      if ('connections' in args && Array.isArray(args.connections)) {
+        const names = args.connections.map(c => label(c?.from?.id) + ' → ' + label(c?.to?.id));
+        return `添加 ${args.connections.length} 条连线` + examples(names);
+      }
+      if ('ids' in args && Array.isArray(args.ids)) {
+        const verb = call.name === 'delete_elements' ? '删除' : call.name === 'arrange_elements' ? '排列' : '影响';
+        return `${verb} ${args.ids.length} 个元素` + examples(args.ids.map(label));
+      }
+      if (call.name === 'arrange_elements') return '重新排列画布上的元素。';
     }
     const def = registry.get(call.name);
     return def === undefined ? `调用 ${call.name}` : `调用「${def.title}」`;
@@ -290,16 +313,17 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
     yield* emitStatus(s, 'calling_tool');
 
     const toolTitle = registry.get(call.name)?.title ?? call.name;
+    const canvas = s.draft?.canvas ?? store;
     // 在调用 store 写方法时就把 toolCallId 与 toolName 一次性注入，
     // 确保 onPatch 广播给远端协同与持久化之前，patch 就已携带完整且不可变的工具署名。
     const scopedStore: CanvasStoreApi = {
-      ...store,
+      ...canvas,
       createElements: (specs, source, callId, toolName) =>
-        store.createElements(specs, source, callId ?? call.id, toolName ?? toolTitle),
+        canvas.createElements(specs, source, callId ?? call.id, toolName ?? toolTitle),
       updateElements: (specs, source, callId, toolName) =>
-        store.updateElements(specs, source, callId ?? call.id, toolName ?? toolTitle),
+        canvas.updateElements(specs, source, callId ?? call.id, toolName ?? toolTitle),
       deleteElements: (ids, source, callId, toolName) =>
-        store.deleteElements(ids, source, callId ?? call.id, toolName ?? toolTitle),
+        canvas.deleteElements(ids, source, callId ?? call.id, toolName ?? toolTitle),
     };
 
     const ctx: ToolContext = { canvas: scopedStore, actor: s.actor, signal: s.controller.signal, now };
@@ -325,7 +349,7 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
       view.result = result;
     }
 
-    messages.push({ role: 'tool', callId: call.id, name: call.name, result });
+    s.messages.push({ role: 'tool', callId: call.id, name: call.name, result });
     yield { type: 'tool_result', callId: call.id, name: call.name, result, patch: result.patch };
 
     // 「计划」是工具产出的，但界面要的是 `plan` 事件 —— 翻译放在 session 这一层，
@@ -358,7 +382,7 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
         view.status = 'failed';
         view.result = result;
       }
-      messages.push({ role: 'tool', callId: call.id, name: call.name, result });
+      s.messages.push({ role: 'tool', callId: call.id, name: call.name, result });
       s.pendingIndex += 1;
     }
   }
@@ -366,7 +390,7 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
   /* -------------------------------------------------------- 跑一轮模型 --- */
 
   async function* runRuntimeOnce(s: RunState): AsyncGenerator<AgentEvent, RuntimeOutcome> {
-    const context: CanvasContext = builder.build({ store, query: s.text });
+    const context: CanvasContext = builder.build({ store: s.draft?.canvas ?? store, query: s.text });
     const calls: ToolCall[] = [];
     let done: DoneReason = 'complete';
 
@@ -380,7 +404,7 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
     });
 
     const input: AgentRunInput = {
-      messages,
+      messages: s.messages,
       context,
       skills,
       tools: registry.toModelSpec(),
@@ -412,7 +436,7 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
           break;
         }
         case 'message':
-          messages.push(ev.message);
+          s.messages.push(ev.message);
           yield ev;
           break;
         case 'plan':
@@ -458,7 +482,7 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
                 view.status = 'rejected';
                 view.result = result;
               }
-              messages.push({ role: 'tool', callId: call.id, name: call.name, result });
+              s.messages.push({ role: 'tool', callId: call.id, name: call.name, result });
               yield { type: 'tool_result', callId: call.id, name: call.name, result, patch: null };
             } else {
               const effective: ToolCall =
@@ -488,6 +512,8 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
 
           if (needsApproval(s, call)) {
             const action = makePendingAction(call);
+            const view = viewOf(s, call.id);
+            if (view) view.status = 'pending_approval';
             s.awaiting = action;
             suspended = s;
             yield { type: 'pending_approval', action };
@@ -551,6 +577,114 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
     }
   }
 
+  /** 等整轮工具结束再交给用户。未确认时不发布草稿回执，避免把中间态当成执行结果。 */
+  async function* preview(s: RunState, draft: TurnReview): AsyncGenerator<AgentEvent> {
+    for await (const event of drive(s, null)) {
+      if (event.type === 'status' || event.type === 'error') yield event;
+      else if (event.type !== 'done') draft.events.push(event);
+      else if (event.reason !== 'complete' || s.controller.signal.aborted) {
+        s.record.patches = [];
+        s.record.toolCalls = [];
+        if (event.reason === 'max_steps') {
+          yield { type: 'text_delta', text: '已达到步数上限，草稿未应用。请简化要求或调高步数后重试。' };
+        }
+        yield event;
+      } else {
+        const action = reviewAction(draft, s.record, `pending-${actionSeq + 1}`, now().toISOString());
+        if (!action) {
+          if (s.record.patches.length) {
+            s.record.toolCalls = [];
+            s.record.patches = [];
+            const content = '本轮没有产生需要应用的改动。';
+            messages.push({ role: 'assistant', content });
+            yield { type: 'text_delta', text: content };
+            yield event;
+            return;
+          }
+          messages.push(...draft.messages.slice(draft.start));
+          yield* draft.events;
+          yield event;
+          return;
+        }
+        actionSeq++;
+        s.awaiting = action;
+        suspended = s;
+        activeController = s.controller;
+        s.record.status = 'running';
+        delete s.record.finishedAt;
+        s.record.patches = [];
+        for (const call of s.record.toolCalls) {
+          if (call.patch) {
+            call.status = 'pending_approval';
+            delete call.patch;
+            delete call.result;
+          }
+        }
+        yield { type: 'pending_approval', action };
+        yield { type: 'done', reason: 'awaiting_approval' };
+      }
+    }
+  }
+
+  async function* resolveReview(s: RunState, decision: ApprovalDecision): AsyncGenerator<AgentEvent> {
+    const draft = s.draft!;
+    const action = s.awaiting!;
+    const review = action.review!;
+    yield { type: 'approval_resolved', actionId: action.id, decision };
+    let notice = '已拒绝本轮方案，画布未改动。';
+    let patch = review.patch;
+    let apply = decision.kind !== 'reject';
+    if (decision.kind === 'modify') {
+      // 单次写入仍允许修改参数。用干净副本重新校验，避免沿用旧预览里的结果。
+      const edited = beginReview(store, messages);
+      const result = review.steps === 1 && !s.controller.signal.aborted
+        ? await registry.invoke({ ...action.call, arguments: decision.arguments },
+            { canvas: edited.canvas, actor: s.actor, signal: s.controller.signal, now })
+        : null;
+      apply = !!result?.ok && !!result.patch?.ops.length;
+      if (result?.ok && result.patch) patch = { ...patch, ops: result.patch.ops, summary: result.patch.summary };
+      notice = result?.message ?? '请修改原始指令并重新生成方案。';
+    }
+    const committed = apply && !s.controller.signal.aborted
+      ? commitReview(store, draft, patch, now().toISOString()) : null;
+    if (committed) {
+      s.record.patches = [committed];
+      for (const step of s.record.toolCalls) {
+        if (step.status === 'pending_approval') step.status = 'succeeded';
+      }
+      const call = viewOf(s, action.call.id)!;
+      call.status = 'succeeded';
+      call.title = action.tool.title;
+      call.patch = committed;
+      if (decision.kind === 'modify') call.arguments = decision.arguments;
+      const result: ToolResult = { ok: true, data: null, patch: committed, message: committed.summary };
+      call.result = result;
+      yield { type: 'tool_call', call: { ...action.call, arguments: call.arguments }, view: call };
+      yield { type: 'tool_result', callId: call.callId, name: call.name, result, patch: committed };
+      if (decision.kind === 'approve') {
+        messages.push(...draft.messages.slice(draft.start));
+        for (const event of draft.events) {
+          if (event.type === 'tool_result' && event.name === 'render_surface') yield event;
+        }
+        const last = draft.messages.at(-1);
+        if (runtime.kind !== 'mock' && last?.role === 'assistant' && !last.toolCalls?.length && last.content.trim()) {
+          yield { type: 'text_delta', text: last.content + '\n\n' };
+        }
+      }
+      notice = '已应用整轮方案。' + committed.summary + '。可一次撤销。';
+    } else {
+      if (apply) notice = '画布已变化，旧方案未应用。请基于当前画布重新生成。';
+      s.record.toolCalls = [];
+      s.rejected = 1;
+      s.executed = 0;
+    }
+    if (!s.controller.signal.aborted) {
+      messages.push({ role: 'assistant', content: notice });
+      yield { type: 'text_delta', text: notice };
+    }
+    yield* finish(s, s.controller.signal.aborted ? 'aborted' : 'complete');
+  }
+
   /* ------------------------------------------------------------ 对外 --- */
 
   async function* send(text: string): AsyncGenerator<AgentEvent> {
@@ -568,6 +702,7 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
       // 旧的那一轮还挂在审批点上。补完回执之后要把它的执行记录收掉 ——
       // 不收的话界面上永远是「进行中」，历史里也永远差一个结束时间。
       cancelPending(suspended, '这一轮被新消息顶掉了，这条工具调用没有执行。');
+      if (suspended.draft) suspended.record.toolCalls = [];
       suspended.record.status = 'aborted';
       suspended.record.finishedAt = now().toISOString();
       suspended = null;
@@ -586,7 +721,10 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
     };
     history.push(record);
 
+    const draft = mode === 'plan_then_execute' && options.reviewWholeTurn ? beginReview(store, messages) : undefined;
     const s: RunState = {
+      draft,
+      messages: draft?.messages ?? messages,
       text,
       record,
       controller,
@@ -603,7 +741,8 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
       awaiting: null,
     };
 
-    yield* drive(s, null);
+    if (draft) yield* preview(s, draft);
+    else yield* drive(s, null);
   }
 
   return {
@@ -615,7 +754,7 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
         return emptyEvents();
       }
       suspended = null;
-      return drive(s, decision);
+      return s.draft ? resolveReview(s, decision) : drive(s, decision);
     },
 
     abort(): void {

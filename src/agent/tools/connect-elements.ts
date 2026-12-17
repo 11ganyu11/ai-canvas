@@ -450,7 +450,7 @@ export const connectElementsTool: ToolDefinition<ConnectElementsArgs, ConnectEle
     '要连到已有的元素上，先确认它是不是一条线。',
   parameters,
   risk: 'low',
-  requiresConfirmation: false,
+  requiresConfirmation: true,
   validate,
   execute,
 };

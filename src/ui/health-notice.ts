@@ -81,6 +81,8 @@ export function saveDismissedItems(items: readonly string[], storage?: Signature
 export interface HealthNoticeItem {
   kind: FindingKind;
   title: string;
+  detail: string;
+  suggestion: string;
   elementIds: ElementId[];
   /** 单条异常的稳定指纹，供用户逐条移除提醒（不修改画布元素）。 */
   signature: string;
@@ -156,9 +158,11 @@ export function buildHealthNotice(
     count: warns.length,
     headline: warns.length === 1 ? firstLine(first!) : `${warns.length} 处异常 · ${firstLine(first!)}`,
     detail: lines.join(' · '),
-    items: warns.slice(0, NOTICE_MAX_LINES).map((item) => ({
+    items: warns.map((item) => ({
       kind: item.kind,
       title: firstLine(item),
+      detail: item.detail,
+      suggestion: item.suggestion,
       elementIds: [...item.elementIds],
       signature: findingSignature(item),
     })),

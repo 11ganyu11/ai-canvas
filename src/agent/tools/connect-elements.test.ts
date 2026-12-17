@@ -301,9 +301,9 @@ describe('connect_elements · 元数据', () => {
     expect(connectElementsTool.description.length).toBeGreaterThan(20);
   });
 
-  it('风险是 low，不需要二次确认', () => {
+  it('风险分级与先确认策略独立', () => {
     expect(connectElementsTool.risk).toBe('low');
-    expect(connectElementsTool.requiresConfirmation).toBe(false);
+    expect(connectElementsTool.requiresConfirmation).toBe(true);
   });
 
   it('描述里说清「连的必须是已经存在的元素」', () => {

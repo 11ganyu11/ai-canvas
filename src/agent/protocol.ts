@@ -19,6 +19,7 @@ import type {
   ActorId,
   Bounds,
   CanvasElement,
+  CanvasDoc,
   CanvasPatch,
   CanvasStoreApi,
   ElementId,
@@ -270,7 +271,7 @@ export interface ToolDefinition<A = unknown, R = unknown> {
   description: string;
   parameters: JsonSchema;
   risk: ToolRisk;
-  /** true = 界面必须先弹确认。高风险工具即使模型直接调用也要拦。 */
+  /** 修改画布的工具设为 true，在「先确认」模式中逐批等待授权。 */
   requiresConfirmation: boolean;
   /** 业务校验。返回 ok:false 时工具不会执行，错误会回给模型让它重试。 */
   validate(args: unknown, ctx: ToolContext): ValidationResult<A>;
@@ -304,6 +305,8 @@ export interface ToolRegistry {
  * 界面把 PendingAction 渲染成一张确认卡片：说明改什么、改几个、风险多高。
  */
 export interface PendingAction {
+  /** 一轮完成后的画布与净变化，供界面展示。不会写进对话或操作日志。 */
+  review?: { doc: CanvasDoc; patch: CanvasPatch; steps: number; instruction: string; warnings: string[] };
   id: string;
   call: ToolCall;
   tool: { name: string; title: string; description: string; risk: ToolRisk };

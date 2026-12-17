@@ -123,6 +123,11 @@ describe('shorten · 一行别太长', () => {
 });
 
 describe('summarizeRun · 收起时那一行写什么', () => {
+  it('等待确认和已拒绝都不能显示为已执行', () => {
+    expect(summarizeRun([call({ status: 'pending_approval' })]).text).toContain('等待确认');
+    expect(summarizeRun([call({ status: 'rejected' })]).text).toContain('未执行');
+  });
+
   const call = (over: Partial<ToolCallView> = {}): ToolCallView => ({
     callId: 'c1',
     name: 'create_elements',

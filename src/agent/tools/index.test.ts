@@ -62,7 +62,7 @@ describe('工具装配 · 清单', () => {
       'tidy_canvas',
     ]);
     // tidy_canvas 会挪元素（返回可撤销的 patch），所以它不属于「只读」那一组 ——
-    // 但它也不增不删，风险仍是 low、也不该弹二次确认。
+    // 但它也不增不删，风险仍是 low，先确认时需要授权。
     const readOnly = extra.filter((n) => n !== 'tidy_canvas');
     for (const name of readOnly) {
       const tool = ALL_TOOLS.find((t) => t.name === name)!;
@@ -72,7 +72,7 @@ describe('工具装配 · 清单', () => {
     }
     const tidy = ALL_TOOLS.find((t) => t.name === 'tidy_canvas')!;
     expect(tidy.risk).toBe('low');
-    expect(tidy.requiresConfirmation).toBe(false);
+    expect(tidy.requiresConfirmation).toBe(true);
     expect(tidy.description).toMatch(/不增不删/);
   });
 
@@ -129,9 +129,9 @@ describe('工具装配 · 清单', () => {
     expect(del?.requiresConfirmation).toBe(true);
   });
 
-  it('纯位置调整的工具不需要二次确认（一键撤销就够）', () => {
+  it('先确认同样适用于位置调整', () => {
     const arr = ALL_TOOLS.find((t) => t.name === 'arrange_elements');
-    expect(arr?.requiresConfirmation).toBe(false);
+    expect(arr?.requiresConfirmation).toBe(true);
   });
 });
 

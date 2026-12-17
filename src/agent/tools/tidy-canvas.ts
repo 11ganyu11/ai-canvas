@@ -31,7 +31,7 @@ const definition: ToolDefinition<Record<string, never>, TidyCanvasData> = {
     '用户说「整理一下」「排整齐」「看着太乱」或者刚建完思维导图/流程图需要精确排版时用这个；' +
     '只让某几个元素对齐就用 arrange_elements。',
   risk: 'low',
-  requiresConfirmation: false,
+  requiresConfirmation: true,
   parameters: {
     type: 'object',
     properties: {},

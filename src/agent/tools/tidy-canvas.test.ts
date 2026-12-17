@@ -44,7 +44,7 @@ describe('tidy_canvas · 一键整理', () => {
   it('名字、风险、不需要确认', () => {
     expect(tidyCanvasTool.name).toBe(TIDY_TOOL_NAME);
     expect(tidyCanvasTool.risk).toBe('low');
-    expect(tidyCanvasTool.requiresConfirmation).toBe(false);
+    expect(tidyCanvasTool.requiresConfirmation).toBe(true);
   });
 
   it('描述里说清了「只动位置、不增不删、可撤销」', () => {

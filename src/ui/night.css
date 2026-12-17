@@ -1,0 +1,83 @@
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-app: #131313;
+  --surface: #212121;
+  --surface-2: #1b1b1b;
+  --surface-3: #30302f;
+  --line: #383836;
+  --line-strong: #545450;
+  --text: #f3f2ee;
+  --text-2: #d2d1ca;
+  --text-3: #aba9a2;
+  --accent: #ebc993;
+  --accent-hover: #ffdfab;
+  --accent-weak: #3c3429;
+  --accent-line: #756145;
+  --accent-solid: #795931;
+  --ok: #64dcb1;
+  --ok-weak: #15392f;
+  --warn: #ffce84;
+  --warn-weak: #362c22;
+  --danger: #ff9da7;
+  --danger-weak: #442634;
+  --shadow-sm: 0 1px 3px #0002;
+  --shadow-md: 0 4px 16px #0003;
+  --shadow-lg: 0 10px 36px #0005;
+  --ring: 0 0 0 3px #efc48933;
+  --canvas-bg: #151515;
+  --dots: #353533;
+}
+
+[data-theme='dark'] .trace-card { background: #151515; color: var(--text-2); }
+[data-theme='dark'] .app-title::before { background: linear-gradient(135deg, #f1d7a5, #b78248); box-shadow: 0 2px 6px #0004; }
+[data-theme='dark'] .proj-thumb-empty { background: var(--surface-3); }
+[data-theme='dark'] :is(.trace-tag, .trace-prompt) { color: var(--accent); }
+
+/* 画布的显示底色与导出、保存的元素样式相互独立。 */
+[data-theme='dark'] .proj-create-btn { color: var(--text); background: var(--surface-3); border-color: var(--line-strong); }
+[data-theme='dark'] .proj-create-btn:hover { background: var(--accent-weak); border-color: var(--accent-line); }
+[data-theme='dark'] :is(.cv-viewport, .settings-bg-preview) { background-color: var(--canvas-bg); }
+[data-theme='dark'] :is(.cv-viewport.is-bg-dots, .settings-bg-preview.is-dots) {
+  background-image: radial-gradient(circle, var(--dots) 1px, transparent 1.1px);
+}
+[data-theme='dark'] .cv-connector-label-bg { fill: var(--canvas-bg); }
+[data-theme='dark'] .cv-connector-label:not(.is-selected) { fill: var(--text-2); }
+[data-theme='dark'] .cv-el-shape { border-color: var(--line-strong); }
+[data-theme='dark'] .cv-shape-body :is(polygon, path) { stroke: var(--el-stroke, var(--line-strong)); }
+
+[data-theme='dark'] :is(.canvas-style-dock, .canvas-dock, .canvas-zoom-dock, .dock-popover,
+  .canvas-breadcrumb, .canvas-hint, .canvas-minimap, .minimap-close, .health-popover,
+  .proj-branch-toggle, .cv-health, .cv-health-actions button, .canvas-mode-pill button) {
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: var(--shadow-md);
+}
+[data-theme='dark'] :is(.bubble strong, .settings-seg-btn.is-active, .settings-combo-check,
+  .canvas-crumb-btn, .dock-link-create, .dock-link-item.is-selected .dock-link-item-meta) { color: var(--text); }
+[data-theme='dark'] :is(.settings-bg-card.is-active, .settings-combo-item.is-selected, .dock-link-btn.is-linked,
+  .dock-link-current, .dock-link-item.is-selected, .dock-link-create:hover, .exec-btn:hover:not(:disabled)) {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-weak);
+}
+[data-theme='dark'] :is(.surface-card.is-warn, .health-badge, .cv-health.is-warn, .settings-pill.is-warn,
+  .dock-link-current.is-broken, .dock-link-btn.is-broken, .approval-card) {
+  border-color: #695139;
+  background: var(--warn-weak);
+  color: var(--warn);
+}
+[data-theme='dark'] :is(.surface-text.is-warn, .approval-card .muted) { color: var(--warn); }
+[data-theme='dark'] :is(.surface-text.is-ok, .settings-probe-msg.is-ok) { color: var(--ok); }
+[data-theme='dark'] .settings-pill.is-ok { color: var(--ok); background: var(--ok-weak); border-color: #2c594d; }
+[data-theme='dark'] .bubble.is-error { color: var(--danger); border-color: #653445; }
+[data-theme='dark'] .settings-switch { background: var(--line-strong); }
+[data-theme='dark'] :is(.bubble.is-user, .chat-input button:not(:disabled), .chat-launcher, .settings-switch.is-on,
+  .settings-btn.is-primary, .dock-link-go, .dock-btn.is-active, .dock-btn-accent:hover:not(:disabled),
+  .tool-set button.active, .dock-seg-btn.is-active, .tsb-bold.is-active, .tsb-align.is-active, .file-scope button.is-active,
+  .surface-button.is-primary, .health-pop-actions button.is-primary, .cv-health-actions button.is-primary,
+  .explain-toggle[aria-expanded='true'], .canvas-mode-pill button:hover) {
+  color: white;
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+}
+[data-theme='dark'] .approval-card:has(.review-thumbnail) { color: var(--text-2); background: var(--surface-2); border-color: var(--line-strong); }

@@ -1,8 +1,31 @@
 import type { DocBackend } from '../canvas/persistence';
 import { loadProjectState, makeProjectId, writeIndex, writeProject, type ProjectMeta, type ProjectState } from '../canvas/projects';
 import { createEmptyDoc } from '../types/canvas';
+import { GUIDE_LAYOUT, recoverTidiedGuide, upgradeGuideDoc } from '../canvas/guide-layout';
+import { createCanvasStore } from '../canvas/store';
 import { loadChatState, type PersistedChatState } from './chat-storage';
 import { GUIDE_ID, isUntouchedLogin, loadDemoDoc } from './demo-doc';
+
+/** 首次加载和切换项目使用同一条升级路径，由调用方统一保存项目清单。 */
+export async function prepareGuideProject(
+  backend: DocBackend, meta: ProjectMeta, loaded: Pick<ProjectState, 'doc' | 'log'>,
+) {
+  let { doc, log } = loaded;
+  if (doc.id !== GUIDE_ID || meta.guideLayout === GUIDE_LAYOUT) return { doc, log, meta };
+  if (!meta.guideLayout && log.length) {
+    const store = createCanvasStore({ doc, log });
+    if (recoverTidiedGuide(store)) {
+      doc = store.getDoc();
+      log = store.getLog();
+    }
+  }
+  doc = upgradeGuideDoc(doc, loadDemoDoc().elements, meta.guideLayout);
+  if (doc !== loaded.doc) await writeProject(backend, meta.id, doc, log);
+  const updated: ProjectMeta = {
+    ...meta, guide: meta.guide ?? 'open', guideLayout: GUIDE_LAYOUT, elementCount: doc.elements.length,
+  };
+  return { doc, log, meta: updated };
+}
 
 export async function loadInitialWorkspace(
   backend: DocBackend,
@@ -19,7 +42,7 @@ export async function loadInitialWorkspace(
     const id = makeProjectId();
     const meta: ProjectMeta = {
       id, name: fallback.title, createdAt: fallback.updatedAt, updatedAt: fallback.updatedAt,
-      elementCount: fallback.elements.length, guide: 'open',
+      elementCount: fallback.elements.length, guide: 'open', guideLayout: GUIDE_LAYOUT,
     };
     const projects = [meta, ...state.projects];
     await writeProject(backend, id, fallback, []);
@@ -27,8 +50,12 @@ export async function loadInitialWorkspace(
     return { projects, currentId: id, doc: fallback, log: [], source: 'fallback', chat: null };
   }
 
-  if (state.doc.id === GUIDE_ID && !state.projects.some(p => p.id === state.currentId && p.guide)) {
-    state.projects = state.projects.map(p => p.id === state.currentId ? { ...p, guide: 'open' } : p);
+  const current = state.projects.find(p => p.id === state.currentId)!;
+  const ready = await prepareGuideProject(backend, current, state);
+  if (ready.meta !== current) {
+    state.doc = ready.doc;
+    state.log = ready.log;
+    state.projects = state.projects.map(p => p === current ? ready.meta : p);
     await writeIndex(backend, state.projects, state.currentId);
   }
   return { ...state, chat };

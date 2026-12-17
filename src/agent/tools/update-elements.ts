@@ -176,8 +176,7 @@ export const updateElementsTool: ToolDefinition<UpdateElementsArgs, UpdateElemen
     `一次最多改 ${MAX_UPDATE_ELEMENTS} 条，同一个元素在一批里只能出现一次。` +
     'id 必须是上下文里真实存在的元素 id。不确定目标长什么样，就先看上下文里给的 bounds 和 text。',
   risk: 'medium',
-  // 不需要二次确认：update 的 patch 存了 before/after 全量快照，撤销是精确还原。
-  requiresConfirmation: false,
+  requiresConfirmation: true,
 
   parameters: {
     type: 'object',

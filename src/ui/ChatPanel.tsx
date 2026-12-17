@@ -34,6 +34,8 @@ import { RENDER_SURFACE_TOOL_NAME } from '../agent/tools/render-surface';
 import { SurfaceView } from './SurfaceView';
 import { isSubmitEnter } from './enter-key';
 import { WaitTimer } from './WaitTimer';
+import { ChangeList, ReviewPreview } from './ReviewPreview';
+import type { CanvasBackground } from './canvas-prefs';
 import { runCanvasAction } from './surface-action';
 import {
   createSwitchableRuntime,
@@ -101,14 +103,15 @@ function upsertCall(blocks: Block[], id: number, turn: number, view: ToolCallVie
   return [...blocks, { kind: 'tools', id, turn, calls: [view] }];
 }
 
-function patchCall(blocks: Block[], callId: string, result: ToolResult): Block[] {
+function patchCall(blocks: Block[], turn: number, callId: string, result: ToolResult): Block[] {
   let touched = false;
   const next = blocks.map((block) => {
-    if (block.kind !== 'tools') return block;
+    if (block.kind !== 'tools' || block.turn !== turn) return block;
     const calls = block.calls.map((call) => {
       if (call.callId !== callId) return call;
       touched = true;
-      return { ...call, status: result.ok ? ('succeeded' as const) : ('failed' as const), result };
+      const status: ToolCallView['status'] = result.ok ? 'succeeded' : result.error.code === 'ABORTED' ? 'rejected' : 'failed';
+      return { ...call, status, result, patch: result.patch ?? undefined };
     });
     return touched ? { kind: 'tools' as const, id: block.id, turn: block.turn, calls } : block;
   });
@@ -116,6 +119,7 @@ function patchCall(blocks: Block[], callId: string, result: ToolResult): Block[]
 }
 
 export interface ChatPanelProps {
+  background?: CanvasBackground;
   store: CanvasStoreApi;
   /** 持久化后端：把当前项目的对话气泡与 Agent 执行记录落盘，刷新后可恢复。 */
   backend?: DocBackend;
@@ -141,6 +145,7 @@ export interface ChatPanelProps {
 }
 
 export function ChatPanel({
+  background,
   store,
   backend,
   projectId,
@@ -203,6 +208,7 @@ export function ChatPanel({
       runtime,
       builder,
       mode: execMode,
+      reviewWholeTurn: true,
       maxToolSteps: stepLimit,
       initialMessages: initialChat?.messages,
       initialHistory: initialChat?.history,
@@ -301,7 +307,7 @@ export function ChatPanel({
     const node = chatLogRef.current;
     if (node === null || !stickToBottomRef.current) return;
     node.scrollTop = node.scrollHeight;
-  }, [blocks, doneReason, busy, plan]);
+  }, [blocks, doneReason, busy, plan, pending, approvalDraft !== null]);
 
   // 对话与 Agent 执行记录落盘：每轮结束或内容更新且空闲时写入当前项目 key，
   // 刷新页面或切回该项目时原样恢复。
@@ -340,7 +346,7 @@ export function ChatPanel({
             setBlocks((prev) => upsertCall(prev, nextUid(), turn, event.view));
             break;
           case 'tool_result':
-            setBlocks((prev) => patchCall(prev, event.callId, event.result));
+            setBlocks((prev) => patchCall(prev, turn, event.callId, event.result));
             // 卡片是「结果自带界面」的唯一一个工具：别的工具改画布，
             // 它画一张能点的卡 —— 所以渲染在消息流里，而不只是工具卡片里的一行字。
             if (event.name === RENDER_SURFACE_TOOL_NAME && event.result.ok) {
@@ -354,6 +360,7 @@ export function ChatPanel({
             }
             break;
           case 'pending_approval':
+            stickToBottomRef.current = true;
             setPending(event.action);
             break;
           case 'approval_resolved':
@@ -383,7 +390,7 @@ export function ChatPanel({
   /** 把一句话直接发出去（输入框里那句走 `send`，建议按钮走这里）。 */
   function sendText(raw: string): void {
     const text = raw.trim();
-    if (text === '' || busy) return;
+    if (text === '' || busy || pending !== null) return;
     stickToBottomRef.current = true;
     setInput('');
     setPlan([]);
@@ -555,7 +562,7 @@ export function ChatPanel({
    */
   /** 这一轮最后一条 agent 文字 —— 建议挂在它下面，而不是每条文字下面都来一排。 */
   function lastTextOfTurn(block: { kind: string; id: number; turn: number }): boolean {
-    if (busy) return false;
+    if (busy || pending !== null) return false;
     const sameTurn = blocks.filter((item) => item.kind === 'agent' && item.turn === block.turn);
     const last = sameTurn[sameTurn.length - 1];
     return last !== undefined && last.id === block.id;
@@ -709,7 +716,8 @@ export function ChatPanel({
             const summary = summarizeRun(block.calls);
             // 跑的时候自动摊开 —— 这时候「它走到哪儿了」就是用户最想看的；
             // 跑完自动收起，只留一行「已完成 · N 步 · 改动 M 处」。
-            const live = summary.running > 0;
+            const waiting = block.calls.some(call => call.status === 'pending_approval');
+            const live = summary.running > 0 && !waiting;
             const expanded = live || openRuns.includes(block.id);
             return (
               <div className={`tool-group${expanded ? ' is-open' : ''}`} key={block.id}>
@@ -719,7 +727,7 @@ export function ChatPanel({
                   aria-expanded={expanded}
                   onClick={() => toggleRun(block.id)}
                 >
-                  <span className={`run-dot is-${live ? 'live' : summary.failed > 0 ? 'failed' : 'done'}`} />
+                  <span className={`run-dot is-${waiting ? 'waiting' : live ? 'live' : summary.failed > 0 ? 'failed' : 'done'}`} />
                   <span className="run-text">{summary.text}</span>
                   <span className="run-chevron">{expanded ? '▾' : '›'}</span>
                 </button>
@@ -758,6 +766,10 @@ export function ChatPanel({
                       </div>
                     )}
                     {call.patch != null && <div className="muted">{describePatch(call.patch)}</div>}
+                    {call.patch?.ops.length ? <details className="past-changes">
+                      <summary>查看改动明细</summary>
+                      <ChangeList ops={call.patch.ops} />
+                    </details> : null}
                   </div>
                 ))}
                 </>
@@ -832,12 +844,16 @@ export function ChatPanel({
         {planCard !== null && <SurfaceView surface={planCard} className="surface-plan" />}
 
         {pending !== null && (
-          <div className="approval-card">
-            <strong>需要你确认：{pending.tool.title}</strong>
-            <div className="muted">{pending.preview}</div>
-            <div className="muted">
-              这条操作会影响 {pending.estimatedOps} 处，风险等级 {RISK_LABEL[pending.tool.risk] ?? pending.tool.risk}。
-            </div>
+          <div className="approval-card" role="region" aria-label="等待确认" aria-live="polite">
+            <strong>{pending.review ? '本轮方案待确认' : '待确认 · ' + pending.tool.title}</strong>
+            {pending.review ? <ReviewPreview key={pending.id} action={pending} background={background}
+              onApprove={() => respond({ kind: 'approve', actionId: pending.id })} /> : <>
+              <div>{pending.preview}</div>
+              <div className="muted">
+              {pending.tool.name === 'delete_elements' && `含关联连线，预计删除 ${pending.estimatedOps} 个元素。 `}
+              {RISK_LABEL[pending.tool.risk]}风险 · 批准后执行，可撤销
+              </div>
+            </>}
             {approvalDraft !== null && (
               <div className="approval-edit">
                 <div className="muted">
@@ -874,12 +890,18 @@ export function ChatPanel({
                   type="button"
                   className="ghost"
                   onClick={() => {
+                    if (pending.review && pending.review.steps > 1) {
+                      setInput(pending.review.instruction);
+                      respond({ kind: 'reject', actionId: pending.id });
+                      inputRef.current?.focus();
+                      return;
+                    }
                     setApprovalError(null);
                     setApprovalDraft(JSON.stringify(pending.call.arguments, null, 2));
                   }}
-                  title="把参数拉出来改几个字再执行"
+                  title={pending.review && pending.review.steps > 1 ? '放弃预览并编辑原指令' : '修改参数后执行'}
                 >
-                  改一下
+                  {pending.review && pending.review.steps > 1 ? '修改指令' : '改一下'}
                 </button>
                 <button
                   type="button"
@@ -912,7 +934,7 @@ export function ChatPanel({
         <textarea
           ref={inputRef}
           value={input}
-          placeholder="说一句你想让 Agent 做什么…"
+          placeholder={pending ? '请先批准、修改或拒绝上方操作' : '说一句你想让 Agent 做什么…'}
           aria-label="对 Agent 说"
           rows={2}
           onChange={(event) => setInput(event.target.value)}
@@ -927,7 +949,7 @@ export function ChatPanel({
             send();
           }}
         />
-        <button type="button" onClick={send} disabled={busy || input.trim() === ''}>
+        <button type="button" onClick={send} disabled={busy || pending !== null || input.trim() === ''}>
           <SendIcon />
           发送
         </button>

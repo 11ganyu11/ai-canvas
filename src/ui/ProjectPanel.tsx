@@ -4,6 +4,7 @@ import { ancestorIdsOf, filterProjectTree, readProject, type ProjectMeta } from 
 import type { DocBackend } from '../canvas/persistence';
 import { createDeferredSelect } from './deferred-select';
 import { EditIcon, PlusIcon, SearchIcon } from './icons';
+import type { ReactElement } from 'react';
 
 interface ProjectPanelProps {
   backend: DocBackend;
@@ -19,6 +20,7 @@ interface ProjectPanelProps {
   onSelect: (id: string) => void;
   onCreate: () => void;
   onGuide: (() => void) | undefined;
+  guidePanel?: ReactElement;
   onRename: (id: string, name: string) => void;
   onDelete: (id: string) => void;
 }
@@ -40,6 +42,7 @@ export function ProjectPanel({
   onSelect,
   onCreate,
   onGuide,
+  guidePanel,
   onRename,
   onDelete,
 }: ProjectPanelProps) {
@@ -425,6 +428,7 @@ export function ProjectPanel({
               );
             })}
           </div>
+          {guidePanel}
         </>
       )}
     </aside>

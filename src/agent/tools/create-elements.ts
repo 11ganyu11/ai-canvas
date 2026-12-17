@@ -439,12 +439,8 @@ export const createElementsTool: ToolDefinition<CreateElementsArgs, CreateElemen
   ].join('\n'),
   parameters,
   risk: 'medium',
-  /**
-   * 不强制二次确认：整批创建是**一次 patch**，一键就能整批撤销，
-   * 而且每建一个就弹窗会把「一句话生成流程图」这个核心体验毁掉。
-   * 破坏性的 delete_elements 才是必须确认的那个。
-   */
-  requiresConfirmation: false,
+  // 整批创建只确认一次，执行后仍可整批撤销。
+  requiresConfirmation: true,
   validate,
   async execute(args: CreateElementsArgs, ctx: ToolContext): Promise<ToolResult<CreateElementsData>> {
     try {
