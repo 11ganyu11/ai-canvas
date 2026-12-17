@@ -22,6 +22,7 @@ import {
   type ClipboardPayload,
 } from '../canvas/clipboard';
 import { buildBeautifySpecs, recenterAnchors } from '../canvas/tidy';
+import { guideLayoutSpecs, recoverTidiedGuide } from '../canvas/guide-layout';
 import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/viewport';
 import { clearDoc, type DocBackend } from '../canvas/persistence';
 import {
@@ -67,6 +68,8 @@ import {
   type ShapeKind,
 } from '../types/canvas';
 import { CanvasView } from './CanvasView';
+import { CanvasGuide, guideView } from './CanvasGuide';
+import { GUIDE_ID, GUIDE_PROMPT, GUIDE_TITLE, guideProgress, loadDemoDoc } from './demo-doc';
 import { Minimap } from './Minimap';
 import { ProjectPanel } from './ProjectPanel';
 import {
@@ -354,10 +357,30 @@ export function App({
     [projects, currentProjectId],
   );
   const currentProjectName = currentProjectMeta?.name ?? doc.title;
+  const remoteRoom = useMemo(() => roomFromSearch(window.location.search), []);
+  const isGuideProject = remoteRoom === null && currentProjectMeta?.guide !== undefined && doc.id === GUIDE_ID;
+  const showGuide = isGuideProject && currentProjectMeta?.guide === 'open';
+  const tidyLabel = isGuideProject ? '恢复指南布局' : '整理美化';
+  function setGuideVisibility(guide: 'open' | 'hidden'): void {
+    const next = projects.map(item => item.id === currentProjectId ? { ...item, guide } : item);
+    setProjects(next);
+    void writeIndex(backend, next, currentProjectId);
+  }
   /** 项目栏展开状态。默认展开 —— 不点开就看不见「新建」，这个功能等于不存在。 */
-  const [projectsOpen, setProjectsOpen] = useState(true);
-  const [minimapOpen, setMinimapOpen] = useState<boolean>(() => loadMinimapOpen());
+  const [projectsOpen, setProjectsOpen] = useState(() => !showGuide || window.innerWidth > 800);
+  const [canvasMapOpen, setMinimapOpen] = useState<boolean>(() => loadMinimapOpen());
+  const [guideMapOpen, setGuideMapOpen] = useState(false);
+  const minimapOpen = showGuide ? guideMapOpen : canvasMapOpen;
+  // 只在进入指南或可用空间改变时居中，练习、平移和缩放时保留用户视角。
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    if (showGuide && shell?.clientWidth && shell.clientHeight) store.setViewport(guideView(shell));
+  }, [showGuide, currentProjectId, store, size.width, size.height, minimapOpen]);
   function toggleMinimap(): void {
+    if (showGuide) {
+      setGuideMapOpen(open => !open);
+      return;
+    }
     setMinimapOpen((prev) => {
       const next = !prev;
       saveMinimapOpen(next);
@@ -521,7 +544,8 @@ export function App({
   const autosaveRef = useRef<DocAutosave | null>(null);
 
   /** 塞给对话框的一句话（「让它修」用）。token 变了才覆盖输入框。 */
-  const [chatDraft, setChatDraft] = useState<{ text: string; token: number } | null>(null);
+  const [chatDraft, setChatDraft] = useState<{ text: string; token: number; projectId: string } | null>(null);
+  useEffect(() => setChatDraft(null), [currentProjectId]);
   const [confirmReset, setConfirmReset] = useState(false);
   // 鼠标现在干什么。存起来是为了刷新之后还在 —— 演示时切到「平移」再刷新，
   // 回来看见又变回「选择」会以为设置没生效。
@@ -544,7 +568,9 @@ export function App({
   // 会莫名其妙带着一个上一轮的起点。
   // 侧栏开合。宽屏默认开着；窄屏它是抽屉、会盖住画布，所以默认收起。
   const [panelOpen, setPanelOpen] = useState(
-    () => typeof window.matchMedia === 'function' ? !window.matchMedia(NARROW_PANEL_QUERY).matches : true,
+    () => typeof window.matchMedia === 'function'
+      ? !window.matchMedia(showGuide ? '(max-width: 1160px)' : NARROW_PANEL_QUERY).matches
+      : true,
   );
 
   // 窗口缩到窄屏就自动收起抽屉；拉宽不自动展开（用户刚收起可能是故意的）。
@@ -558,6 +584,12 @@ export function App({
     return () => mq.removeEventListener('change', onChange);
   }, []);
   const [connectFrom, setConnectFrom] = useState<ElementId | null>(null);
+  useEffect(() => {
+    if (showGuide) {
+      setTool(DEFAULT_TOOL_MODE);
+      setConnectFrom(null);
+    }
+  }, [showGuide, currentProjectId]);
   /** 画布内悬浮工具栏 / 样式栏当前展开的弹出面板（同一时间只开一个，点外部或 Esc 自动收起）。 */
   const [activePopover, setActivePopover] = useState<
     'dockShapes' | 'fill' | 'stroke' | 'textColor' | 'shape' | 'preset' | 'link' | null
@@ -737,6 +769,14 @@ export function App({
 
   /** 一键整理美化：紧凑贴合文字尺寸 + 确定性排版 + 丝滑曲线/圆角折线 + 分层配色，单条 patch 可一步撤销。 */
   function tidyAndBeautify(): void {
+    // 指南收起后也要保护练习区，通用排版会让图形与说明错位。
+    if (isGuideProject) {
+      const specs = guideLayoutSpecs(store, loadDemoDoc().elements);
+      if (specs.length) store.updateElements(specs, 'user');
+      openGuide();
+      setFileNote(specs.length ? '已恢复练习布局，文字和进度已保留。可按 Ctrl+Z 撤销。' : '练习已在原位。');
+      return;
+    }
     const { specs } = buildBeautifySpecs(store.listElements());
     if (specs.length === 0) {
       setFileNote('当前画布已经整齐，无需调整');
@@ -850,6 +890,10 @@ export function App({
   /** 一键全览：把当前画布上的全部元素居中缩放到视野内。 */
   function fitAllToView(): void {
     const geoms = store.listElements().filter(isGeometric);
+    if (showGuide && shellRef.current) {
+      store.setViewport(guideView(shellRef.current, unionBounds(geoms)));
+      return;
+    }
     if (geoms.length === 0) {
       resetZoom();
       return;
@@ -1408,6 +1452,14 @@ export function App({
     autosaveRef.current?.setKey(currentProjectId);
   }, [currentProjectId]);
 
+  // 刚进入旧版指南时检查一次，不能在用户主动撤销恢复之后再次触发。
+  useEffect(() => {
+    if (isGuideProject && recoverTidiedGuide(store)) {
+      setGuideVisibility('open');
+      setFileNote('已恢复上次整理前的指南布局，练习进度已保留。');
+    }
+  }, [currentProjectId, isGuideProject, store]);
+
   // 元素数或标题变了才更新项目清单（平移/缩放只改 doc.viewport，不该触发整份项目索引写盘
   // 与左侧 ProjectPanel 重读所有项目缩略图）。
   const projectSyncMountRef = useRef(true);
@@ -1483,7 +1535,6 @@ export function App({
    * 不带参数就只有「同一个浏览器的标签页之间同步」这一层 —— 那条零配置就能演示，
    * 这条要多跑一个 `npm run sync`。**默认不连服务器**，别人打开来不该悄悄往外发数据。
    */
-  const remoteRoom = useMemo(() => roomFromSearch(window.location.search), []);
   const [remoteStatus, setRemoteStatus] = useState<'idle' | 'online' | 'offline'>('idle');
 
   useEffect(() => {
@@ -1619,6 +1670,7 @@ export function App({
     if (healthNotice === null) return;
     const sentence = healthNotice.detail === '' ? healthNotice.headline : `${healthNotice.headline}；${healthNotice.detail}`;
     setChatDraft({
+      projectId: currentProjectId,
       text: `画布体检发现：${sentence}。先看一眼这几处，再修掉；改哪几个、怎么改你自己判断。`,
       token: Date.now(),
     });
@@ -1637,7 +1689,7 @@ export function App({
    */
   async function switchProject(
     id: string,
-    options: { keepTrail?: boolean; focusElementId?: ElementId } = {},
+    options: { keepTrail?: boolean; focusElementId?: ElementId; showGuide?: boolean } = {},
   ): Promise<void> {
     if (id === currentProjectId || switchingProject) return;
     const target = projects.find((item) => item.id === id);
@@ -1667,8 +1719,8 @@ export function App({
         if (item.id === leavingId && item.elementCount !== leavingCount) {
           return { ...item, elementCount: leavingCount };
         }
-        if (item.id === id && item.elementCount !== loaded.doc.elements.length) {
-          return { ...item, elementCount: loaded.doc.elements.length };
+        if (item.id === id && (options.showGuide || item.elementCount !== loaded.doc.elements.length)) {
+          return { ...item, elementCount: loaded.doc.elements.length, ...(options.showGuide ? { guide: 'open' as const } : {}) };
         }
         return item;
       });
@@ -1790,23 +1842,41 @@ export function App({
     }
   }
 
-  /** 新建一个空画布项目并切过去。名字自动避开重名。 */
-  async function createProject(): Promise<void> {
+  function openGuide(): void {
+    if (switchingProject) return;
+    const existing = currentProjectMeta?.guide ? currentProjectMeta : projects.find(p => p.guide);
+    if (!existing || (existing.id === currentProjectId && doc.id !== GUIDE_ID)) {
+      void createProject(true);
+    } else if (existing.id !== currentProjectId) {
+      void switchProject(existing.id, { showGuide: true });
+    } else {
+      setGuideVisibility('open');
+      store.setSelection([]);
+      pickTool(DEFAULT_TOOL_MODE);
+      if (shellRef.current) store.setViewport(guideView(shellRef.current));
+    }
+  }
+
+  /** 新建空白画布或独立的练习副本，保留当前项目。 */
+  async function createProject(asGuide = false): Promise<void> {
     if (switchingProject) return;
     setSwitchingProject(true);
     try {
       const id = makeProjectId();
-      const name = uniqueProjectName(projects.map((item) => item.name));
+      const name = uniqueProjectName(projects.map((item) => item.name), asGuide ? GUIDE_TITLE : undefined);
       const at = new Date().toISOString();
-      const meta: ProjectMeta = { id, name, createdAt: at, updatedAt: at, elementCount: 0 };
-      const empty = createEmptyDoc(`doc-${id}`, name);
+      const initial = asGuide ? { ...loadDemoDoc(), title: name } : createEmptyDoc(`doc-${id}`, name);
+      const meta: ProjectMeta = {
+        id, name, createdAt: at, updatedAt: at, elementCount: initial.elements.length,
+        ...(asGuide ? { guide: 'open' } : {}),
+      };
       // 先落盘：刷新之后这个「空项目」也得在，否则用户建完什么都没画就走了，
       // 回来发现项目列表里没有它。
-      await writeProject(backend, id, empty, []);
+      await writeProject(backend, id, initial, []);
       autosaveRef.current?.stop();
       const leavingCount = store.listElements().length;
       await writeProject(backend, currentProjectId, store.getDoc(), store.getLog());
-      store.replaceDoc(empty, []);
+      store.replaceDoc(initial, []);
       autosaveRef.current?.setKey(id);
       setConnectFrom(null);
       const next = [
@@ -1823,7 +1893,7 @@ export function App({
       setNavTrail([]);
       saveCurrentProjectId(id);
       await writeIndex(backend, next, id);
-      setFileNote(`新建了「${name}」。这块画布是空的，画点东西或者直接跟 Agent 说。`);
+      setFileNote(asGuide ? null : `新建了「${name}」。这块画布是空的，画点东西或者直接跟 Agent 说。`);
     } finally {
       setSwitchingProject(false);
     }
@@ -2096,7 +2166,7 @@ export function App({
                         tidyAndBeautify();
                       }}
                     >
-                      整理美化
+                      {tidyLabel}
                     </button>
                     <button type="button" className="is-primary" onClick={askToFixHealth}>
                       让 AI 修
@@ -2107,7 +2177,7 @@ export function App({
             </div>
           )}
           <span className="save-badge" data-saved={saved}>
-            {saved ? '已保存到本地' : restoredFrom === 'stored' ? '本地已恢复' : '示例画布'}
+            {saved ? '已保存到本地' : restoredFrom === 'stored' ? '本地已恢复' : '本地画布'}
           </span>
           <span className="header-stat">
             {doc.elements.length} 元素 · 选 {selection.length}
@@ -2177,7 +2247,7 @@ export function App({
             data-confirm={confirmReset || undefined}
             onClick={resetCanvas}
             onBlur={() => setConfirmReset(false)}
-            title={confirmReset ? '再点一下就会清空本地保存' : '清掉本地保存，重新加载示例画布'}
+            title={confirmReset ? '再点一下就会清空本地保存' : '清空本地项目列表并重新加载画布使用指南'}
           >
             <RefreshIcon />
             {confirmReset ? '确定重置？' : '重置画布'}
@@ -2196,6 +2266,7 @@ export function App({
           onToggle={() => setProjectsOpen((open) => !open)}
           onSelect={(id) => void switchProject(id)}
           onCreate={() => void createProject()}
+          onGuide={remoteRoom === null ? openGuide : undefined}
           onRename={renameProject}
           onDelete={(id) => void deleteProject(id)}
         />
@@ -2213,7 +2284,7 @@ export function App({
             onDoubleClick={() => resetPanelWidth('project')}
           />
         )}
-        <div className="canvas-shell" ref={shellRef}>
+        <div className={showGuide ? 'canvas-shell has-guide' : 'canvas-shell'} ref={shellRef}>
           {/* 下钻子画布时的左上角轻量返回面包屑：平时隐藏，零视觉干扰。 */}
           {navTrail.length > 0 && (
             <nav className="canvas-breadcrumb" aria-label="画布下钻路径">
@@ -2841,6 +2912,23 @@ export function App({
           )}
 
           <CanvasView
+            guide={showGuide ? (
+              <CanvasGuide
+                progress={guideProgress(doc, store.getLog())}
+                missing={['n1', 's2', 's3'].some(id => !store.getElement(id))}
+                connecting={tool === 'connect'}
+                from={connectFrom}
+                onHide={() => setGuideVisibility('hidden')}
+                onConnect={() => { setConnectFrom(null); pickTool('connect'); }}
+                onPrompt={() => {
+                  store.setSelection([]);
+                  setChatDraft({ text: GUIDE_PROMPT, token: Date.now(), projectId: currentProjectId });
+                  setPanelOpen(true);
+                }}
+                onCreate={() => void createProject()}
+                onRestore={() => void createProject(true)}
+              />
+            ) : null}
             foundIds={foundSet}
             background={effectiveCanvasBg}
             projectNameById={projectNameById}
@@ -3036,9 +3124,9 @@ export function App({
                 className="dock-btn dock-btn-accent"
                 onClick={tidyAndBeautify}
                 disabled={doc.elements.length === 0}
-                title="一键排版美化：确定性对齐 + 丝滑曲线/折线 + 分层配色（可 Ctrl+Z 撤销）"
+                title={isGuideProject ? '恢复原始练习的位置、尺寸和样式，保留文字和新增元素' : '一键排版美化：确定性对齐 + 丝滑曲线/折线 + 分层配色（可 Ctrl+Z 撤销）'}
               >
-                <span>✦ 整理美化</span>
+                <span>{isGuideProject ? '↺' : '✦'} {tidyLabel}</span>
               </button>
             </div>
           </div>
@@ -3075,7 +3163,7 @@ export function App({
               className={minimapOpen ? 'is-active' : undefined}
               aria-pressed={minimapOpen}
               onClick={toggleMinimap}
-              title={minimapOpen ? '收起右下角小地图' : '展开右下角小地图'}
+              title={minimapOpen ? '收起小地图' : '展开小地图'}
             >
               地图
             </button>
@@ -3141,7 +3229,7 @@ export function App({
             initialChat={currentChat}
             store={store}
             canvasSize={size}
-            draft={chatDraft}
+            draft={chatDraft?.projectId === currentProjectId ? chatDraft : null}
             modelConfig={modelConfig}
             execMode={execMode}
             stepLimit={stepLimit}

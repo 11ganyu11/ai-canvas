@@ -4,6 +4,7 @@ import { createContextBuilder } from '../agent/context/builder';
 import { hiddenStepCount, summarizeRun, traceHeadline, traceSteps } from './trace';
 import { suggestFollowUps, toolNamesOf } from './follow-ups';
 import { factsFrom, nextSuggestionSeed, pickSuggestions } from './suggestions';
+import { GUIDE_ID, GUIDE_PROMPT } from './demo-doc';
 import { requestSuggestions, type SuggestionSource } from './ai-suggestions';
 import { describePatch, type AgentEvent, type ContextBuilder, type ApprovalDecision, type ExecutionMode, type PendingAction, type PlanStep, type ToolCallView, type ToolResult } from '../agent/protocol';
 import { createAgentSession, type AgentSession } from '../agent/session';
@@ -496,6 +497,13 @@ export function ChatPanel({
    * 第二次是另一个版本，中间还看不清哪句是哪句。改成原地等着，只换一次。
    */
   function refreshSuggestions(mode: 'initial' | 'manual' = 'manual'): void {
+    if (mode === 'initial' && store.getDoc().id === GUIDE_ID) {
+      const examples = [GUIDE_PROMPT, '说说画布上有什么', '帮我画一个流程图', '画布体检'];
+      setSuggestions(examples);
+      lastSuggestionsRef.current = examples;
+      setSuggestSource('local');
+      return;
+    }
     const nextSeed = nextSuggestionSeed(suggestSeed);
     setSuggestSeed(nextSeed);
     const nextFacts = suggestionFactsNow(nextSeed);

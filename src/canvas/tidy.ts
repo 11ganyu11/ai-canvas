@@ -652,7 +652,9 @@ export function planTidy(
 
   const bounds = new Map(shapes.map((el) => [el.id, getElementBounds(el)]));
   const originX = Math.round(Math.min(...[...bounds.values()].map((box) => box.x)));
-  const originY = Math.round(Math.min(...[...bounds.values()].map((box) => box.y)));
+  // 标题稍后单独放到正文上方。把标题也算入正文起点会让每次整理都向上挪一行。
+  const body = rawClusters.flat();
+  const originY = Math.round(Math.min(...(body.length ? body : shapes).map((el) => bounds.get(el.id)!.y)));
 
   const moves: TidyMove[] = [];
   const clusters: TidyCluster[] = [];

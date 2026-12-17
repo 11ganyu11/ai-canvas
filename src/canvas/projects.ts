@@ -41,6 +41,8 @@ export interface ProjectPrefs {
 /** 列表里一条记录的字段。别往这儿加 `thumbnail` —— 缩略图能现算，存下来只会过期。 */
 export interface ProjectMeta {
   id: string;
+  /** 以标记定位练习项目，重命名后仍可从指南入口返回。 */
+  guide?: 'open' | 'hidden';
   name: string;
   createdAt: string;
   /** 最后一次改动的时间。列表按它倒序 —— 最近画的在最上面。 */
@@ -124,6 +126,7 @@ function toMeta(raw: unknown): ProjectMeta | null {
   return {
     id,
     name,
+    ...(raw['guide'] === 'open' || raw['guide'] === 'hidden' ? { guide: raw['guide'] } : {}),
     createdAt,
     updatedAt,
     // 老版本没有这个字段：当 0 就行，它只影响列表里显示的数字。

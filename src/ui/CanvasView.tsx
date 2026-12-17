@@ -50,6 +50,7 @@ import { DrillOutIcon } from './icons';
 import { useCanvasState } from './useCanvasState';
 
 interface CanvasViewProps {
+  guide?: ReactElement | null;
   store: CanvasStoreApi;
   /** 鼠标现在干什么 —— 见 `src/ui/tool-mode.ts`。 */
   mode: ToolMode;
@@ -263,6 +264,7 @@ const SHAPE_OUTLINES: Partial<Record<ShapeKind, ReactElement>> = {
 };
 
 export function CanvasView({
+  guide,
   store,
   mode,
   onPlaced,
@@ -994,6 +996,7 @@ export function CanvasView({
       onDoubleClick={handleDoubleClick}
     >
       <div className="cv-world" style={worldStyle}>
+        {guide}
         <svg className="cv-connectors">
           {(() => {
             // 为同侧外绕连线（right→right 跨层长边 / left→left 回边）分配无遮挡外道 X 坐标：

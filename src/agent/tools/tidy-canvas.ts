@@ -1,4 +1,5 @@
 import { buildBeautifySpecs } from '../../canvas/tidy';
+import { GUIDE_ID } from '../../canvas/guide-layout';
 import {
   fail,
   ok,
@@ -47,6 +48,10 @@ const definition: ToolDefinition<Record<string, never>, TidyCanvasData> = {
 
   async execute(_args, ctx): Promise<ToolResult<TidyCanvasData>> {
     try {
+      if (ctx.canvas.getDoc().id === GUIDE_ID) {
+        return ok({ moved: 0, groups: 0, labels: [] }, null,
+          '使用指南有固定的练习布局。可点击「恢复指南布局」让练习归位，或在普通画布中使用整理美化。');
+      }
       const { specs, plan } = buildBeautifySpecs(ctx.canvas.listElements());
       if (specs.length === 0) {
         return ok(

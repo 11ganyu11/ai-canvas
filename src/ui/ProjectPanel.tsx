@@ -18,6 +18,7 @@ interface ProjectPanelProps {
   onToggle: () => void;
   onSelect: (id: string) => void;
   onCreate: () => void;
+  onGuide: (() => void) | undefined;
   onRename: (id: string, name: string) => void;
   onDelete: (id: string) => void;
 }
@@ -38,6 +39,7 @@ export function ProjectPanel({
   onToggle,
   onSelect,
   onCreate,
+  onGuide,
   onRename,
   onDelete,
 }: ProjectPanelProps) {
@@ -198,6 +200,14 @@ export function ProjectPanel({
     >
       <div className="proj-head">
         <span className="proj-title">项目</span>
+        {open && onGuide && (
+          <button type="button" className="proj-guide" onClick={onGuide} title="打开画布使用指南">
+            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M10 5Q6 2 2 4v12q4-2 8 1 4-3 8-1V4q-4-2-8 1v12" strokeLinejoin="round"/>
+            </svg>
+            使用指南
+          </button>
+        )}
         <button
           type="button"
           className="proj-toggle"

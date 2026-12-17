@@ -2,9 +2,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { createDefaultBackend } from '../canvas/persistence';
-import { loadProjectState } from '../canvas/projects';
-import { loadChatState } from './chat-storage';
-import { loadDemoDoc } from './demo-doc';
+import { roomFromSearch } from '../canvas/http-sync';
+import { loadInitialWorkspace } from './initial-workspace';
 
 const container = document.getElementById('root');
 if (container === null) throw new Error('找不到 #root —— index.html 被改坏了');
@@ -27,8 +26,7 @@ async function bootstrap(): Promise<void> {
   // 老版本只有一条 `doc:current`：`loadProjectState` 会当场把它迁移成
   // 列表里的第一个项目（内容复制到 `doc:<id>`，老 key 留着当备份），
   // 所以升级之后用户手上那张图不会丢。
-  const state = await loadProjectState(backend, loadDemoDoc());
-  const initialChat = await loadChatState(backend, state.currentId);
+  const state = await loadInitialWorkspace(backend, roomFromSearch(location.search) !== null);
 
   createRoot(container!).render(
     <StrictMode>
@@ -36,7 +34,7 @@ async function bootstrap(): Promise<void> {
         backend={backend}
         initialDoc={state.doc}
         initialLog={state.log}
-        initialChat={initialChat}
+        initialChat={state.chat}
         restoredFrom={state.source}
         initialProjects={state.projects}
         initialProjectId={state.currentId}
