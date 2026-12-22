@@ -1,3 +1,4 @@
+import { analyzeTreeHierarchy, diagramThemeById, themeStyle } from './diagram-themes';
 import {
   getElementBounds,
   isConnector,
@@ -997,74 +998,6 @@ const BRANCH_PALETTE: ReadonlyArray<{
   { fill: '#f9f6f0', stroke: '#d8c7a8', color: '#5c4523', leafStroke: '#ebe2d1' }, // 暖沙金
 ];
 
-/** 计算连线图表中每个节点的层级（depth）、出度、入度与所属一级分支索引（branch）。 */
-function analyzeTreeHierarchy(elements: readonly CanvasElement[]): {
-  depthOf: Map<ElementId, number>;
-  branchOf: Map<ElementId, number>;
-  indeg: Map<ElementId, number>;
-  outdeg: Map<ElementId, number>;
-  connectors: ConnectorElement[];
-} {
-  const byId = new Map(elements.map((el) => [el.id, el]));
-  const indeg = new Map<ElementId, number>();
-  const outdeg = new Map<ElementId, number>();
-  const children = new Map<ElementId, ElementId[]>();
-  const connectors: ConnectorElement[] = [];
-
-  for (const el of elements) {
-    if (!isConnector(el)) continue;
-    connectors.push(el);
-    const from = el.from.kind === 'element' ? el.from.elementId : null;
-    const to = el.to.kind === 'element' ? el.to.elementId : null;
-    if (from === null || to === null || from === to) continue;
-    if (!byId.has(from) || !byId.has(to)) continue;
-    indeg.set(to, (indeg.get(to) ?? 0) + 1);
-    outdeg.set(from, (outdeg.get(from) ?? 0) + 1);
-    const list = children.get(from);
-    if (list === undefined) children.set(from, [to]);
-    else list.push(to);
-  }
-
-  const depthOf = new Map<ElementId, number>();
-  const branchOf = new Map<ElementId, number>();
-  if (connectors.length === 0) return { depthOf, branchOf, indeg, outdeg, connectors };
-
-  const roots = elements.filter(
-    (el) => isGeometric(el) && (indeg.get(el.id) ?? 0) === 0 && (children.get(el.id)?.length ?? 0) > 0,
-  );
-  const queue: ElementId[] = [];
-  for (const r of roots) {
-    depthOf.set(r.id, 0);
-    queue.push(r.id);
-  }
-
-  let head = 0;
-  let branchSeq = 0;
-  while (head < queue.length) {
-    const id = queue[head++]!;
-    const d = depthOf.get(id) ?? 0;
-    const kids = [...(children.get(id) ?? [])].sort((a, b) => {
-      const ea = byId.get(a);
-      const eb = byId.get(b);
-      if (ea === undefined || eb === undefined || !isGeometric(ea) || !isGeometric(eb)) return 0;
-      return ea.y - eb.y || ea.x - eb.x;
-    });
-    for (const kid of kids) {
-      if (depthOf.has(kid)) continue;
-      depthOf.set(kid, d + 1);
-      if (d === 0) {
-        branchOf.set(kid, branchSeq);
-        branchSeq += 1;
-      } else if (branchOf.has(id)) {
-        branchOf.set(kid, branchOf.get(id)!);
-      }
-      queue.push(kid);
-    }
-  }
-
-  return { depthOf, branchOf, indeg, outdeg, connectors };
-}
-
 /** 估算单行文本的像素宽度（留出轻微安全余量，避免短词被挤成尴尬的两行）。 */
 function measureSingleLineWidth(text: string, fontSize: number): number {
   const cjk = /[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/u;
@@ -1136,18 +1069,21 @@ export function planCompactSizes(elements: readonly CanvasElement[]): TidySizeUp
  * - 分支树杈连线跟着所属一级分支同步着色，整张图层次分明、轻盈通透。
  */
 export function planHierarchyStyles(elements: readonly CanvasElement[]): TidyStyleUpdate[] {
-  const { depthOf, branchOf, indeg, outdeg, connectors } = analyzeTreeHierarchy(elements);
+  const graph = analyzeTreeHierarchy(elements);
+  const { depthOf, branchOf, indeg, outdeg, connectors, isMindmap } = graph;
   if (connectors.length === 0) return [];
 
-  // 区分「无箭头思维导图」与「带箭头流程图」：
-  // - 思维导图：莫兰迪 4 色区分一级分支，叶子白底浅边；
-  // - 流程图：深石板蓝入口 → 清爽白底步骤 → 暖沙判断菱形 → 柔和雾霾蓝终点，
-  //   避免跨层直连把中途某个步骤意外算成 depth 1 而突兀变色。
-  const noArrowCount = connectors.filter((c) => c.style?.arrowEnd === false).length;
-  const isMindmap = noArrowCount * 2 >= connectors.length;
-
+  // 优先使用元素上的图表主题，未设置主题的旧图继续使用原来的分层配色。
   const updates: TidyStyleUpdate[] = [];
   for (const el of elements) {
+    const theme = diagramThemeById(el.style.diagramTheme);
+    if (theme && (el.type === 'shape' || isConnector(el))) {
+      const depth = depthOf.get(el.id);
+      const size = el.type === 'shape' && (el.shape === 'rect' || el.shape === 'rounded') && depth !== undefined
+        ? { fontSize: depth === 0 ? 15 : depth === 1 ? 14 : 13 } : {};
+      updates.push({ id: el.id, style: { ...el.style, ...size, ...themeStyle(el, theme, graph) } });
+      continue;
+    }
     if (el.type === 'shape') {
       const depth = depthOf.get(el.id);
       if (depth === undefined) continue;

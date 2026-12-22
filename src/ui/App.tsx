@@ -69,6 +69,7 @@ import {
   type ShapeKind,
 } from '../types/canvas';
 import { CanvasView } from './CanvasView';
+import { DiagramThemes } from './DiagramThemes';
 import { CanvasGuideStatus, guideView } from './CanvasGuide';
 import { GUIDE_ID, GUIDE_PROMPT, GUIDE_TITLE, guideProgress, loadDemoDoc } from './demo-doc';
 import { Minimap } from './Minimap';
@@ -2039,8 +2040,11 @@ export function App({
     <div className="app">
       <header className="app-header">
         <div className="app-title">
-          <strong>智能画布</strong>
-          <span className="app-subtitle">支持 AI Agent 协作 · 画布数据模型 + 工具协议 + 可撤销改写</span>
+          <svg width="33" height="33" viewBox="0 0 64 64" aria-hidden="true">
+            <use href="/canvas-mark.svg#mark" />
+          </svg>
+          <strong>墨点</strong>
+          <span className="app-subtitle">AI 协作画布</span>
         </div>
         <div className="app-meta">
           <div className="search-field header-search">
@@ -2068,6 +2072,8 @@ export function App({
               </span>
             )}
           </div>
+          <DiagramThemes key={currentProjectId} store={store} doc={doc} selection={selection}
+            background={effectiveCanvasBg} onNotice={setFileNote} />
           <div className="file-menu-wrap">
             <button
               type="button"

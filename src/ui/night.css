@@ -29,7 +29,6 @@
 }
 
 [data-theme='dark'] .trace-card { background: #151515; color: var(--text-2); }
-[data-theme='dark'] .app-title::before { background: linear-gradient(135deg, #f1d7a5, #b78248); box-shadow: 0 2px 6px #0004; }
 [data-theme='dark'] .proj-thumb-empty { background: var(--surface-3); }
 [data-theme='dark'] :is(.trace-tag, .trace-prompt) { color: var(--accent); }
 

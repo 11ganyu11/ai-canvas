@@ -682,10 +682,20 @@ export function ChatPanel({
           // 每条提示单独一行并且能点。原来三个例子挤成一段用 / 分隔，
           // 在 320px 宽的侧栏里会断在词中间（「记得改密 / 码」）。
           <div className="suggest">
-            <p className="suggest-label">
-              试试这几句
-              <span className="suggest-source">{suggestSource === 'ai' ? 'AI 现想的' : '按画布现况挑的'}</span>
-            </p>
+            <div className="suggest-label">
+              <strong>试试这几句</strong>
+              <span className="suggest-source">{suggestSource === 'ai' ? 'AI 推荐' : '根据当前画布'}</span>
+              <button
+                type="button"
+                className="suggest-refresh"
+                onClick={() => refreshSuggestions('manual')}
+                disabled={suggestLoading}
+                title="换一批建议"
+              >
+                <RefreshIcon />
+                {suggestLoading ? '在想…' : '换一批'}
+              </button>
+            </div>
             {suggestions.map((text) => (
               <button
                 key={text}
@@ -696,16 +706,6 @@ export function ChatPanel({
                 {text}
               </button>
             ))}
-            <button
-              type="button"
-              className="suggest-refresh"
-              onClick={() => refreshSuggestions('manual')}
-              disabled={suggestLoading}
-              title="换一批 —— 能联网就让 AI 重新想四句"
-            >
-              <RefreshIcon />
-              {suggestLoading ? '在想…' : '换一批'}
-            </button>
           </div>
         )}
 

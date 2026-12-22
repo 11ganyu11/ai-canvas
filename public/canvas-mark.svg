@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <style>
+    svg { color: #28252b; }
+    @media (prefers-color-scheme: dark) {
+      svg { color: #f8f2e6; --paper: #212121; --pencil: #ebc993; }
+    }
+  </style>
+  <g id="mark" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="4.1">
+    <path d="M6 39Q2 27 11 10Q14 4 24 15Q33 14 38 15C48 2 53 7 55 23Q60 43 50 48C40 54 10 56 6 39Z" fill="var(--paper, #fff)"/>
+    <path d="M20 27v3M39 26v3M25 35q5 5 9-1" stroke-width="4.8"/>
+    <path d="M4 49Q28 47 50 44l10 4-9 6-47 4Z" fill="var(--pencil, #9d92ff)"/>
+    <path d="m50 45 1 8M12 46c0-6 11-6 10 1q0 9-5 9t-5-10M36 45c0-7 11-8 10 0q0 9-5 9t-5-9" fill="var(--paper, #fff)"/>
+  </g>
+</svg>

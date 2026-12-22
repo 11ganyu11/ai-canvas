@@ -13,6 +13,7 @@
  *     它要是记了，undo 会把自己推回撤销栈 → 无限循环。
  * ========================================================================== */
 import { resolveRemoteOps } from './conflict';
+import { analyzeTreeHierarchy, commonTheme, diagramThemeById, themeStyle } from './diagram-themes';
 import {
   CanvasStoreError,
   DEFAULT_RELATIVE_GAP,
@@ -245,6 +246,11 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     const next = title.trim();
     if (next === '' || next === doc.title) return;
     setDoc({ ...doc, title: next, updatedAt: now() });
+  }
+
+  function setInitialDiagramTheme(id: string): void {
+    if (doc.elements.length || !diagramThemeById(id) || id === doc.initialDiagramTheme) return;
+    setDoc({ ...doc, initialDiagramTheme: id, updatedAt: now() });
   }
 
   function setDoc(next: CanvasDoc): void {
@@ -609,6 +615,16 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     }
 
     // 全部校验通过，才一次性提交 —— 失败就整批回滚，不留半成品。
+    // 仅整张图使用同一主题时，新元素继承主题。显式设置的外观优先。
+    const theme = doc.elements.length ? commonTheme(doc.elements) : diagramThemeById(doc.initialDiagramTheme);
+    if (theme) {
+      const graph = analyzeTreeHierarchy([...doc.elements, ...created]);
+      for (const el of created) {
+        const inherited = themeStyle(el, theme, graph);
+        if (el.style.fill && !el.style.color) delete inherited.color;
+        el.style = { ...inherited, ...el.style };
+      }
+    }
     const ops: PatchOp[] = created.map((element) => ({ kind: 'add', element }));
     commitElements([...doc.elements, ...created].sort(byZ));
     const patch = makePatch(ops, source, toolCallId, `创建 ${created.length} 个元素：${describeTypes(created)}`, toolName);
@@ -1034,6 +1050,7 @@ export function createCanvasStore(options: CanvasStoreOptions = {}): CanvasStore
     setSelection,
     replaceDoc,
     setDocTitle,
+    setInitialDiagramTheme,
     setViewport,
     setActor,
     getActor: () => actor,

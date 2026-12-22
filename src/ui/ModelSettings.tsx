@@ -1,5 +1,6 @@
 import type { ExecutionMode } from '../agent/protocol';
 import { describeModel, type ModelConfig } from './model-config';
+import { SettingsIcon } from './icons';
 
 interface Props {
   config: ModelConfig;
@@ -18,13 +19,14 @@ interface Props {
  */
 export function ModelSettings({ config, execMode, stepLimit, onOpenSettings }: Props) {
   const modeClass = config.useMock ? 'is-mock' : 'is-real';
+  const name = describeModel(config);
 
   return (
     <div className="model-settings">
       <div className="model-bar">
         <span className={`model-label ${modeClass}`}>
-          模型：
-          <strong className={modeClass}>{describeModel(config)}</strong>
+          <span className="model-status-dot" aria-hidden="true" />
+          <strong className={modeClass} title={name}>{name}</strong>
           <span className="model-sub">
             {execMode === 'auto_with_rollback' ? '自动执行' : '先确认'} · {stepLimit} 步
           </span>
@@ -35,7 +37,7 @@ export function ModelSettings({ config, execMode, stepLimit, onOpenSettings }: P
           aria-haspopup="dialog"
           onClick={onOpenSettings}
         >
-          设置
+          <SettingsIcon />设置
         </button>
       </div>
     </div>

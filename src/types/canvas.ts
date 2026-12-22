@@ -46,6 +46,8 @@ export interface Viewport {
 
 /** 元素样式的扁平可选集合。扁平是刻意的：LLM 生成 partial patch 最容易。 */
 export interface ElementStyle {
+  /** 图表主题随元素保存，局部换色和撤销后仍可据此整理。 */
+  diagramTheme?: string;
   /* 通用 */
   fill?: string;              // 背景色，CSS 颜色，如 '#FDE68A'
   stroke?: string;            // 描边色
@@ -246,6 +248,8 @@ export type ConnectorRouting = (typeof CONNECTOR_ROUTINGS)[number];
 export const CANVAS_SCHEMA_VERSION = 1 as const;
 
 export interface CanvasDoc {
+  /** 空画布预先选择的图表主题，首批元素继承。 */
+  initialDiagramTheme?: string;
   schemaVersion: typeof CANVAS_SCHEMA_VERSION;
   id: string;
   title: string;
@@ -744,6 +748,7 @@ export interface CanvasStoreApi {
    * 改项目名不该变成一步可以撤销的画布操作。
    */
   setDocTitle(title: string): void;
+  setInitialDiagramTheme(id: string): void;
   /**
    * 视口属于 CanvasDoc，会被持久化 —— 平移/缩放画布后刷新必须能恢复。
    * 原契约漏了它：doc.viewport 有字段却没有任何方法能写。

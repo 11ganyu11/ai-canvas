@@ -57,6 +57,16 @@
   --shadow-lg: 0 2px 6px rgba(15, 23, 42, 0.08), 0 12px 28px rgba(15, 23, 42, 0.07);
 
   --ring: 0 0 0 3px rgba(79, 70, 229, 0.18);
+
+  /* 默认沿用系统指针。 */
+  --cursor-canvas: default;
+  --cursor-crosshair: crosshair;
+  --cursor-panel: ew-resize;
+}
+
+:root[data-theme='light'] {
+  /* 原生十字在白底上容易消失。热点对准交点，细描边让它经过深色图形时也可见。 */
+  --cursor-crosshair: url('./cursors/crosshair-light.svg') 12 12, crosshair;
 }
 
 * {
@@ -161,7 +171,7 @@ button.ghost:hover:not(:disabled) {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 11px 18px;
+  padding: 9px 18px 10px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
   /* 必须高于画布内所有悬浮岛（小地图 z:24、工具坞 z:26、属性栏 z:28），避免顶栏下拉菜单被盖住 */
@@ -169,36 +179,52 @@ button.ghost:hover:not(:disabled) {
 }
 
 .app-title {
-  display: flex;
+  display: grid;
+  grid-template-columns: 33px auto;
+  grid-template-rows: 18px 14px;
+  flex: none;
   align-items: center;
-  gap: 10px;
-  min-width: 0;
+  gap: 1px 8px;
+  color: #28252b;
+  --paper: var(--surface);
+  --pencil: #a69aff;
 }
 
-/* 品牌点：一个小方块当 logo，比纯文字标题有「产品」感 */
-.app-title::before {
-  content: '';
-  flex: none;
-  width: 22px;
-  height: 22px;
-  border-radius: 7px;
-  background: linear-gradient(135deg, var(--accent), #7c3aed);
-  box-shadow: 0 2px 6px rgba(79, 70, 229, 0.35);
+.app-title svg { grid-row: 1 / 3; }
+
+[data-theme='dark'] .app-title {
+  color: #f8f2e6;
+  --pencil: var(--accent);
 }
 
 .app-title strong {
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 18px;
   white-space: nowrap;
+}
+
+/* 用主题文字色绘制手写字标，强制颜色模式保留原始文本。 */
+@supports (mask-image: url('')) {
+  @media (forced-colors: none) {
+    .app-title strong {
+      width: 2.16em;
+      height: 1em;
+      overflow: hidden;
+      text-indent: 100%;
+      background-color: currentColor;
+      mask: url('./modian-wordmark.svg') center / contain no-repeat;
+    }
+  }
 }
 
 .app-subtitle {
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .app-meta {
@@ -313,9 +339,14 @@ button.ghost:hover:not(:disabled) {
 }
 
 .app-body.is-resizing-pane {
-  cursor: col-resize;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* 快速拖动越过分隔线时，指针保持同一形态。 */
+.app-body.is-resizing-pane,
+.app-body.is-resizing-pane * {
+  cursor: var(--cursor-panel) !important;
 }
 
 /* 左右侧栏拖拽分割条：视觉不占宽（靠负外边距贴合边线），命中区宽 7px 轻松抓准 */
@@ -324,7 +355,7 @@ button.ghost:hover:not(:disabled) {
   z-index: 30;
   width: 7px;
   flex: none;
-  cursor: col-resize;
+  cursor: var(--cursor-panel);
   touch-action: none;
   background: transparent;
 }
@@ -342,18 +373,21 @@ button.ghost:hover:not(:disabled) {
 .panel-resizer::after {
   content: '';
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: 50%;
   left: 50%;
-  width: 2px;
-  transform: translateX(-50%);
-  background: transparent;
-  transition: background 120ms ease;
+  width: 3px;
+  height: 36px;
+  border-radius: 2px;
+  transform: translate(-50%, -50%);
+  background: var(--accent);
+  opacity: 0.24;
+  transition: opacity 120ms ease, height 120ms ease;
 }
 
 .panel-resizer:hover::after,
 .panel-resizer.is-active::after {
-  background: var(--accent);
+  height: 50px;
+  opacity: 0.9;
 }
 
 /* --------------------------------------------------------------- 项目 ---- */
@@ -1000,7 +1034,7 @@ button.ghost:hover:not(:disabled) {
   background-size: 20px 20px;
   background-position: -1px -1px;
   touch-action: none;
-  cursor: grab;
+  cursor: var(--cursor-canvas);
 }
 
 /* 画布背景模式：点阵（默认）/ 精细方格 / 纯白无干扰 */
@@ -1016,10 +1050,6 @@ button.ghost:hover:not(:disabled) {
   background-image: none;
 }
 
-.cv-viewport.is-panning {
-  cursor: grabbing;
-}
-
 /* 平移模式：整块画布都是抓手，元素上也是（指针落在元素上时不要变成移动光标） */
 .cv-viewport.is-mode-pan,
 .cv-viewport.is-mode-pan .cv-el,
@@ -1027,34 +1057,16 @@ button.ghost:hover:not(:disabled) {
   cursor: grab;
 }
 
-.cv-viewport.is-mode-pan.is-panning,
-.cv-viewport.is-mode-pan.is-panning .cv-el {
-  cursor: grabbing;
-}
-
 /* 放置模式：十字线，并在元素上保持十字线 —— 这一下点击不会碰元素 */
-.cv-viewport.is-mode-text,
-.cv-viewport.is-mode-note,
-.cv-viewport.is-mode-rect,
-.cv-viewport.is-mode-ellipse,
-.cv-viewport.is-mode-diamond,
-.cv-viewport.is-mode-text .cv-el,
-.cv-viewport.is-mode-note .cv-el,
-.cv-viewport.is-mode-rect .cv-el,
-.cv-viewport.is-mode-ellipse .cv-el,
-.cv-viewport.is-mode-diamond .cv-el,
-.cv-viewport.is-mode-text .cv-connector-hit,
-.cv-viewport.is-mode-note .cv-connector-hit,
-.cv-viewport.is-mode-rect .cv-connector-hit,
-.cv-viewport.is-mode-ellipse .cv-connector-hit,
-.cv-viewport.is-mode-diamond .cv-connector-hit {
-  cursor: crosshair;
+.cv-viewport:not(.is-mode-select, .is-mode-pan, .is-mode-connect),
+.cv-viewport:not(.is-mode-select, .is-mode-pan, .is-mode-connect) :is(.cv-el, .cv-connector-hit) {
+  cursor: var(--cursor-crosshair);
 }
 
 /* 连线模式：元素上是指针（点它选端点），空白处是「取消」的默认箭头 */
 .cv-viewport.is-mode-connect,
 .cv-viewport.is-mode-connect .cv-connector-hit {
-  cursor: default;
+  cursor: var(--cursor-canvas);
 }
 
 .cv-viewport.is-mode-connect .cv-el {
@@ -1089,9 +1101,9 @@ button.ghost:hover:not(:disabled) {
   cursor: grab;
 }
 
-/* 正在拖线：换成抓紧的手，配合提亮的线说明「改的是这一条」 */
-.cv-viewport.is-lining,
-.cv-viewport.is-lining .cv-connector-hit {
+/* 中键平移在任何工具下都可用。 */
+.cv-viewport:is(.is-panning, .is-lining),
+.cv-viewport:is(.is-panning, .is-lining) :is(.cv-el, .cv-connector-hit) {
   cursor: grabbing;
 }
 
@@ -1099,7 +1111,7 @@ button.ghost:hover:not(:disabled) {
 .cv-viewport.is-mode-select.is-marquee,
 .cv-viewport.is-mode-select.is-marquee .cv-el,
 .cv-viewport.is-mode-select.is-marquee .cv-connector-hit {
-  cursor: crosshair;
+  cursor: var(--cursor-crosshair);
 }
 
 /* 改大小的控制点：单选一个几何元素时出现。
@@ -1220,7 +1232,7 @@ button.ghost:hover:not(:disabled) {
   /* 文字离边框至少这么多 —— 贴边的字看起来像渲染坏了 */
   padding: 10px 12px;
   border-radius: var(--r-md);
-  cursor: grab;
+  cursor: var(--cursor-canvas);
   pointer-events: auto;
   transition: box-shadow 130ms ease, border-color 130ms ease;
 }
@@ -1250,6 +1262,7 @@ button.ghost:hover:not(:disabled) {
 
 .cv-el-text[contenteditable='true'] {
   cursor: text;
+  caret-color: currentColor;
   user-select: text;
 }
 
@@ -1642,13 +1655,14 @@ button.ghost:hover:not(:disabled) {
 /* 对话 */
 
 .chat {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   /* `flex: 1` 是 `flex: 1 1 0%` —— 侧栏里内容一多（比如把日志展开），
      剩余空间变成负数，它就按「基准 0」被压到 0 高：消息还在 DOM 里，
      但一条也看不见。这里改成「可以让位给上面的日志，但有下限」。 */
   flex: 1 1 auto;
-  min-height: 320px;
+  min-height: 360px;
   /* 里面的东西一旦超出就干净地裁掉，而不是画到侧栏外面 ——
      `.chat-log` 的下限以前是 160px，日志一展开整个对话框就顶出去 30px，
      输入框下半截被切在视口外，看上去像「发送按钮没了」。 */
@@ -1669,26 +1683,20 @@ button.ghost:hover:not(:disabled) {
   background: var(--surface-2);
 }
 
-/* 「试试这几句」这一行只说「这是什么」，控件单独一行 —— 挤在一起时
-   标签会被按钮压成两行，看着像排版坏了。 */
 .suggest-label {
-  /* 整行独占：不占满的话第一颗胶囊会挤到标签右边，长句子被卡片边缘切掉
-     （「用连线把五个形状按」后面就没了）。 */
   flex: 0 0 100%;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
-  margin: 0;
-  color: var(--ink-2);
-  font-size: 11.5px;
+  color: var(--text);
+  font-size: 12px;
 }
 
 .suggest-source {
-  color: var(--ink-3);
+  color: var(--text-3);
   font-size: 11px;
 }
 
-/* 「换一批」自己占一行、整行宽 —— 它是这张卡的动作，不是一个标签。 */
 .suggest-refresh {
   display: inline-flex;
   align-items: center;
@@ -1696,13 +1704,13 @@ button.ghost:hover:not(:disabled) {
   gap: 5px;
   flex: 0 0 auto;
   white-space: nowrap;
-  width: 100%;
-  margin-top: 4px;
-  padding: 5px 8px;
-  border: 1px dashed var(--line);
-  border-radius: var(--r-md);
+  margin-left: auto;
+  padding: 4px;
+  border: none;
+  box-shadow: none;
+  border-radius: var(--r-sm);
   background: transparent;
-  color: var(--ink-2);
+  color: var(--text-2);
   font: inherit;
   font-size: 11.5px;
   cursor: pointer;
@@ -1737,10 +1745,10 @@ button.ghost:hover:not(:disabled) {
   overflow-wrap: anywhere;
   text-align: left;
   line-height: 1.45;
-  padding: 5px 10px;
-  border-radius: var(--r-pill);
+  padding: 7px 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--line);
-  background: var(--surface-2);
+  background: var(--surface);
   color: var(--text-2);
   font-size: 12px;
   box-shadow: none;
@@ -1797,6 +1805,7 @@ button.ghost:hover:not(:disabled) {
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035);
 }
 
 .bubble.is-user {
@@ -1805,7 +1814,7 @@ button.ghost:hover:not(:disabled) {
   background: var(--accent);
   color: #fff;
   border-bottom-right-radius: var(--r-sm);
-  box-shadow: 0 1px 2px rgba(79, 70, 229, 0.25);
+  box-shadow: 0 3px 8px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 .bubble.is-agent {
@@ -1912,7 +1921,7 @@ button.ghost:hover:not(:disabled) {
   border: 1px solid var(--line);
   border-left: 3px solid var(--text-3);
   border-radius: var(--r-md);
-  padding: 8px 10px;
+  padding: 9px 11px;
   background: var(--surface);
   font-size: 12px;
   display: flex;
@@ -2052,7 +2061,8 @@ button.ghost:hover:not(:disabled) {
   gap: 10px;
   min-height: 24px;
   font-size: 12px;
-  color: var(--text-2);
+  color: var(--text-3);
+  padding: 0 2px;
 }
 
 /* 「待命 / 思考中」这类状态：淡到看不见就等于没有 */
@@ -2083,8 +2093,8 @@ button.ghost:hover:not(:disabled) {
   padding: 8px 8px 8px 10px;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  background: var(--surface-2);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035);
   transition: border-color 130ms ease, box-shadow 130ms ease;
 }
 
@@ -2102,6 +2112,7 @@ button.ghost:hover:not(:disabled) {
   border-radius: 0;
   background: transparent;
   color: var(--text);
+  caret-color: var(--text-2);
   font: inherit;
   font-size: 13px;
   line-height: 1.55;
@@ -2136,7 +2147,8 @@ button.ghost:hover:not(:disabled) {
 }
 
 .chat-input button:disabled {
-  border-color: var(--line-strong);
+  border-color: transparent;
+  box-shadow: none;
   background: var(--surface-3);
   color: var(--text-3);
   opacity: 1;
@@ -2148,45 +2160,70 @@ button.ghost:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding: 9px 10px 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
 }
 
 .model-bar {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+}
+
+.model-bar button.ghost {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  padding: 5px;
+  font-size: 12px;
 }
 
 .model-label {
+  display: grid;
+  grid-template-columns: 9px minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 10px;
   flex: 1;
   min-width: 0;
   font-size: 12px;
   color: var(--text-2);
+}
+
+/* 只截断长模型名，状态点和外圈始终完整。 */
+.model-status-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex: none;
+}
+
+.model-label.is-real .model-status-dot {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent);
+}
+
+.model-label.is-mock .model-status-dot {
+  background: #d97706;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #d97706 18%, transparent);
+}
+
+@container (max-width: 265px) {
+  .model-bar button.ghost svg, .suggest-source { display: none; }
+  .model-bar { gap: 3px; }
+}
+
+.model-label strong {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* 一个点区分「本地 Mock」和「真模型」，比读文字快 */
-.model-label::before {
-  content: '';
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-right: 6px;
-  border-radius: 50%;
-  background: var(--text-3);
-  vertical-align: middle;
-}
-
-.model-label.is-real::before {
-  background: var(--ok);
-  box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.16);
-}
-
-.model-label.is-mock::before {
-  background: #d97706;
-  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.16);
+  color: var(--text);
+  font-weight: 650;
 }
 
 .model-form {
@@ -2674,7 +2711,7 @@ button.ghost:hover:not(:disabled) {
 
 /* 收起时那一行的副标题：执行方式 · 单轮上限 */
 .model-sub {
-  margin-left: 8px;
+  grid-column: 2;
   color: var(--text-3, var(--muted));
   font-weight: 400;
   font-size: 11.5px;
@@ -2875,7 +2912,10 @@ button.ghost:hover:not(:disabled) {
   gap: 8px;
 }
 
+.chat-head h2 { margin: 0; }
+
 .chat-close {
+  box-shadow: none;
   margin-left: auto;
   width: 24px;
   height: 24px;
@@ -4127,7 +4167,7 @@ button.ghost:hover:not(:disabled) {
   display: block;
   border-radius: 6px;
   background: transparent;
-  cursor: crosshair;
+  cursor: var(--cursor-crosshair);
   touch-action: none;
 }
 

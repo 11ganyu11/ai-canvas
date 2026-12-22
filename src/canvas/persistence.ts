@@ -98,6 +98,7 @@ export function parseDoc(raw: unknown): CanvasDoc | null {
   return {
     schemaVersion: CANVAS_SCHEMA_VERSION,
     id: raw['id'],
+    ...(typeof raw['initialDiagramTheme'] === 'string' ? { initialDiagramTheme: raw['initialDiagramTheme'] } : {}),
     title: typeof raw['title'] === 'string' ? raw['title'] : '未命名画布',
     elements,
     viewport: parseViewport(raw['viewport']),
