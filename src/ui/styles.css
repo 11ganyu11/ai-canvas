@@ -3884,6 +3884,7 @@ button.ghost:hover:not(:disabled) {
 }
 
 .canvas-dock.is-dragging,
+.canvas-zoom-dock.is-dragging,
 .canvas-style-dock.is-dragging {
   box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14), 0 20px 42px rgba(15, 23, 42, 0.14);
   user-select: none;
@@ -4066,7 +4067,10 @@ button.ghost:hover:not(:disabled) {
   position: absolute;
   right: 14px;
   bottom: 14px;
-  z-index: 24;
+  z-index: 27;
+  max-width: calc(100% - 16px);
+  overflow-x: auto;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 1px;
@@ -4078,7 +4082,8 @@ button.ghost:hover:not(:disabled) {
   box-shadow: var(--shadow-md);
 }
 
-.canvas-zoom-dock button {
+.canvas-zoom-dock button:not(.dock-drag-handle) {
+  flex: none;
   height: 26px;
   min-width: 26px;
   padding: 0 7px;
@@ -4093,7 +4098,7 @@ button.ghost:hover:not(:disabled) {
   transition: background 120ms ease, color 120ms ease;
 }
 
-.canvas-zoom-dock button:hover {
+.canvas-zoom-dock button:not(.dock-drag-handle):hover {
   background: var(--surface-3);
   color: var(--text);
 }

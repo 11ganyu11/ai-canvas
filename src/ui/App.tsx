@@ -169,6 +169,8 @@ const MENU_PADDING = 16;
 
 const DOCK_POS_KEY = 'ai-canvas.dock-pos.v1';
 const STYLE_DOCK_POS_KEY = 'ai-canvas.style-dock-pos.v1';
+const ZOOM_DOCK_POS_KEY = 'ai-canvas.zoom-dock-pos.v1';
+type DockName = 'main' | 'style' | 'zoom';
 const PROJECT_WIDTH_KEY = 'ai-canvas.proj-width.v1';
 const SIDE_WIDTH_KEY = 'ai-canvas.side-width.v1';
 const MINIMAP_OPEN_KEY = 'ai-canvas.minimap.v1';
@@ -450,6 +452,7 @@ export function App({
     resetPanelWidth('side');
     resetDockOffset('main');
     resetDockOffset('style');
+    resetDockOffset('zoom');
   }
   const [projectWidth, setProjectWidth] = useState<number>(() =>
     loadPanelWidth(PROJECT_WIDTH_KEY, DEFAULT_PROJECT_WIDTH, MIN_PROJECT_WIDTH),
@@ -601,11 +604,65 @@ export function App({
   const [styleDockOffset, setStyleDockOffset] = useState<{ x: number; y: number }>(() =>
     loadDockOffset(STYLE_DOCK_POS_KEY),
   );
-  const [draggingDock, setDraggingDock] = useState<'main' | 'style' | null>(null);
+  const [zoomOffset, setZoomOffset] = useState(() => loadDockOffset(ZOOM_DOCK_POS_KEY));
+  const [draggingDock, setDraggingDock] = useState<DockName | null>(null);
   const mainDockRef = useRef<HTMLDivElement | null>(null);
   const styleDockRef = useRef<HTMLDivElement | null>(null);
+  const zoomDockRef = useRef<HTMLDivElement | null>(null);
+  const launcherRef = useRef<HTMLButtonElement | null>(null);
+  const [zoomBounds, setZoomBounds] = useState<{
+    minX: number; minY: number; maxX: number; maxY: number;
+    launcherLeft: number; launcherTop: number; defaultY: number;
+  } | null>(null);
+
+  // 以缩放栏未平移时的右下角为基准。改变窗口或侧栏宽度时只修正显示位置，保留用户偏好。
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    const zoom = zoomDockRef.current;
+    const main = mainDockRef.current;
+    const launcher = launcherRef.current;
+    if (!shell || !zoom || !main) return;
+    const measure = (): void => {
+      const pad = 8;
+      const area = shell.getBoundingClientRect();
+      const left = zoom.offsetLeft;
+      const top = zoom.offsetTop;
+      const right = left + zoom.offsetWidth;
+      const bottom = top + zoom.offsetHeight;
+      const chat = launcher?.getBoundingClientRect();
+      const tools = main.getBoundingClientRect();
+      setZoomBounds({
+        minX: pad - left, maxX: shell.clientWidth - pad - right,
+        minY: pad - top, maxY: shell.clientHeight - pad - bottom,
+        launcherLeft: chat ? chat.left - area.left - right - pad : Infinity,
+        launcherTop: chat ? chat.top - area.top - bottom - pad : Infinity,
+        defaultY: tools.right + pad > area.left + left && tools.left < area.left + right + pad
+          && tools.bottom + pad > area.top + top
+          ? tools.top - area.top - bottom - pad : 0,
+      });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (const node of [shell, zoom, main, launcher]) if (node) observer.observe(node);
+    return () => observer.disconnect();
+  }, [panelOpen, showGuide, dockOffset]);
+
+  function fitZoomOffset(offset: { x: number; y: number }) {
+    if (!zoomBounds) return offset;
+    const { minX, maxX, minY, maxY, launcherLeft, launcherTop, defaultY } = zoomBounds;
+    const x = Math.max(minX, Math.min(maxX, offset.x));
+    const y = offset.x === 0 && offset.y === 0 ? defaultY : offset.y;
+    return { x, y: Math.max(minY, Math.min(maxY, y, x > launcherLeft ? launcherTop : Infinity)) };
+  }
+  const visibleZoomOffset = fitZoomOffset(zoomOffset);
+  const docks = {
+    main: { ref: mainDockRef, offset: dockOffset, set: setDockOffset, key: DOCK_POS_KEY },
+    style: { ref: styleDockRef, offset: styleDockOffset, set: setStyleDockOffset, key: STYLE_DOCK_POS_KEY },
+    zoom: { ref: zoomDockRef, offset: visibleZoomOffset, set: setZoomOffset, key: ZOOM_DOCK_POS_KEY },
+  };
   const dockDragRef = useRef<{
-    which: 'main' | 'style';
+    which: DockName;
+    moved: boolean;
     pointerId: number;
     startClientX: number;
     startClientY: number;
@@ -617,18 +674,18 @@ export function App({
     maxY: number;
   } | null>(null);
 
-  /** 按住拖拽握把自由移动悬浮工具栏或属性栏，自动夹在画布可视范围内。 */
-  function beginDockDrag(event: ReactPointerEvent<HTMLButtonElement>, which: 'main' | 'style'): void {
+  /** 按住握把移动悬浮栏，限制在画布可视范围内。 */
+  function beginDockDrag(event: ReactPointerEvent<HTMLButtonElement>, which: DockName): void {
     if (event.button !== 0) return;
     const shell = shellRef.current;
-    const dock = which === 'main' ? mainDockRef.current : styleDockRef.current;
+    const dock = docks[which].ref.current;
     if (shell === null || dock === null) return;
     event.preventDefault();
     event.stopPropagation();
-    const current = which === 'main' ? dockOffset : styleDockOffset;
+    const current = docks[which].offset;
     const shellRect = shell.getBoundingClientRect();
     const dockRect = dock.getBoundingClientRect();
-    // 算出默认居中（offset=0）时的基准外框，再求不超出画布内边距 8px 的最大允许偏移范围。
+    // 算出未平移时的基准外框，再求不超出画布内边距 8px 的最大允许偏移范围。
     const baseLeft = dockRect.left - current.x;
     const baseTop = dockRect.top - current.y;
     const pad = 8;
@@ -638,6 +695,7 @@ export function App({
     const maxY = Math.max(0, shellRect.bottom - pad - (baseTop + dockRect.height));
     dockDragRef.current = {
       which,
+      moved: false,
       pointerId: event.pointerId,
       startClientX: event.clientX,
       startClientY: event.clientY,
@@ -656,42 +714,41 @@ export function App({
     }
   }
 
-  function moveDockDrag(event: ReactPointerEvent<HTMLButtonElement>): void {
+  function updateDockDrag(event: ReactPointerEvent<HTMLButtonElement>, finish: boolean): void {
     const drag = dockDragRef.current;
     if (drag === null || drag.pointerId !== event.pointerId) return;
-    const nextX = Math.round(Math.min(drag.maxX, Math.max(drag.minX, drag.startX + (event.clientX - drag.startClientX))));
-    const nextY = Math.round(Math.min(drag.maxY, Math.max(drag.minY, drag.startY + (event.clientY - drag.startClientY))));
-    if (drag.which === 'main') setDockOffset({ x: nextX, y: nextY });
-    else setStyleDockOffset({ x: nextX, y: nextY });
-  }
-
-  function endDockDrag(event: ReactPointerEvent<HTMLButtonElement>): void {
-    const drag = dockDragRef.current;
-    if (drag === null || drag.pointerId !== event.pointerId) return;
-    const finalOffset = {
+    if (finish) {
+      dockDragRef.current = null;
+      setDraggingDock(null);
+    }
+    const dock = docks[drag.which];
+    if (event.type === 'pointercancel') {
+      dock.set(loadDockOffset(dock.key));
+      return;
+    }
+    if (event.clientX === drag.startClientX && event.clientY === drag.startClientY && !drag.moved) return;
+    drag.moved = true;
+    const offset = {
       x: Math.round(Math.min(drag.maxX, Math.max(drag.minX, drag.startX + (event.clientX - drag.startClientX)))),
       y: Math.round(Math.min(drag.maxY, Math.max(drag.minY, drag.startY + (event.clientY - drag.startClientY)))),
     };
-    dockDragRef.current = null;
-    setDraggingDock(null);
-    if (drag.which === 'main') {
-      setDockOffset(finalOffset);
-      saveDockOffset(DOCK_POS_KEY, finalOffset);
-    } else {
-      setStyleDockOffset(finalOffset);
-      saveDockOffset(STYLE_DOCK_POS_KEY, finalOffset);
-    }
+    const position = drag.which === 'zoom' ? fitZoomOffset(offset) : offset;
+    dock.set(position);
+    if (finish) saveDockOffset(dock.key, position);
   }
 
-  function resetDockOffset(which: 'main' | 'style'): void {
+  function moveDockDrag(event: ReactPointerEvent<HTMLButtonElement>): void {
+    updateDockDrag(event, false);
+  }
+
+  function endDockDrag(event: ReactPointerEvent<HTMLButtonElement>): void {
+    updateDockDrag(event, true);
+  }
+
+  function resetDockOffset(which: DockName): void {
     const zero = { x: 0, y: 0 };
-    if (which === 'main') {
-      setDockOffset(zero);
-      saveDockOffset(DOCK_POS_KEY, zero);
-    } else {
-      setStyleDockOffset(zero);
-      saveDockOffset(STYLE_DOCK_POS_KEY, zero);
-    }
+    docks[which].set(zero);
+    saveDockOffset(docks[which].key, zero);
   }
 
   // 能调文字的元素（文本 / 便签 / 图形）。连线不算 —— 它的字贴着线画，
@@ -3157,7 +3214,26 @@ export function App({
           )}
 
           {/* 画布右下角 · 缩放、全览与小地图开关悬浮胶囊 */}
-          <div className="canvas-zoom-dock" role="group" aria-label="缩放控制">
+          <div
+            ref={zoomDockRef}
+            className={`canvas-zoom-dock${draggingDock === 'zoom' ? ' is-dragging' : ''}`}
+            style={{ transform: `translate(${visibleZoomOffset.x}px, ${visibleZoomOffset.y}px)` }}
+            role="group"
+            aria-label="缩放控制"
+          >
+            <button
+              type="button"
+              className="dock-drag-handle"
+              aria-label="拖动预览栏"
+              title="按住拖动预览栏 · 双击恢复默认位置"
+              onPointerDown={(event) => beginDockDrag(event, 'zoom')}
+              onPointerMove={moveDockDrag}
+              onPointerUp={endDockDrag}
+              onPointerCancel={endDockDrag}
+              onDoubleClick={() => resetDockOffset('zoom')}
+            >
+              <span /><span /><span /><span /><span /><span />
+            </button>
             <button type="button" onClick={() => zoomBy(1 / ZOOM_STEP)} title="缩小">
               −
             </button>
@@ -3255,6 +3331,7 @@ export function App({
         {!panelOpen && (
           <button
             type="button"
+            ref={launcherRef}
             className="chat-launcher"
             onClick={() => setPanelOpen(true)}
             title="打开对话栏（快捷键不用记，点这里就行）"
