@@ -1,372 +1,233 @@
-/**
- * 端到端验收脚本：把 docs/DEMO.md 的六个镜头照跑一遍。
- *
- * 为什么不用 jsdom 写组件测试：这个工程的界面（App / CanvasView / ChatPanel）
- * 一共 1.6 万行、零自动化测试，缺的是「真浏览器里能不能用」，不是「函数返回对不对」。
- * 一个真实 Chrome 跑六步，比补十个渲染断言更快看出问题。
- *
- * 用法：
- *   npm run build && npm run preview      # 另开一个终端
- *   node e2e/demo.mjs                     # 默认打 http://127.0.0.1:4173/
- *   APP_URL=http://localhost:5173/ node e2e/demo.mjs   # 打 dev server 也行
- *
- * 环境变量：
- *   APP_URL       被测地址，默认 http://127.0.0.1:4173/
- *   PW_CHANNEL    用哪个浏览器，默认 chrome（用系统装的 Chrome，省得下 chromium）
- *   E2E_HEADED=1  显示窗口，肉眼看着它跑
- *   E2E_SHOTS     截图目录，默认 docs/验收截图
- *   E2E_VIDEO=1   顺便录一段视频（webm），存到 docs/演示视频/，用来交演示视频
- */
-import { createRequire } from 'node:module';
-import { copyFileSync, mkdirSync } from 'node:fs';
-import { delimiter, dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+/** npm run test:e2e · 全新浏览器上下文，离线 Mock。运行选项见 README。 */
+import { expect } from '@playwright/test';
+import { button, checkCanvas, completed, newProject, runAcceptance, send } from './acceptance.mjs';
 
-const require = createRequire(import.meta.url);
+await runAcceptance('画布', async ({ page, step, shot }) => {
+  const canvas = page.locator('.canvas-shell');
+  const note = canvas.locator('[data-element-id="n1"]');
+  const edited = '周五前完成流程图初稿';
+  const progress = page.getByRole('region', { name: '指南进度' });
+  const chat = page.locator('.chat-log');
+  const reply = chat.locator('.bubble.is-agent').last();
+  const approval = page.getByRole('region', { name: '等待确认' });
+  const preview = page.getByRole('dialog', { name: '整轮方案预览' });
+  const status = page.locator('.header-stat');
+  const flowPrompt = '帮我画一个流程图';
 
-/**
- * 找 playwright：环境变量 > 工程依赖 > 当前目录/NODE_PATH 里的安装。
- * 不写死某个人的绝对路径 —— clone 下来换个机器也要能跑。
- */
-const PLAYWRIGHT_PACKAGES = ['playwright', 'playwright-core'];
+  // 比对每个节点的身份、文字、位置和尺寸，以及每条连线路径，不依赖选择态或视口缩放。
+  function snapshot() {
+    return canvas.evaluate(root => ({
+      nodes: [...root.querySelectorAll('[data-element-id]')].map(el => [
+        el.dataset.elementId, el.querySelector('.cv-el-text').textContent,
+        el.style.left, el.style.top, el.style.width, el.style.height,
+      ]),
+      paths: [...root.querySelectorAll('path.cv-connector')].map(el => el.getAttribute('d')),
+    }));
+  }
 
-/** 从这些目录出发解析包名：脚本所在工程、工作目录、NODE_PATH。 */
-function extraRoots() {
-  return [
-    resolve(dirname(fileURLToPath(import.meta.url)), '..'),
-    process.cwd(),
-    ...(process.env.NODE_PATH ?? '').split(delimiter).filter((p) => p !== ''),
-  ];
-}
-
-function loadPlaywright() {
-  if (process.env.PLAYWRIGHT_PATH) {
-    try {
-      return require(process.env.PLAYWRIGHT_PATH);
-    } catch {
-      /* 继续找 */
+  async function checkFlow() {
+    for (const text of ['开始', '条件满足？', '结束']) {
+      await expect(canvas.getByText(text, { exact: true })).toBeVisible();
     }
+    await expect(canvas.locator('.cv-connector-label')).toHaveText('是');
+    await button(page, '全览').click();
   }
-  for (const id of PLAYWRIGHT_PACKAGES) {
-    try {
-      return require(id);
-    } catch {
-      /* 下一个 */
+
+  async function openDeletion() {
+    await note.click();
+    await expect(note).toHaveClass(/is-selected/);
+    await expect(status).toContainText('选 1');
+    await send(page, '把这张便签删掉');
+    await expect(approval).toContainText('本轮方案待确认');
+    await approval.getByRole('button', { name: /展开预览与明细/ }).click();
+    await expect(preview).toBeVisible();
+    await expect(preview.locator('.review-changes li')).toHaveCount(1);
+    await expect(preview.locator('.review-changes')).toContainText('删除便签');
+    await expect(preview.locator('.review-changes')).toContainText(edited);
+    await expect(preview.locator('[data-element-id="n1"]')).toHaveCount(0);
+    await expect(note).toHaveText(edited);
+  }
+
+  await step('1 使用指南 · 双击改字、连线、填入并发送练习', async () => {
+    await expect(page).toHaveTitle(/墨点/);
+    await expect(page.locator('.model-label')).toContainText('本地 Mock');
+    await expect(canvas.getByText('画布使用指南', { exact: true })).toBeVisible();
+    await checkCanvas(page, 18, 2);
+    for (const label of ['选择', '平移', '连线', '撤销', '重做', '导出', '图表主题']) {
+      await expect(button(page, label)).toBeVisible();
     }
-  }
-  for (const root of extraRoots()) {
-    for (const pkg of PLAYWRIGHT_PACKAGES) {
-      try {
-        return require(require.resolve(pkg, { paths: [root] }));
-      } catch {
-        /* 下一个 */
-      }
-    }
-  }
-  throw new Error(
-    '找不到 playwright。装一个就行：pnpm add -D playwright（Playwright 浏览器可用 PW_CHANNEL=chrome 复用系统 Chrome），' +
-      '或者设 PLAYWRIGHT_PATH 指向它的安装目录。',
-  );
-}
+    await expect(progress).toContainText('0 / 3');
+    await shot('01-初始画布');
 
-const { chromium } = loadPlaywright();
+    const original = await note.innerText();
+    await note.dblclick();
+    await expect(note.locator('[contenteditable="true"]')).toBeFocused();
+    await expect.poll(() => page.evaluate(() => window.getSelection().toString())).toBe(original);
+    await page.keyboard.insertText(edited);
+    await page.keyboard.press('Enter');
+    await expect(note).toHaveText(edited);
+    await expect(progress).toContainText('1 / 3');
+    await page.keyboard.press('c');
+    await canvas.getByText('计划', { exact: true }).click();
+    await canvas.getByText('执行', { exact: true }).click();
+    await expect(progress).toContainText('2 / 3');
+    await checkCanvas(page, 18, 3);
 
-/* ---------------------------------------------------------------- 配置 ---- */
-const APP_URL = process.env.APP_URL ?? 'http://127.0.0.1:4173/';
-const CHANNEL = process.env.PW_CHANNEL ?? 'chrome';
-const HEADED = process.env.E2E_HEADED === '1';
-const VIDEO = process.env.E2E_VIDEO === '1';
-const here = dirname(fileURLToPath(import.meta.url));
-const SHOT_DIR = resolve(here, '..', process.env.E2E_SHOTS ?? 'docs/验收截图');
-const VIDEO_DIR = resolve(here, '..', process.env.E2E_VIDEO_DIR ?? 'docs/演示视频');
-const TMP_VIDEO_DIR = resolve(here, '..', '.tmp-video');
+    await button(progress, '填入 AI 练习指令').click();
+    const input = page.getByLabel('对 Agent 说');
+    await expect(input).toHaveValue('加个便签：周五前和团队分享初稿');
+    await expect(chat.locator('.bubble.is-user')).toHaveCount(0);
+    await input.press('Enter');
+    await expect(progress).toContainText('3 / 3');
+    await completed(page);
+    await checkCanvas(page, 19, 3);
+    await expect(canvas.getByText('周五前和团队分享初稿', { exact: true })).toBeVisible();
+  });
 
-mkdirSync(SHOT_DIR, { recursive: true });
+  await step('2 生成三个节点和两条连线', async () => {
+    await send(page, flowPrompt);
+    await completed(page);
+    await checkCanvas(page, 22, 5);
+    await checkFlow();
+    await shot('02-生成流程图');
+  });
 
-/* ------------------------------------------------------------ 小工具 ---- */
-const SEL = {
-  element: '[data-element-id]',
-  note: '[data-element-id="n1"]',
-  chatInput: 'textarea[aria-label="对 Agent 说"]',
-  send: '.chat-input button',
-  status: '.chat-status',
-  chatLog: '.chat-log',
-  approval: '.approval-card',
-  modelBar: '.model-bar button.ghost',
-  execSwitch: '.exec-switch button',
-  reset: '.reset-button',
-};
+  await step('3 助手感知选中的便签与当前元素总数', async () => {
+    await note.click();
+    await expect(note).toHaveClass(/is-selected/);
+    await expect(status).toContainText('选 1');
+    await send(page, '说说这张画布在讲什么');
+    await completed(page);
+    await expect(reply).toContainText('27 个元素');
+    await expect(reply).toContainText('2 个便签');
+    await expect(reply).toContainText('选中了 1 个');
+    await shot('03-感知选中元素');
+  });
 
-const results = [];
+  await step('4a 设置先确认', async () => {
+    await button(page, '打开设置').click();
+    const settings = page.getByRole('dialog', { name: '应用设置' });
+    await button(settings, '先确认').click();
+    await expect(page.locator('.model-sub')).toContainText('先确认');
+    await shot('04a-先确认模式');
+    await button(settings, '关闭设置').click();
+  });
 
-/**
- * 截图前把浮层动画等完：体检条有 160ms 淡入（opacity 0 → 1），
- * 半透明那一帧截下来会透出底下的便签，验收图看着像层叠 bug。
- */
-async function settleOverlays(page) {
-  await page
-    .waitForFunction(() => {
-      const bar = document.querySelector('.cv-health');
-      return !bar || getComputedStyle(bar).opacity === '1';
-    }, { timeout: 3000 })
-    .catch(() => {});
-}
+  const beforeDelete = await snapshot();
+  await step('4b 展开整轮预览并拒绝，原图保持不变', async () => {
+    await openDeletion();
+    expect(await snapshot()).toEqual(beforeDelete);
+    await shot('04b-审批卡');
+    await button(preview, '返回对话').click();
+    await button(approval, '拒绝').click();
+    await expect(approval).toHaveCount(0);
+    await completed(page);
+    await expect(reply).toContainText('已拒绝本轮方案');
+    expect(await snapshot()).toEqual(beforeDelete);
+    await shot('04b-拒绝后没动');
+  });
 
-async function shot(page, name) {
-  const file = resolve(SHOT_DIR, `${name}.png`);
-  await settleOverlays(page);
-  await page.screenshot({ path: file });
-  return file;
-}
+  await step('4c 批准整轮方案，只删除目标便签', async () => {
+    await openDeletion();
+    await button(preview, '批准整轮方案').click();
+    await expect(approval).toHaveCount(0);
+    await completed(page);
+    await checkCanvas(page, 21, 5);
+    await expect(note).toHaveCount(0);
+    expect(await snapshot()).toEqual({
+      ...beforeDelete, nodes: beforeDelete.nodes.filter(([id]) => id !== 'n1'),
+    });
+    await expect(reply).toContainText('已应用整轮方案');
+    await shot('04c-批准后真删了');
+  });
 
-/** 跑一个镜头；挂了也继续跑下一个，最后一起汇总 —— 交作业时最想知道「哪一步不行」。 */
-async function step(page, name, fn) {
-  process.stdout.write(`\n▶ ${name}\n`);
-  try {
-    await fn();
-    results.push({ name, ok: true });
-    console.log(`  ✓ ${name}`);
-  } catch (error) {
-    results.push({ name, ok: false, error: error instanceof Error ? error.message : String(error) });
-    console.log(`  ✗ ${name} —— ${error instanceof Error ? error.message : error}`);
-    await shot(page, `FAILED-${name.replace(/[^\w\u4e00-\u9fa5-]/gu, '_')}`).catch(() => {});
-  }
-}
+  await step('4d 一次撤销恢复原图', async () => {
+    await button(page, '撤销').click();
+    await expect(note).toHaveText(edited);
+    await checkCanvas(page, 22, 5);
+    expect(await snapshot()).toEqual(beforeDelete);
+    await shot('04d-撤销后回来');
+  });
 
-/**
- * 画布头部的「N 个元素」才是权威数量 —— 连线和图形都算进去。
- * DOM 节点数不是：连线是 SVG path，没有 data-element-id。
- */
-async function canvasCount(page) {
-  const text = await page.locator('.app-meta').innerText();
-  const matched = /(\d+)\s*个元素/u.exec(text);
-  if (matched === null) throw new Error(`读不到元素数：${text}`);
-  return Number(matched[1]);
-}
+  await step('5 体检返回交互卡片，无需审批且不改画布', async () => {
+    await send(page, '画布体检');
+    await completed(page);
+    const card = chat.locator('.surface').filter({ hasText: '画布体检' });
+    await expect(card.locator('.surface-title')).toHaveText('画布体检');
+    await expect(button(card, '让它一起改掉')).toBeEnabled();
+    await expect(approval).toHaveCount(0);
+    expect(await snapshot()).toEqual(beforeDelete);
+    await shot('05-体检卡片');
+  });
 
-async function waitCanvasCount(page, expected, timeout = 15000) {
-  await page.waitForFunction(
-    ({ sel, n }) => {
-      const matched = /(\d+)\s*个元素/u.exec(document.querySelector(sel)?.textContent ?? '');
-      return matched !== null && Number(matched[1]) === n;
-    },
-    { sel: '.app-meta', n: expected },
-    { timeout },
-  );
-}
+  await step('6 刷新恢复画布、对话、工具执行记录及操作日志', async () => {
+    await expect(page.locator('.save-badge')).toHaveAttribute('data-saved', 'true');
+    const questions = await chat.locator('.bubble.is-user').allTextContents();
+    const runs = await chat.locator('.run-text').allTextContents();
+    expect(runs.length).toBeGreaterThan(0);
+    const log = page.getByRole('button', { name: /操作日志/ });
+    await log.click();
+    const groups = page.locator('.log-group-head');
+    await expect(page.locator('.log-group.is-agent').first()).toBeVisible();
+    const entries = await groups.allTextContents();
+    await page.reload();
+    await checkCanvas(page, 22, 5);
+    await expect.poll(snapshot).toEqual(beforeDelete);
+    await expect(chat.locator('.bubble.is-user')).toHaveText(questions);
+    await expect(chat.locator('.run-text')).toHaveText(runs);
+    await expect(chat.locator('.bubble.is-agent').filter({ hasText: '已应用整轮方案' })).toBeVisible();
+    await log.click();
+    await expect(groups).toHaveText(entries);
+    await button(page, '全览').click();
+    await shot('06-刷新后还在');
+  });
 
-async function say(page, text) {
-  const input = page.locator(SEL.chatInput);
-  await input.fill(text);
-  await input.press('Enter');
-}
+  await step('7 空白项目生成、整轮撤销重做、图表主题与夜间模式', async () => {
+    await newProject(page);
+    await expect(page.locator('.model-sub')).toContainText('先确认');
+    await shot('07-空白画布');
+    await send(page, '帮我画一个包含判断节点的流程图');
+    await approval.getByRole('button', { name: /展开预览与明细/ }).click();
+    await expect(preview.locator('.review-changes li')).toHaveCount(5);
+    await checkCanvas(page, 0, 0);
+    await button(preview, '批准整轮方案').click();
+    await completed(page);
+    await checkCanvas(page, 3, 2);
+    await checkFlow();
+    const generated = await snapshot();
+    await button(page, '撤销').click();
+    await checkCanvas(page, 0, 0);
+    await button(page, '重做').click();
+    await checkCanvas(page, 3, 2);
+    expect(await snapshot()).toEqual(generated);
 
-/** 等对话里出现一段包含 needle 的文字（气泡、状态、卡片都算）。 */
-async function waitChatText(page, needle, timeout = 20000) {
-  await page.waitForFunction(
-    ({ sel, needle }) => (document.querySelector(sel)?.textContent ?? '').includes(needle),
-    { sel: SEL.chatLog, needle },
-    { timeout },
-  );
-}
+    const themes = page.getByRole('dialog', { name: '图表主题' });
+    const start = scope => scope.locator('.cv-el-shape-ellipse');
+    const color = scope => start(scope).evaluate(el => getComputedStyle(el).backgroundColor);
+    const original = await color(canvas);
+    await button(page, '图表主题').click();
+    await button(themes, '松林').click();
+    await expect.poll(() => color(themes)).not.toBe(original);
+    const chosen = await color(themes);
+    expect(await color(canvas)).toBe(original);
+    await button(themes, '应用主题').click();
+    await expect(start(canvas)).toHaveCSS('background-color', chosen);
+    expect(await snapshot()).toEqual(generated);
+    await shot('08-从空白生成结构图');
+    await button(page, '撤销').click();
+    await expect(start(canvas)).toHaveCSS('background-color', original);
+    await expect(page.locator('.save-badge')).toHaveAttribute('data-saved', 'true');
 
-async function waitIdle(page) {
-  await page.waitForFunction(
-    (sel) => {
-      const text = (document.querySelector(sel)?.textContent ?? '').trim();
-      return text !== '' && !text.startsWith('执行中') && !text.startsWith('运行中');
-    },
-    SEL.status,
-    { timeout: 30000 },
-  );
-}
-
-/**
- * 画布右下角会浮一条「主动体检」提示条，它就盖在便签上面。
- * 真实用户要么点「看一下」，要么点 × 收起来 —— 这里选 ×，免得它拦住后续点击。
- */
-async function dismissHealth(page) {
-  const close = page.locator('.cv-health-close');
-  if ((await close.count()) > 0) await close.first().click({ timeout: 3000 }).catch(() => {});
-}
-
-/** 先收起提示条，再点元素 —— 否则 Playwright 会因为「有东西挡着」拒绝点击。 */
-async function selectElement(page, id) {
-  await dismissHealth(page);
-  await page.click(`[data-element-id="${id}"]`);
-}
-
-/* ---------------------------------------------------------------- 主流程 ---- */
-const browser = await chromium.launch({ channel: CHANNEL, headless: !HEADED });
-const context = await browser.newContext({
-  viewport: { width: 1440, height: 900 },
-  // 录视频要一起录进去「点了什么」，所以窗口尺寸和截图保持一致。
-  ...(VIDEO ? { recordVideo: { dir: TMP_VIDEO_DIR, size: { width: 1440, height: 900 } } } : {}),
-});
-const page = await context.newPage();
-const consoleErrors = [];
-page.on('console', (msg) => {
-  if (msg.type() === 'error') consoleErrors.push(msg.text());
-});
-page.on('pageerror', (error) => consoleErrors.push(`pageerror: ${error.message}`));
-
-await page.goto(APP_URL, { waitUntil: 'networkidle' });
-await page.waitForSelector(SEL.element, { timeout: 30000 });
-console.log(`被测地址：${APP_URL}`);
-console.log(`截图目录：${SHOT_DIR}`);
-
-/* ---- 镜头 1：打开就有东西，标题/元素数/工具都在 ---- */
-await step(page, '镜头1 打开就能看到示例画布', async () => {
-  const title = await page.title();
-  if (!title.includes('智能画布')) throw new Error(`标题不对：${title}`);
-  await waitCanvasCount(page, 7);
-  await waitIdle(page);
-  for (const label of ['选择', '平移', '撤销', '重做', '删除选中', '导出']) {
-    if ((await page.getByRole('button', { name: label, exact: true }).count()) === 0) {
-      throw new Error(`工具栏缺按钮：${label}`);
-    }
-  }
-  await shot(page, '01-初始画布');
-});
-
-/* ---- 镜头 2：一句话生成流程图（Mock 也会真的发工具调用） ---- */
-const beforeFlow = await canvasCount(page);
-await step(page, '镜头2 一句话生成流程图', async () => {
-  await say(page, '帮我画一个登录流程图');
-  await waitCanvasCount(page, beforeFlow + 5);
-  const texts = await page.locator(`${SEL.element} .cv-el-text`).allInnerTexts();
-  for (const want of ['开始', '条件满足？', '结束']) {
-    if (!texts.some((t) => t.includes(want))) throw new Error(`画出来的图里没有「${want}」，实际：${texts.join(' | ')}`);
-  }
-  await waitIdle(page);
-  await shot(page, '02-生成流程图');
-});
-
-/* ---- 镜头 3：它知道你在说哪个元素 ---- */
-await step(page, '镜头3 选中便签后它看得见选中态', async () => {
-  await selectElement(page, 'n1');
-  await say(page, '说说这张画布在讲什么');
-  await waitChatText(page, '个元素');
-  await waitChatText(page, '选中');
-  const reply = await page.locator(SEL.chatLog).innerText();
-  if (!reply.includes('便签')) throw new Error('回答里没提便签，说明没读到画布内容');
-  await waitIdle(page);
-  await shot(page, '03-感知选中元素');
-});
-
-/* ---- 镜头 4：危险操作要问过你（拒绝 / 批准 / 撤销 三条路） ---- */
-await step(page, '镜头4a 切成「先确认」', async () => {
-  await page.click(SEL.modelBar);
-  await page.waitForSelector(SEL.execSwitch, { timeout: 5000 });
-  await page.getByRole('button', { name: '先确认', exact: true }).click();
-  const sub = await page.locator('.model-sub').innerText();
-  if (!sub.includes('先确认')) throw new Error(`模式没切过去，副标题还是：${sub}`);
-  await page.keyboard.press('Escape');
-  await page.click(SEL.modelBar); // 收起设置面板
-  await shot(page, '04a-先确认模式');
-});
-
-await step(page, '镜头4b 拒绝删除：一个元素都没动', async () => {
-  const before = await canvasCount(page);
-  await selectElement(page, 'n1');
-  await say(page, '把这张便签删掉');
-  await page.waitForSelector(SEL.approval, { timeout: 15000 });
-  const card = await page.locator(SEL.approval).innerText();
-  if (!card.includes('删除元素')) throw new Error(`审批卡里没写要做什么：${card}`);
-  await shot(page, '04b-审批卡');
-  await page.getByRole('button', { name: '拒绝', exact: true }).click();
-  await page.waitForSelector(SEL.approval, { state: 'detached', timeout: 15000 });
-  const after = await canvasCount(page);
-  if (after !== before) throw new Error(`拒绝之后元素数变了：${before} → ${after}`);
-  await waitIdle(page);
-  await shot(page, '04b-拒绝后没动');
-});
-
-await step(page, '镜头4c 批准删除：真删掉', async () => {
-  const before = await canvasCount(page);
-  await selectElement(page, 'n1');
-  await say(page, '把这张便签删掉');
-  await page.waitForSelector(SEL.approval, { timeout: 15000 });
-  await page.getByRole('button', { name: '批准', exact: true }).click();
-  await waitCanvasCount(page, before - 1);
-  if ((await page.locator(SEL.note).count()) !== 0) throw new Error('便签还在，删了个寂寞');
-  await waitIdle(page);
-  await shot(page, '04c-批准后真删了');
-});
-
-await step(page, '镜头4d 撤销：便签回来了', async () => {
-  const before = await canvasCount(page);
-  await page.getByRole('button', { name: '撤销', exact: true }).click();
-  await waitCanvasCount(page, before + 1);
-  if ((await page.locator(SEL.note).count()) !== 1) throw new Error('撤销之后便签没回来');
-  await shot(page, '04d-撤销后回来');
-});
-
-/* ---- 镜头 5：主动体检，把问题做成一张能点的卡 ---- */
-await step(page, '镜头5 画布体检卡片', async () => {
-  await say(page, '画布体检');
-  await waitChatText(page, '画布体检');
-  await waitIdle(page);
-  const text = await page.locator(SEL.chatLog).innerText();
-  // 体检卡片的文案有两类：一张受控卡片（「画布体检」+ 若干条目），或者一句结论。
-  // 断言只看「有没有真的给出内容」，不苛求某一种措辞。
-  if (!/画布体检|没查|没有连|问题|干净|处/u.test(text)) throw new Error(`体检卡片没有内容：${text.slice(-300)}`);
-  await shot(page, '05-体检卡片');
-});
-
-/* ---- 镜头 6：关掉再开还在（IndexedDB） ---- */
-await step(page, '镜头6 刷新后画布还在', async () => {
-  const before = await canvasCount(page);
-  const beforeTexts = await page.locator(`${SEL.element} .cv-el-text`).allInnerTexts();
-  await page.reload({ waitUntil: 'networkidle' });
-  await page.waitForSelector(SEL.element, { timeout: 30000 });
-  await waitCanvasCount(page, before);
-  const afterTexts = await page.locator(`${SEL.element} .cv-el-text`).allInnerTexts();
-  for (const t of beforeTexts) {
-    if (!afterTexts.includes(t)) throw new Error(`刷新后丢了元素：${t}`);
-  }
-  await shot(page, '06-刷新后还在');
-});
-
-/* ---- 镜头 7：从空白画布生成一张结构图（交作业要求里的「从空白生成」） ---- */
-await step(page, '镜头7 新建空白画布，从零生成结构图', async () => {
-  await page.getByRole('button', { name: /新建画布项目/u }).click();
-  await waitCanvasCount(page, 0);
-  if ((await page.locator(SEL.element).count()) !== 0) throw new Error('新项目不是空的');
-  await shot(page, '07-空白画布');
-  await say(page, '帮我画一个用户注册流程图');
-  await waitCanvasCount(page, 5);
-  const texts = await page.locator(`${SEL.element} .cv-el-text`).allInnerTexts();
-  for (const want of ['开始', '条件满足？', '结束']) {
-    if (!texts.some((t) => t.includes(want))) throw new Error(`空白画布上没生成完整结构：${texts.join(' | ')}`);
-  }
-  await waitIdle(page);
-  await shot(page, '08-从空白生成结构图');
-});
-
-/* ---------------------------------------------------------------- 汇总 ---- */
-const failed = results.filter((r) => !r.ok);
-const warn = [...new Set(consoleErrors)].filter((t) => !t.includes('favicon'));
-
-console.log('\n================ 验收结果 ================');
-for (const r of results) console.log(`${r.ok ? '✓' : '✗'} ${r.name}${r.ok ? '' : ` —— ${r.error}`}`);
-console.log(`共 ${results.length} 步，通过 ${results.length - failed.length} 步`);
-if (warn.length > 0) {
-  console.log('\n浏览器控制台报错：');
-  for (const w of warn.slice(0, 10)) console.log(`  · ${w}`);
-}
-console.log(`截图：${SHOT_DIR}`);
-
-const videoHandle = VIDEO ? page.video() : null;
-await context.close();
-await browser.close();
-
-if (videoHandle !== null) {
-  const src = await videoHandle.path();
-  mkdirSync(VIDEO_DIR, { recursive: true });
-  const dest = resolve(VIDEO_DIR, '演示视频.webm');
-  copyFileSync(src, dest);
-  console.log(`视频：${dest}`);
-}
-
-process.exitCode = failed.length === 0 ? 0 : 1;
+    await button(page, '打开设置').click();
+    await page.getByRole('tab', { name: '画布与通用' }).click();
+    await button(page, '夜间').click();
+    await button(page, '关闭设置').click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    // 无自定义填色的节点跟随界面主题。比较夜间模式刷新前后的实际颜色。
+    const nightColor = await color(canvas);
+    await page.reload();
+    await checkCanvas(page, 3, 2);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(start(canvas)).toHaveCSS('background-color', nightColor);
+  });
+}, { videoName: '演示视频' });

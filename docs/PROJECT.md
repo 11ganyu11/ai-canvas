@@ -5,7 +5,7 @@
 **技术栈**：TypeScript + React 19 + Vite 5 + Fabric-free 的纯 DOM/SVG 渲染层。
 **依赖**：生产依赖只有 `react` 与 `react-dom` —— 没有 tldraw / Excalidraw / react-flow / konva，也没有任何 LLM SDK（SSE 与 `tool_calls` 由 `src/agent/runtime/openai.ts` 自行解析）；测试用 Vitest 2 + `fake-indexeddb`，覆盖率用 `@vitest/coverage-v8`。
 **Agent**：自建 `AgentRuntime` 抽象，可插拔真实大模型（OpenAI 兼容协议）与本地 Mock。
-**测试**：1801 个用例 / 82 个文件，全绿。
+**测试**覆盖画布、Agent 和界面交互，运行方法见 [端到端验收说明](../README.md#端到端验收)。
 **仓库**：<https://github.com/11ganyu11/ai-canvas>
 
 ---
@@ -30,7 +30,7 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify     # 应该看到 Tests 1801 passed (82)
+npm run verify     # 类型检查和单元测试
 npm run dev        # 打开 http://localhost:5173/
 ```
 
@@ -688,7 +688,9 @@ interface ConnectorElement {
 
 ### 8.1 测试
 
-**1801 个用例 / 82 个文件**，`npm run verify` 一把跑完（类型检查 + 测试）。`npm run test:cov` 另出覆盖率，`npm run test:e2e` 用真 Chrome 跑六镜头验收。
+`npm run verify` 运行类型检查和单元测试，`npm run test:cov` 另出覆盖率。浏览器验收请按 [端到端验收说明](../README.md#端到端验收) 单独运行。
+
+以下数量来自旧版验收报告，当前数量以实际执行结果为准。
 
 | 目录 | 文件数 | 用例 |
 | --- | --- | --- |
@@ -744,7 +746,7 @@ interface ConnectorElement {
 
 | 限制 | 说明 |
 | --- | --- |
-| **界面没有组件测试** | React 组件靠浏览器实测：`e2e/demo.mjs` 用真 Chrome 把十个镜头跑成脚本（打开示例画布 → 一句话生成流程图 → 感知选中态 → 审批拒绝/批准/撤销 → 体检卡片 → 刷新后还在 → 空白画布一句话生成结构图），10 步全过、截图存 `docs/验收截图/`；真实模型链路另有 `e2e/real-model.mjs`（4 项断言，走真实 HTTP + SSE + tool_calls）。但它只覆盖这些主路径，工具条每个按钮、拖动/缩放/双击改字这些交互仍然没有自动化断言。 |
+| **界面测试范围有限** | `e2e/demo.mjs` 在 Chrome 中验证指南练习、双击改字、连线、选中感知、整轮审批与撤销、体检、刷新恢复、空白生成和主题切换。`e2e/real-model.mjs` 通过本地模拟网关验证 HTTP、SSE 和工具回执。拖动缩放、其他工具栏操作和真实厂商服务需另行验证。 |
 | **同房间的历史靠快照对齐；冲突按元素粒度比时间** | 进房间时先 `GET /rooms/:room/snapshot` 拿整张图，再接中继的增量；快照由客户端防抖推回（`PUT`），存 Redis（`REDIS_URL`）或内存兜底。收到别人的改动时不整条照收：**逐个元素比 `meta.updatedAt`，本地更新的那条就不应用**（`src/canvas/conflict.ts` 的 `resolveRemoteOps`）—— 两个人同时拖同一个框不会再被对方的旧位置拽回去。仍然不是 CRDT：同一个元素上两个人的修改没有合并语义，时间新的赢；元素级已经很够用，做 CRDT 要写一套合并规则并保证「任意顺序到达，结果一样」，这是明说的取舍。 |
 | **语义检索要自己配向量模型** | 打分永远是「关键词 + 同义词」，配了 `EmbeddingProvider` 才多一层向量重排（`SEMANTIC_WEIGHT = 0.8`、`SEMANTIC_MIN = 0.15` 以下当没对上）。仓库里带了一套 HTTP 实现（`src/agent/context/embeddings.ts`），但**没有内置向量服务**：没勾「语义检索」或没填模型时它就是纯关键词 + 同义词，别指望它懂「差不多的意思」。配了之后每次提问会对画布上每个元素算一次向量（有 2000 条缓存），元素多、问得勤会多花一点 embedding 的钱。 |
 | **渲染层是 DOM + SVG** | 几百个元素没问题，几千个会掉帧。没有做虚拟化。 |

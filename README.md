@@ -2,8 +2,8 @@
 
 支持 AI Agent 协作的画布产品 —— 人能画，Agent 能读懂、能改、能跟你聊，改了什么你看得见，改错了按一下撤销。
 
-> **当前状态：功能完整。**
-> **1801 个测试通过（82 个文件）**，`tsc --noEmit` 干净，`npm run build` 通过，10 步端到端验收脚本全过（真 Chrome），真实大模型链路已用 OpenAI 兼容接口验证。
+> **墨点 · AI 协作画布**
+> 浏览器验收包含 10 步画布操作和 4 步本地模型协议检查。真实厂商服务需要另行验证。仓库中的验收报告和演示视频记录的是早期版本。
 >
 > ✅ 4 种元素 + 拖拽缩放改字 · ✅ 11 个工具 · ✅ 真实大模型（可切换 Mock） · ✅ IndexedDB 持久化
 > ✅ 多个项目（左侧项目栏，各自存画布和日志）
@@ -19,7 +19,7 @@
 git clone https://github.com/11ganyu11/ai-canvas.git
 cd ai-canvas
 npm install
-npm run verify      # 应该看到 Tests 1801 passed (82)
+npm run verify      # 类型检查和单元测试
 npm run dev         # 打开 http://localhost:5173/
 ```
 
@@ -38,11 +38,36 @@ npm run dev         # 打开 http://localhost:5173/
 | `npm run typecheck` | 只做类型检查 |
 | `npm test` | 只跑测试 |
 | `npm run test:cov` | 跑测试 + 覆盖率（`@vitest/coverage-v8`） |
-| `npm run test:e2e` | 10 步端到端验收（真 Chrome，需先 `npm run build && npm run preview`），截图落在 `docs/验收截图/` |
-| `npm run fake-llm` | 起一个 OpenAI 兼容的本地假网关（8788），用来验证「真实模型」链路 |
-| `npm run test:model` | 真实模型链路验收（需先起 `fake-llm` 与 `preview`），断言 SSE + tool_calls 真的改了画布 |
+| `npm run test:e2e` | Chrome 画布验收，自动构建并预览 |
+| `npm run fake-llm` | 单独启动本地模拟网关（8788），供手动调试 |
+| `npm run test:model` | 自动构建、预览并启动本地模拟网关，验证 OpenAI 兼容协议 |
 | `npm run video` | 把 `docs/验收截图/` 的截图合成带字幕的演示视频（需 ffmpeg） |
 | `npm run build` / `npm run preview` | 生产构建 / 预览构建产物 |
+
+### 端到端验收
+
+使用 Node.js 22 和本机 Chrome。在项目根目录执行以下命令。若已安装最新依赖，可跳过第一行。
+
+```bash
+npm ci
+npm run test:e2e
+npm run test:model
+```
+
+每条命令独立运行，使用临时生产构建、随机本地端口和全新的浏览器会话。无需提前启动服务或提供密钥。失败时脚本打印出错步骤，页面可用时保存 `FAILED-*.png`，并以非零状态退出。
+
+- **画布**依次检查指南三项练习、生成流程图、感知选中状态、设置先确认、预览并拒绝、批准、撤销、交互体检、刷新恢复和新建空白项目。最后一步还验证整轮撤销与重做、图表主题预览与应用、夜间模式刷新保持。
+- **模型协议**使用本地模拟网关，检查连接测试、空白项目、两轮 SSE 请求和匹配的工具回执、矩形创建与撤销。截图 09 沿用原文件名以兼容视频脚本，仅证明本地协议链路。
+
+默认会替换 `docs/验收截图/` 下的同名图片。想保留原图，可在 PowerShell 中先执行 `$env:E2E_SHOTS = '.tmp/验收截图'`。其他可选环境变量如下。
+
+| 变量 | 用途 |
+| --- | --- |
+| `PW_CHANNEL` | 默认 `chrome`，可用 `msedge`。使用 `chromium` 前运行 `npx playwright install chromium` |
+| `E2E_HEADED=1` | 显示浏览器窗口 |
+| `E2E_VIDEO=1` | 录制 WebM，首次使用前运行 `npx playwright install ffmpeg`。可通过 `E2E_VIDEO_DIR` 更改默认的 `docs/演示视频/` |
+| `APP_URL` | 指向已启动的应用，跳过自动构建与预览。模型测试需要该服务启动时设置 `LLM_PROXY_ALLOWED_HOSTS=127.0.0.1` 以访问本地测试网关 |
+| `LLM_URL` | 复用单独启动的同版测试网关，例如 `http://127.0.0.1:8788/v1`。脚本依赖固定测试响应 |
 
 ---
 

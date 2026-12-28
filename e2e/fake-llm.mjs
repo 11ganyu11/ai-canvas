@@ -1,12 +1,5 @@
 /**
- * 一个假的「OpenAI 兼容网关」，只为证明**真实模型那条链路是真通的**。
- *
- * 为什么需要它：课题要求「必须接入真实大模型」，但验收机上不一定有 key。
- * 这个 300 行的假网关遵守 OpenAI 的流式协议（SSE + tool_calls 增量），
- * 应用分不清它和厂商的差别 —— 它走的是真实的 HTTP、真实的 SSE 解析、
- * 真实的工具调用回灌。用它跑通一次，就说明：
- *   浏览器 → /llm 代理 → 上游 OpenAI 兼容接口 → SSE 增量 → 工具调用 → 画布更新
- * 这条链路的每一环都在工作；换成真 key 只是把 Base URL 和 Key 填进去。
+ * 本地 OpenAI 兼容测试网关。验证 HTTP、SSE 和工具调用回执，不调用厂商模型。
  *
  * 用法：
  *   node e2e/fake-llm.mjs          # 监听 http://127.0.0.1:8788/v1
@@ -15,8 +8,8 @@
  * 然后在界面设置里：真实模型 / Base URL = http://127.0.0.1:8788/v1 / Key 随便填。
  */
 import { createServer } from 'node:http';
-
-const PORT = Number(process.env.PORT ?? 8788);
+import { once } from 'node:events';
+import { pathToFileURL } from 'node:url';
 
 function json(res, code, body) {
   res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' });
@@ -34,8 +27,8 @@ function chunk(delta, finish = null, model = 'fake-openai-model') {
   })}\n\n`;
 }
 
-const server = createServer((req, res) => {
-  const url = new URL(req.url ?? '/', `http://127.0.0.1:${PORT}`);
+function handleRequest(req, res) {
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
 
   // 「试一下」会打 GET /models —— 让它能过，顺便证明探测也走真链路。
   if (req.method === 'GET' && /\/models$/u.test(url.pathname)) {
@@ -83,7 +76,7 @@ const server = createServer((req, res) => {
                   index: 0,
                   function: {
                     arguments: JSON.stringify({
-                      elements: [{ type: 'text', x: 180, y: 160, text: '真实模型链路已通' }],
+                      elements: [{ type: 'shape', shape: 'rect', x: 180, y: 160, text: '工具调用成功' }],
                     }),
                   },
                 },
@@ -100,8 +93,7 @@ const server = createServer((req, res) => {
           chunk(
             {
               role: 'assistant',
-              content:
-                '框建好了。这一句和上一个工具调用都来自 OpenAI 兼容的 HTTP 接口（真 SSE、真 tool_calls），不是本地 Mock 剧本。',
+              content: '本地测试网关已收到工具回执，矩形已创建。',
             },
             null,
             model,
@@ -117,8 +109,16 @@ const server = createServer((req, res) => {
   }
 
   json(res, 404, { error: { message: `fake-llm 没有这个路由：${req.method} ${url.pathname}` } });
-});
+}
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`假网关（OpenAI 兼容）已启动：http://127.0.0.1:${PORT}/v1`);
-});
+export async function startFakeLlm(port = 0) {
+  const server = createServer(handleRequest);
+  server.listen(port, '127.0.0.1');
+  await once(server, 'listening');
+  return server;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const server = await startFakeLlm(Number(process.env.PORT ?? 8788));
+  console.log(`假网关（OpenAI 兼容）已启动：http://127.0.0.1:${server.address().port}/v1`);
+}
