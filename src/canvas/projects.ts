@@ -18,7 +18,8 @@
  * 顶多回到「一个默认项目」；这和 `persistence.ts` 是同一套态度。
  * ========================================================================== */
 import { createEmptyDoc, type CanvasDoc, type CanvasPatch } from '../types/canvas';
-import { loadDoc, loadLog, saveDoc, saveLog, type DocBackend } from './persistence';
+import { loadDoc, loadLog, saveDoc, type DocBackend } from './persistence';
+import { readDraft } from './recovery';
 
 /* -------------------------------------------------------------- 常量 ---- */
 
@@ -387,6 +388,8 @@ export async function readProject(
   // 给一张空画布，**不要**给它示例画布 —— 那会让人以为别人的图跑到自己项目里了。
   const result = await loadDoc(backend, createEmptyDoc(`doc-${meta.id}`, meta.name), docKeyFor(meta.id));
   const log = await loadLog(backend, logKeyFor(meta.id));
+  const draft = readDraft(meta.id, result.source === 'stored' ? result.doc : undefined);
+  if (draft) return { doc: draft.doc, log: draft.log ?? log, source: 'stored' };
   return { doc: result.doc, log, source: result.source, reason: result.reason };
 }
 
@@ -395,9 +398,8 @@ export async function writeProject(
   id: string,
   doc: CanvasDoc,
   log: readonly CanvasPatch[],
-): Promise<void> {
-  await saveDoc(backend, doc, docKeyFor(id));
-  await saveLog(backend, log, logKeyFor(id));
+): Promise<boolean> {
+  return saveDoc(backend, doc, docKeyFor(id), { key: logKeyFor(id), entries: log });
 }
 
 export async function writeIndex(
@@ -406,7 +408,7 @@ export async function writeIndex(
   currentId: string,
 ): Promise<void> {
   try {
-    await backend.write(PROJECTS_KEY, [...projects]);
+    if (!backend.volatile) await backend.write(PROJECTS_KEY, [...projects]);
   } catch {
     /* 清单写不下：这次会话照常用，下次打开会退回默认项目 */
   }
@@ -451,11 +453,23 @@ export async function loadProjectState(
   try {
     raw = await backend.read(PROJECTS_KEY);
   } catch {
-    raw = undefined;
+    // 读取失败并不代表库里没有项目。只在内存中继续，防止用兜底清单覆盖原有项目。
+    backend.volatile = true;
   }
   const parsed = parseProjects(raw);
 
   if (parsed === null) {
+    // 整个 IndexedDB 都不可用时，仍可沿上次打开的项目 ID 找到紧急副本。
+    const previousId = loadCurrentProjectId();
+    const draft = previousId ? readDraft(previousId) : null;
+    if (previousId && draft) {
+      const meta: ProjectMeta = {
+        id: previousId, name: draft.doc.title.trim() || DEFAULT_PROJECT_NAME, createdAt: now,
+        updatedAt: draft.doc.updatedAt, elementCount: draft.doc.elements.length,
+      };
+      if (raw === undefined && !backend.volatile) await writeIndex(backend, [meta], previousId);
+      return { projects: [meta], currentId: previousId, doc: draft.doc, log: draft.log ?? [], source: 'stored' };
+    }
     // 没有清单：把老的那一份「搬」成第一个项目。
     const legacy = await loadDoc(backend, fallbackDoc);
     const legacyLog = fallbackLog.length > 0 ? [...fallbackLog] : await loadLog(backend);

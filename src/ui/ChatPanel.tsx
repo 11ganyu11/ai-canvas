@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { analyzeCanvas } from '../agent/analysis';
 import { createContextBuilder } from '../agent/context/builder';
 import { hiddenStepCount, summarizeRun, traceHeadline, traceSteps } from './trace';
 import { suggestFollowUps, toolNamesOf } from './follow-ups';
-import { factsFrom, nextSuggestionSeed, pickSuggestions } from './suggestions';
+import { factsFrom, mockSuggestions, nextSuggestionSeed, pickSuggestions } from './suggestions';
+import { missingNoBranches } from '../agent/decision-branches';
 import { GUIDE_ID, GUIDE_PROMPT } from './demo-doc';
 import { requestSuggestions, type SuggestionSource } from './ai-suggestions';
 import { describePatch, type AgentEvent, type ContextBuilder, type ApprovalDecision, type ExecutionMode, type PendingAction, type PlanStep, type ToolCallView, type ToolResult } from '../agent/protocol';
@@ -504,6 +505,8 @@ export function ChatPanel({
    * 第二次是另一个版本，中间还看不清哪句是哪句。改成原地等着，只换一次。
    */
   function refreshSuggestions(mode: 'initial' | 'manual' = 'manual'): void {
+    suggestAbort.current?.abort();
+    setSuggestLoading(false);
     if (mode === 'initial' && store.getDoc().id === GUIDE_ID) {
       const examples = [GUIDE_PROMPT, '说说画布上有什么', '帮我画一个流程图', '画布体检'];
       setSuggestions(examples);
@@ -511,16 +514,22 @@ export function ChatPanel({
       setSuggestSource('local');
       return;
     }
-    const nextSeed = nextSuggestionSeed(suggestSeed);
+    const nextSeed = config.useMock ? suggestSeed + 1 : nextSuggestionSeed(suggestSeed);
     setSuggestSeed(nextSeed);
     const nextFacts = suggestionFactsNow(nextSeed);
+    if (config.useMock) {
+      const items = mockSuggestions(nextFacts, store.getDoc().id === GUIDE_ID);
+      setSuggestions(items);
+      lastSuggestionsRef.current = items;
+      setSuggestSource('local');
+      return;
+    }
 
     if (mode === 'initial') {
       setSuggestions(pickSuggestions(nextFacts));
       setSuggestSource('local');
     }
 
-    suggestAbort.current?.abort();
     const controller = new AbortController();
     suggestAbort.current = controller;
     setSuggestLoading(true);
@@ -550,9 +559,9 @@ export function ChatPanel({
   useEffect(() => {
     refreshSuggestions('initial');
     return () => suggestAbort.current?.abort();
-    // 只在挂载时跑一次 —— 之后的更新靠「换一批」和发送消息
+    // 切换模式时清掉上一个助手的建议。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [config.useMock]);
 
   /**
    * 这一轮干完之后给几个「接下来可以做什么」。
@@ -562,13 +571,16 @@ export function ChatPanel({
    */
   /** 这一轮最后一条 agent 文字 —— 建议挂在它下面，而不是每条文字下面都来一排。 */
   function lastTextOfTurn(block: { kind: string; id: number; turn: number }): boolean {
-    if (busy || pending !== null) return false;
+    if (busy || pending !== null || block.turn !== turnRef.current) return false;
     const sameTurn = blocks.filter((item) => item.kind === 'agent' && item.turn === block.turn);
     const last = sameTurn[sameTurn.length - 1];
     return last !== undefined && last.id === block.id;
   }
 
-  function followUpsFor(turn: number): string[] {
+  const currentDoc = store.getDoc();
+  const followUps = useMemo(() => {
+    if (busy || pending) return [];
+    const turn = turnRef.current;
     const calls = blocks.flatMap((block) => (block.kind === 'tools' && block.turn === turn ? block.calls : []));
     if (calls.length === 0) return [];
     const callIds = new Set(calls.map((call) => call.callId));
@@ -577,20 +589,26 @@ export function ChatPanel({
       (sum, patch) => sum + patch.ops.filter((op) => op.kind === 'add').length,
       0,
     );
-    const elements = store.listElements();
-    let connectorCount = 0;
-    for (const el of elements) {
-      if (isConnector(el)) connectorCount += 1;
-    }
+    const elements = currentDoc.elements;
+    const edges = elements.filter(isConnector);
+    const diamonds = elements.flatMap(el => el.type === 'shape' && el.shape === 'diamond' ? [el.id] : []);
+    const missingBranch = diamonds.length > 0 && missingNoBranches(diamonds, edges.flatMap(el =>
+      el.from.kind === 'element' ? [{ from: el.from.elementId, label: el.label }] : [],
+    )).length > 0;
     return suggestFollowUps({
+      useMock: config.useMock,
+      guide: currentDoc.id === GUIDE_ID,
+      hasHistory: log.length > 0,
+      missingBranch: missingBranch && (!config.useMock || !builder.build({ store }).summary.truncated),
       toolNames: toolNamesOf(calls),
       changeCount: touched.length,
       addedCount: added,
       elementCount: elements.length,
-      connectorCount,
-      findingCount: analyzeCanvas(elements).findings.length,
+      shapeCount: elements.filter(e => e.type === 'shape').length,
+      connectorCount: edges.length,
+      findingCount: config.useMock ? 0 : analyzeCanvas(elements).findings.length,
     });
-  }
+  }, [busy, pending, blocks, config.useMock, currentDoc.id, currentDoc.elements, store, builder]);
 
   /**
    * 气泡上那个问号点开之后的内容：这一轮到底发生了什么。
@@ -813,7 +831,6 @@ export function ChatPanel({
                 {open && <div className="explain-box">{explainFor(block.turn)}</div>}
                 {(() => {
                   if (!lastTextOfTurn(block)) return null;
-                  const followUps = followUpsFor(block.turn);
                   if (followUps.length === 0) return null;
                   return (
                     <div className="follow-ups" role="group" aria-label="接下来可以做什么">

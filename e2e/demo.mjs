@@ -154,7 +154,7 @@ await runAcceptance('画布', async ({ page, step, shot }) => {
     await completed(page);
     const card = chat.locator('.surface').filter({ hasText: '画布体检' });
     await expect(card.locator('.surface-title')).toHaveText('画布体检');
-    await expect(button(card, '让它一起改掉')).toBeEnabled();
+    await expect(button(card, '查看画布概况')).toBeEnabled();
     await expect(approval).toHaveCount(0);
     expect(await snapshot()).toEqual(beforeDelete);
     await shot('05-体检卡片');

@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createCanvasStore } from '../canvas/store';
 import { createMemoryBackend } from '../canvas/persistence';
-import { docKeyFor } from '../canvas/projects';
+import { preserveDraft, readDraft } from '../canvas/recovery';
+import { CURRENT_PROJECT_KEY, docKeyFor, loadProjectState } from '../canvas/projects';
 import { createDocAutosave } from './doc-autosave';
 import { createEmptyDoc, type CanvasDoc } from '../types/canvas';
 
@@ -17,6 +18,72 @@ function docAt(backend: ReturnType<typeof createMemoryBackend>, key: string): Pr
 }
 
 describe('doc-autosave · 换项目只是换 key，别把保存关掉', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('项目清单无法读取时打开上一次紧急副本，不把原清单覆盖成单个项目', async () => {
+    const data = new Map([[CURRENT_PROJECT_KEY, 'p']]);
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => data.set(k, v),
+      removeItem: (k: string) => data.delete(k),
+    });
+    const backend = createMemoryBackend();
+    const write = vi.spyOn(backend, 'write');
+    vi.spyOn(backend, 'read').mockRejectedValueOnce(new Error('浏览器暂时禁止存储'));
+    preserveDraft('p', createEmptyDoc('d', '未写入的草稿'), []);
+    const state = await loadProjectState(backend, createEmptyDoc());
+    expect(state.currentId).toBe('p');
+    expect(state.doc.title).toBe('未写入的草稿');
+    expect(backend.volatile).toBe(true);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('旧版本写入完成时不能把较新的未落盘内容标记为已保存', async () => {
+    const backend = createMemoryBackend();
+    const store = storeOf('d');
+    const onStatus = vi.fn();
+    const hub = createDocAutosave(store, backend, { delay: 1000, onStatus });
+    hub.setKey('p');
+    let unlock!: () => void;
+    const waiting = new Promise<void>(resolve => { unlock = resolve; });
+    const write = backend.write;
+    vi.spyOn(backend, 'write').mockImplementationOnce(async (k, v) => { await waiting; await write(k, v); });
+    store.setDocTitle('第一版');
+    const first = hub.flush();
+    store.setDocTitle('第二版');
+    const second = hub.flush();
+    expect(onStatus).toHaveBeenLastCalledWith('saving');
+    unlock();
+    await Promise.all([first, second]);
+    expect(onStatus.mock.calls.filter(([s]) => s === 'saved')).toHaveLength(1);
+    expect((await docAt(backend, docKeyFor('p')))?.title).toBe('第二版');
+    hub.stop();
+  });
+
+  it('写入失败保留恢复副本，重试成功才清除，旧草稿不会覆盖较新的数据库记录', async () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => data.set(k, v),
+      removeItem: (k: string) => data.delete(k),
+    });
+    const backend = createMemoryBackend();
+    const store = storeOf('doc');
+    const onStatus = vi.fn();
+    const hub = createDocAutosave(store, backend, { onStatus });
+    hub.setKey('p');
+    store.setDocTitle('新内容');
+    vi.spyOn(backend, 'write').mockRejectedValueOnce(new Error('配额不足'));
+    expect(await hub.flush()).toBe(false);
+    expect(onStatus).toHaveBeenLastCalledWith('error');
+    expect(readDraft('p')?.doc.title).toBe('新内容');
+    expect(await hub.flush()).toBe(true);
+    expect(onStatus).toHaveBeenLastCalledWith('saved');
+    expect(readDraft('p')).toBeNull();
+    preserveDraft('p', { ...store.getDoc(), updatedAt: '2000-01-01T00:00:00Z' }, []);
+    expect(readDraft('p', store.getDoc())).toBeNull();
+    hub.stop();
+  });
   it('设了 key 之后改动会落到那个项目的 doc:<id>', async () => {
     const backend = createMemoryBackend();
     const store = storeOf('d1');

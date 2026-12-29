@@ -14,6 +14,11 @@
  */
 
 export interface FollowUpFacts {
+  useMock?: boolean;
+  missingBranch?: boolean;
+  guide?: boolean;
+  hasHistory?: boolean;
+  shapeCount?: number;
   /** 这一轮调用过的工具名（可能重复）。 */
   toolNames: readonly string[];
   /** 这一轮产生的改动记录条数。 */
@@ -37,7 +42,7 @@ export const FOLLOW_UP_CANDIDATES = {
   isolate: '把还没连起来的元素接上，或者删掉不需要的',
   align: '把这几块对齐到同一条边，间距也调匀',
   explain: '用一段话讲讲这张画布在说什么',
-  export: '导出成 PNG，我要放进文档',
+  export: '帮我检查这张图导出前还有哪些地方需要调整',
   history: '把刚才这几次改动写成一段汇报',
   apply: '按你刚才说的那个思路，直接改到画布上',
   more: '再补充两个分支，把边界情况也画上',
@@ -61,21 +66,33 @@ export function suggestFollowUps(facts: FollowUpFacts): string[] {
   };
 
   const drew = count(facts.toolNames, 'create_elements') + count(facts.toolNames, 'connect_elements');
-  const tidied = count(facts.toolNames, 'arrange_elements');
+  const tidied = count(facts.toolNames, 'arrange_elements') + count(facts.toolNames, 'tidy_canvas');
   const reviewed = count(facts.toolNames, 'review_canvas');
   const searched = count(facts.toolNames, 'search_elements');
   const summarized = count(facts.toolNames, 'summarize_history');
   const changed = facts.changeCount > 0;
 
+  if (facts.useMock) {
+    if (facts.missingBranch) push(FOLLOW_UP_CANDIDATES.branches);
+    if (!facts.guide && facts.elementCount > 1 && !facts.toolNames.includes('tidy_canvas')) {
+      push(FOLLOW_UP_CANDIDATES.tidy);
+    }
+    if (facts.elementCount && !facts.toolNames.includes('render_surface')) push('给这张画布做一次体检');
+    if (facts.elementCount) push(FOLLOW_UP_CANDIDATES.explain);
+    if (facts.hasHistory && !summarized) push('回顾最近的改动');
+    if (!facts.elementCount) push('帮我画一个流程图');
+    return out;
+  }
+
   if (drew > 0) {
     // 刚画完图：最常想接着做的是「补全分支」和「排整齐」。
-    push(FOLLOW_UP_CANDIDATES.branches);
-    push(FOLLOW_UP_CANDIDATES.tidy);
+    if (facts.missingBranch !== false) push(FOLLOW_UP_CANDIDATES.branches);
+    if (!facts.guide && !tidied && facts.elementCount > 1) push(FOLLOW_UP_CANDIDATES.tidy);
     push(FOLLOW_UP_CANDIDATES.title);
   }
 
   if (tidied > 0) {
-    push(FOLLOW_UP_CANDIDATES.branches);
+    if (facts.missingBranch !== false) push(FOLLOW_UP_CANDIDATES.branches);
     push(FOLLOW_UP_CANDIDATES.explain);
     push(FOLLOW_UP_CANDIDATES.export);
   }
@@ -102,7 +119,7 @@ export function suggestFollowUps(facts: FollowUpFacts): string[] {
     push(FOLLOW_UP_CANDIDATES.merge);
   }
 
-  if (facts.elementCount > 0 && facts.connectorCount === 0) {
+  if (facts.elementCount > 1 && facts.shapeCount !== 0 && facts.connectorCount === 0) {
     push(FOLLOW_UP_CANDIDATES.isolate);
   }
 
@@ -110,10 +127,9 @@ export function suggestFollowUps(facts: FollowUpFacts): string[] {
     push(FOLLOW_UP_CANDIDATES.export);
   }
 
-  // 兜底：不管刚才干了什么，这两个总是合理的下一步。
-  push(FOLLOW_UP_CANDIDATES.more);
+  if (facts.connectorCount > 0) push(FOLLOW_UP_CANDIDATES.more);
   push(FOLLOW_UP_CANDIDATES.explain);
-  push(FOLLOW_UP_CANDIDATES.history);
+  if (facts.hasHistory !== false) push(FOLLOW_UP_CANDIDATES.history);
 
   return out.slice(0, MAX_FOLLOW_UPS);
 }

@@ -14,6 +14,8 @@
     "test:cov": "vitest run --coverage --coverage.include=src/**/*.ts --coverage.include=src/**/*.tsx --coverage.exclude=src/**/*.test.ts --coverage.reporter=text-summary",
     "test:e2e": "node e2e/demo.mjs",
     "test:model": "node e2e/real-model.mjs",
+    "test:stage1": "node e2e/stage1.mjs",
+    "test:live": "node e2e/live-model.mjs",
     "fake-llm": "node e2e/fake-llm.mjs",
     "video": "node e2e/make-video.mjs",
     "verify": "npm run typecheck && npm run test"

@@ -12,6 +12,17 @@ const base = {
 };
 
 describe('suggestFollowUps · 干完活给下一步', () => {
+  it('演示模式只在缺少分支时推荐补分支，指南和已整理画布不再推荐整理', () => {
+    const facts = { ...base, useMock: true, toolNames: ['create_elements'], changeCount: 1 };
+    expect(suggestFollowUps({ ...facts, missingBranch: true })[0]).toBe(FOLLOW_UP_CANDIDATES.branches);
+    const after = suggestFollowUps({ ...facts, missingBranch: false });
+    expect(after).not.toContain(FOLLOW_UP_CANDIDATES.branches);
+    expect(after).toContain(FOLLOW_UP_CANDIDATES.tidy);
+    expect(suggestFollowUps({ ...facts, guide: true })).not.toContain(FOLLOW_UP_CANDIDATES.tidy);
+    expect(suggestFollowUps({ ...facts, toolNames: ['tidy_canvas'] })).not.toContain(FOLLOW_UP_CANDIDATES.tidy);
+    expect(suggestFollowUps({ ...facts, elementCount: 0 }).join('')).not.toMatch(/整理|导出|合并|补上/);
+  });
+
   it('最多三条 —— 多了又变成选择题', () => {
     expect(suggestFollowUps(base).length).toBeLessThanOrEqual(MAX_FOLLOW_UPS);
     expect(

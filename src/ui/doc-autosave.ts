@@ -10,13 +10,15 @@
  * 所以把「当前存哪个项目」收进一个对象里，切换与删除都只调 `setKey`，
  * 它自己保证「先补旧的一笔、再挂新的」。停摆这件事从此只有一个入口能造成。
  */
-import { attachAutosave, type DocBackend } from '../canvas/persistence';
+import { attachAutosave, type AutosaveHandle, type DocBackend, type SaveStatus } from '../canvas/persistence';
+import { clearDraft, preserveDraft, readDraft } from '../canvas/recovery';
 import { docKeyFor, logKeyFor } from '../canvas/projects';
 import type { CanvasStoreApi } from '../types/canvas';
 
 export interface DocAutosaveOptions {
   /** 改动停下多久才落盘，透传给 attachAutosave。 */
   delay?: number;
+  onStatus?: (status: SaveStatus) => void;
 }
 
 export interface DocAutosave {
@@ -30,7 +32,9 @@ export interface DocAutosave {
    */
   setKey(id: string): void;
   /** 立刻把挂着的改动落盘（换项目、卸页面前用），之后继续盯着。 */
-  flush(): void;
+  flush(): Promise<boolean>;
+  /** 页面即将隐藏，不能假设 IndexedDB 一定来得及提交。 */
+  preserve(): void;
   /** 落盘并停止。卸载时调。 */
   stop(): void;
 }
@@ -40,16 +44,26 @@ export function createDocAutosave(
   backend: DocBackend,
   options: DocAutosaveOptions = {},
 ): DocAutosave {
-  let detach: (() => void) | null = null;
+  let detach: AutosaveHandle | null = null;
   let currentKey: string | null = null;
+  let status: SaveStatus = 'idle';
 
   function attach(id: string): void {
+    currentKey = id;
+    const report = (next: SaveStatus) => {
+      status = next;
+      if (next === 'saved') clearDraft(id, store.getDoc());
+      if (next === 'error') preserveDraft(id, store.getDoc(), store.getLog());
+      options.onStatus?.(next);
+    };
+    report(backend.volatile ? 'error' : 'idle');
     detach = attachAutosave(store, backend, {
       docKey: docKeyFor(id),
       logKey: logKeyFor(id),
       delay: options.delay,
+      onStatus: report,
     });
-    currentKey = id;
+    if (readDraft(id, store.getDoc())) void detach.flush(true);
   }
 
   function stop(): void {
@@ -70,11 +84,19 @@ export function createDocAutosave(
       stop();
       attach(id);
     },
-    flush(): void {
-      if (currentKey === null) return;
-      const key = currentKey;
-      stop();
-      attach(key);
+    async flush(): Promise<boolean> {
+      // 保存期间若又有改动，等最新版本也写完才允许切换项目。
+      const handle = detach;
+      if (!handle) return true;
+      do {
+        if (!await handle.flush()) return false;
+      } while (handle === detach && status === 'saving');
+      return true;
+    },
+    preserve(): void {
+      if (currentKey === null || (status !== 'saving' && status !== 'error')) return;
+      preserveDraft(currentKey, store.getDoc(), store.getLog());
+      void detach?.flush();
     },
     stop,
   };

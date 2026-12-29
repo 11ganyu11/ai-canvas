@@ -8,6 +8,7 @@ import {
 } from '../types/canvas';
 import { parseDoc } from '../canvas/persistence';
 import { exportFileName, toJson, toSvg } from '../canvas/export';
+import type { ProjectBundle } from '../canvas/project-bundle';
 
 /**
  * 到处捡文件那点事集中放这儿：导出 PNG / SVG / JSON、导入 JSON。
@@ -37,6 +38,12 @@ export function exportSvg(doc: CanvasDoc): void {
 
 export function exportJson(doc: CanvasDoc): void {
   downloadBlob(exportFileName(doc.title, 'json'), new Blob([toJson(doc)], { type: 'application/json;charset=utf-8' }));
+}
+
+export function exportProject(bundle: ProjectBundle): void {
+  const title = bundle.projects.find(p => p.meta.id === bundle.rootId)!.meta.name;
+  downloadBlob(exportFileName(title + '-完整项目', 'json'),
+    new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json;charset=utf-8' }));
 }
 
 /** 导出的 PNG 边长上限 —— 2 倍图已经够清楚，再大浏览器会画不动。 */
@@ -189,6 +196,10 @@ export function importJson(store: CanvasStoreApi, text: string): ImportResult {
   } catch {
     return { ok: false, message: '这个文件不是 JSON，可能是别的格式。' };
   }
+  return importCanvas(store, raw);
+}
+
+export function importCanvas(store: CanvasStoreApi, raw: unknown): ImportResult {
   const doc = parseDoc(raw);
   if (doc === null) {
     return { ok: false, message: '文件里没有能认出来的画布数据（版本不对或者缺字段）。' };

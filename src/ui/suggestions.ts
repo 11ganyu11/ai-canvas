@@ -153,7 +153,7 @@ export const SUGGESTION_POOL: readonly Suggestion[] = [
 
   // —— 带走 / 回顾 ——
   {
-    text: '导出成 SVG，我要放进文档里',
+    text: '导出前检查一下有没有文字被遮挡',
     category: 'export',
     when: (facts) => !isEmptyCanvas(facts),
   },
@@ -233,6 +233,20 @@ export function pickSuggestions(facts: SuggestionFacts, count = 4): string[] {
   }
 
   return picked.map((item) => item.text);
+}
+
+/** 离线助手只展示能实际操作的指令。空白画布上的便签示例随批次更新。 */
+export function mockSuggestions(facts: SuggestionFacts, guide: boolean): string[] {
+  const notes = ['确认本周目标', '周五前复盘进度', '整理会议记录', '检查交付清单'];
+  const items = ['帮我画一个流程图', '加个便签：' + notes[facts.seed % notes.length]];
+  if (facts.elementCount) {
+    if (!guide && facts.elementCount > 1) items.push('整理一下画布布局');
+    if (facts.historyCount > 0 && facts.seed % 2 === 0) items.push('回顾最近的改动');
+    items.push('画布体检', '说说画布上有什么');
+  } else {
+    items.push('记一下：' + notes[(facts.seed + 1) % notes.length]);
+  }
+  return items.slice(0, 4);
 }
 
 /** 从元素/体检结果里抽出建议需要的事实（放在这里，UI 和测试共用一份）。 */

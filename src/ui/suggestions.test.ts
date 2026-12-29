@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { factsFrom, nextSuggestionSeed, pickSuggestions, SUGGESTION_POOL, type SuggestionFacts } from './suggestions';
+import { factsFrom, mockSuggestions, nextSuggestionSeed, pickSuggestions, SUGGESTION_POOL, type SuggestionFacts } from './suggestions';
 
 function facts(over: Partial<SuggestionFacts> = {}): SuggestionFacts {
   return {
@@ -48,6 +48,12 @@ describe('pickSuggestions · 每次都换一批', () => {
 });
 
 describe('pickSuggestions · 跟着画布现在的样子变', () => {
+  it('演示模式的首屏建议遵守指南和空画布限制', () => {
+    expect(mockSuggestions(facts(), true).join('')).not.toMatch(/布局|合并|导出/);
+    expect(mockSuggestions(facts({ elementCount: 0 }), false).join('')).not.toMatch(/布局|回顾|体检/);
+    expect(mockSuggestions(facts(), false)).toContain('整理一下画布布局');
+  });
+
   it('空画布不会让你去整理一张白纸', () => {
     const list = pickSuggestions(facts({ elementCount: 0, connectorCount: 0, countsByType: {}, historyCount: 0 }));
     expect(list.join('')).not.toMatch(/整理|重叠|合并|导出/);

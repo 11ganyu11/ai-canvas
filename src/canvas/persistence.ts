@@ -150,6 +150,9 @@ export interface DocBackend {
   read(key: string): Promise<unknown>;
   write(key: string, value: unknown): Promise<void>;
   remove(key: string): Promise<void>;
+  /** 多条记录一起提交，避免导入项目时只写进半份。 */
+  writeBatch?(entries: readonly [string, unknown][]): Promise<void>;
+  volatile?: boolean;
 }
 
 /** 内存后端：测试用，也是 IndexedDB 完全不可用时的兜底（至少当前会话内不丢）。 */
@@ -243,6 +246,21 @@ export function createIndexedDbBackend(options: IndexedDbOptions = {}): DocBacke
     write: (key, value) =>
       run('readwrite', (store) => store.put(value, key) as IDBRequest<IDBValidKey>).then(() => undefined),
     remove: (key) => run('readwrite', (store) => store.delete(key) as IDBRequest<undefined>).then(() => undefined),
+    async writeBatch(entries) {
+      const db = await open();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error ?? new Error('本地写入被中断'));
+        try {
+          const store = tx.objectStore(storeName);
+          for (const [key, value] of entries) store.put(value, key);
+        } catch (error) {
+          tx.abort();
+          reject(error);
+        }
+      });
+    },
   };
 }
 
@@ -256,21 +274,25 @@ export interface LoadResult {
 }
 
 /**
- * 存一份。**不抛异常** —— 调用方是自动保存，它没有地方处理错误，
- * 抛出去只会变成一个没人接的 unhandled rejection。
+ * 仅在事务完成后报告成功。调用方可以一起提交同一版本的操作日志。
  */
 export async function saveDoc(
   backend: DocBackend,
   doc: CanvasDoc,
   key: string = CANVAS_DOC_KEY,
-): Promise<void> {
-  // 先过一遍校验：宁可不存，也不要把一份坏数据写进去，下次启动读出来就是白屏。
-  const clean = parseDoc(doc);
-  if (clean === null) return;
+  log?: { key: string; entries: readonly CanvasPatch[] },
+): Promise<boolean> {
+  if (backend.volatile) return false;
   try {
-    await backend.write(key, clean);
+    const clean = parseDoc(doc);
+    if (clean === null) return false;
+    const records: [string, unknown][] = [[key, clean]];
+    if (log) records.push([log.key, parseLog(log.entries) ?? []]);
+    if (backend.writeBatch && records.length > 1) await backend.writeBatch(records);
+    else await Promise.all(records.map(([k, value]) => backend.write(k, value)));
+    return true;
   } catch {
-    /* 存不下就算了：画布还在内存里，用户接着用就是了 */
+    return false;
   }
 }
 
@@ -372,6 +394,7 @@ export async function loadLog(backend: DocBackend, key: string = CANVAS_LOG_KEY)
 
 export interface AutosaveOptions {
   delay?: number;
+  onStatus?: (status: SaveStatus) => void;
   /**
    * 存到哪个 key。默认还是 `doc:current`（老的单画布行为），
    * 多项目之后由 App 传 `doc:<项目 id>` —— 切项目时这个 effect 会重建，
@@ -381,23 +404,21 @@ export interface AutosaveOptions {
   logKey?: string;
 }
 
+export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+export interface AutosaveHandle {
+  (): void;
+  flush(force?: boolean): Promise<boolean>;
+}
+
 /**
- * 订阅 store，改动停下来 `delay` 毫秒之后把画布落盘。返回一个 stop 函数。
- *
- * 三个刻意的选择：
- * - **防抖，不是节流。** 拖拽一次会触发很多次 update；节流会写出十几条中间状态，
- *   每次都是整份文档序列化。防抖只写最后那一版。
- * - **只认 doc 换了。** store 的订阅在选中态、视口、操作者变化时也会响。
- *   选中一个元素不值得写一次数据库，所以拿 `getDoc()` 的**引用**比一下就行
- *   （store 每次改 doc 都会换新对象，没改就返回同一个）。
- * - **stop 时把挂着的改动补上。** 组件卸载或者用户关掉自动保存的那一刻，
- *   最后一次改动还在定时器里 —— 直接 clearTimeout 会让它白改。
+ * 合并同一轮事件内的编辑，视口移动额外防抖。只保存文档，选择和操作者变更不写库。
+ * 直接调用返回值停止订阅，调用其 flush() 则等待当前版本提交，失败后可以重试。
  */
 export function attachAutosave(
   store: CanvasStoreApi,
   backend: DocBackend,
   options: AutosaveOptions = {},
-): () => void {
+): AutosaveHandle {
   const delay = Math.max(0, options.delay ?? DEFAULT_AUTOSAVE_DELAY);
   const docKey = options.docKey ?? CANVAS_DOC_KEY;
   const logKey = options.logKey ?? CANVAS_LOG_KEY;
@@ -407,16 +428,40 @@ export function attachAutosave(
   // 比长度不够 —— 日志有上限，写满之后长度就定住了。
   let lastLogId = store.getLog()[store.getLog().length - 1]?.id;
 
-  function flush(): void {
+  let revision = 0;
+  let contentPending = false;
+  let dirty = false;
+  let stopped = false;
+  let pending: Promise<boolean> | undefined;
+
+  function flush(force = false): Promise<boolean> {
+    if (pending && timer === undefined) return pending;
+    if (!dirty && !force) return Promise.resolve(true);
+    clearTimeout(timer);
     timer = undefined;
-    void saveDoc(backend, store.getDoc(), docKey);
+    const current = revision;
+    const doc = lastDoc;
+    contentPending = false;
+    dirty = true;
+    if (!stopped) options.onStatus?.('saving');
     // 日志在**落盘时**才比对，不在收到通知时比对：store 是先改文档、
     // 通知出去、再记日志，所以在监听器里读到的日志比文档慢一拍。
     const entries = store.getLog();
     const logId = entries[entries.length - 1]?.id;
-    if (logId === lastLogId) return;
-    lastLogId = logId;
-    void saveLog(backend, entries, logKey);
+    // 先捕获文档和日志，再串行写入。排队期间可能已切换到另一个项目。
+    const write = () => saveDoc(backend, doc, docKey,
+      force || logId !== lastLogId ? { key: logKey, entries } : undefined);
+    const result = (pending ? pending.then(write) : write()).then(ok => {
+      if (pending === result) pending = undefined;
+      if (ok) lastLogId = logId;
+      if (revision === current) {
+        dirty = !ok;
+        if (!stopped) options.onStatus?.(ok ? 'saved' : 'error');
+      }
+      return ok;
+    });
+    pending = result;
+    return result;
   }
 
   const unsubscribe = store.subscribe(() => {
@@ -424,24 +469,30 @@ export function attachAutosave(
     // 只看文档的引用：选中态、视口、操作者变化时文档对象没换，不该触发落盘。
     // 日志一定伴随一次文档变化（appendLog 紧跟在 setDoc 后面），所以不用单独判。
     if (current === lastDoc) return;
+    contentPending ||= current.elements !== lastDoc.elements || current.title !== lastDoc.title
+      || current.initialDiagramTheme !== lastDoc.initialDiagramTheme;
     lastDoc = current;
+    revision++;
+    dirty = true;
+    options.onStatus?.('saving');
     if (timer !== undefined) clearTimeout(timer);
-    timer = setTimeout(flush, delay);
+    // 已提交的文字和元素尽快写入。平移、缩放仍防抖；显式 delay 供调用者覆盖。
+    timer = setTimeout(() => void flush(), contentPending && options.delay === undefined ? 0 : delay);
   });
 
-  return () => {
+  function stop(): void {
+    stopped = true;
     unsubscribe();
-    if (timer === undefined) return;
-    clearTimeout(timer);
-    flush();
-  };
+    if (timer !== undefined) void flush();
+  }
+  return Object.assign(stop, { flush });
 }
 
 /* ------------------------------------------------------------ 装配 ---- */
 
 /** 浏览器里能开 IndexedDB 就开，开不了退回内存 —— 至少当前这一会话不丢。 */
 export function createDefaultBackend(): DocBackend {
-  if (typeof indexedDB === 'undefined') return createMemoryBackend();
+  if (typeof indexedDB === 'undefined') return { ...createMemoryBackend(), volatile: true };
   return createIndexedDbBackend();
 }
 

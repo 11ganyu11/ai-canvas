@@ -1,4 +1,7 @@
 import type { ElementType } from '../../types/canvas';
+import { GUIDE_ID } from '../../canvas/guide-layout';
+import { missingNoBranches } from '../decision-branches';
+import { MAX_CREATE_ELEMENTS } from '../tools/create-elements';
 import type {
   AgentEvent,
   AgentMessage,
@@ -24,10 +27,12 @@ const TOOL_TITLES: Record<string, string> = {
   delete_elements: '删除元素',
   arrange_elements: '整理布局',
   connect_elements: '连接元素',
+  tidy_canvas: '整理美化',
+  summarize_history: '回顾改动',
 };
 
 const NO_MATCH_REPLY =
-  '这句我没听懂。我现在只会三件事：画流程图、加便签、说说画布上有什么 —— 换个说法再试试？';
+  '这句我没听懂。演示模式可以画流程图、补「否」分支、整理画布、加便签、删除选中元素、体检或回顾改动。';
 
 const NODE_GAP = 40;
 
@@ -92,12 +97,25 @@ function followUpText(messages: readonly AgentMessage[]): string {
 /* ============================================================== 规则 ==== */
 
 export interface MockRuleContext {
+  mode: AgentRunInput['mode'];
   /** 用户这轮说的话。 */
   text: string;
   /** 这轮看到的画布（真实 ContextBuilder 产物）。 */
   context: CanvasContext;
   /** 取下一个工具调用 id。 */
   nextCallId: () => string;
+}
+
+function branchTargets(context: CanvasContext): string[] {
+  // 预算不足时可能看不到已有的「否」连线，宁可不动也不能画重。
+  if (context.summary.truncated) return [];
+  const nodes = [...context.tree.roots];
+  const diamonds: string[] = [];
+  for (const node of nodes) {
+    if (node.element.shape === 'diamond') diamonds.push(node.element.id);
+    nodes.push(...node.children);
+  }
+  return missingNoBranches(diamonds, context.connectors ?? []);
 }
 
 export interface MockRule {
@@ -136,8 +154,9 @@ export function defaultMockRules(): MockRule[] {
           return '先点选要删的那个元素，再跟我说一遍 —— 我不猜你要删哪个。';
         }
         const what = targets.length === 1 ? '你选中的这一个' : `你选中的 ${targets.length} 个`;
-        // 删除是高危工具，界面会先停下来问用户；这句只是提前把话说清楚。
-        return `好，删${what}。这一步会问你一声，确认了才动。`;
+        return ctx.mode === 'plan_then_execute'
+          ? `将删除${what}，确认整轮方案后生效。`
+          : `正在删除${what}。`;
       },
       calls: (ctx) => {
         const ids = ctx.context.selected.ids;
@@ -152,10 +171,46 @@ export function defaultMockRules(): MockRule[] {
       },
     },
     {
+      name: 'branches',
+      match: /(?:补|加|添加|完善).{0,20}(?:否[」”"']?\s*分支|判断分支)|否[」”"']?\s*分支.{0,8}(?:补|加)/u,
+      reply: ({ context }) => {
+        if (context.summary.truncated) return '这张画布较大，无法核对所有连线。为避免重复添加，已保留原图。';
+        const count = branchTargets(context).length;
+        return count ? `为 ${count} 个判断节点补上「否」分支。` : '没有需要补「否」分支的判断节点，画布保持不变。';
+      },
+      calls: ({ context, nextCallId }) => {
+        const targets = branchTargets(context);
+        const calls: ToolCall[] = [];
+        const batch = Math.floor(MAX_CREATE_ELEMENTS / 2);
+        for (let i = 0; i < targets.length; i += batch) {
+          const elements = targets.slice(i, i + batch).flatMap((id, j) => [
+            { ref: 'no' + j, type: 'shape', shape: 'rect', text: '条件未满足', width: 160, height: 60,
+              relativeTo: { id }, direction: 'right', gap: 90 },
+            { type: 'connector', from: { id, anchor: 'right' }, to: { ref: 'no' + j, anchor: 'left' },
+              routing: 'straight', label: '否' },
+          ]);
+          calls.push({ id: nextCallId(), name: 'create_elements', arguments: { elements } });
+        }
+        return calls;
+      },
+    },
+    {
+      name: 'tidy',
+      match: /整理|美化|排整齐|间距拉开|重叠的东西排开|按刚才这几条把画布修一下/u,
+      reply: '我会按连线关系整理布局，保留原有内容。',
+      calls: ({ nextCallId }) => [{ id: nextCallId(), name: 'tidy_canvas', arguments: {} }],
+    },
+    {
+      name: 'history',
+      match: /改动历史|回顾改动|最近的改动/u,
+      reply: '我来查一下这张画布的操作记录。',
+      calls: ({ nextCallId }) => [{ id: nextCallId(), name: 'summarize_history', arguments: {} }],
+    },
+    {
       name: 'flowchart',
       match: /流程图|流程|步骤|画个图/,
       reply: '好，我先按「开始 → 判断 → 结束」搭一条主流程，你可以在上面接着改。',
-      plan: ['搭主干：开始 / 判断 / 结束', '用连线串起来', '把判断分支标上'],
+      plan: ['搭主干：开始 / 判断 / 结束', '用连线串起来', '标出「是」分支'],
       calls: (ctx) => {
         const start = placeBelow(ctx.context, { width: 160, height: 60 });
         return [
@@ -262,12 +317,13 @@ export function defaultMockRules(): MockRule[] {
         components.push({ id: 'sep', component: 'divider' });
         rows.push('act');
         components.push({ id: 'act', component: 'row', children: ['act-fix', 'act-undo'] });
+        const canTidy = ctx.context.summary.canvasId !== GUIDE_ID && ctx.context.summary.elementCount > 1;
         components.push({
           id: 'act-fix',
           component: 'button',
           tone: 'ok',
-          label: '让它一起改掉',
-          action: { kind: 'ask', text: '按刚才这几条把画布修一下，先修最严重的那一处。' },
+          label: canTidy ? '整理画布布局' : '查看画布概况',
+          action: { kind: 'ask', text: canTidy ? '整理一下画布布局' : '说说画布上有什么' },
         });
         components.push({
           id: 'act-undo',
@@ -288,7 +344,7 @@ export function defaultMockRules(): MockRule[] {
     },
     {
       name: 'inspect',
-      match: /有什么|画布上|看看|总结|分析|讲什么|多乱/,
+      match: /有什么|画布上|看看|总结|分析|讲什么|在说什么|多乱/,
       reply: (ctx) => describeCanvas(ctx.context),
     },
   ];
@@ -358,9 +414,12 @@ export function createMockRuntime(options: MockRuntimeOptions = {}): AgentRuntim
       }
 
       /* ---- 情况二：按用户这轮说的话挑规则 ---- */
-      const rule = rules.find((r) => new RegExp(r.match.source, r.match.flags.replace(/g/gu, '')).test(userText));
+      // 明确的便签命令中，冒号后的文字是内容，不能把「删除」「流程」等当作另一条命令。
+      const intent = /^(帮我)?(记一下|记一条|备注一下|加(一个|个)?便签|新增(一个|个)?便签)[：:]/u.exec(userText);
+      const command = !options.rules && intent ? intent[0] : userText;
+      const rule = rules.find((r) => new RegExp(r.match.source, r.match.flags.replace(/g/gu, '')).test(command));
 
-      const ctx: MockRuleContext = { text: userText, context: input.context, nextCallId };
+      const ctx: MockRuleContext = { text: userText, context: input.context, nextCallId, mode: input.mode };
 
       if (rule?.plan !== undefined && input.mode === 'plan_then_execute') {
         const steps = typeof rule.plan === 'function' ? rule.plan(ctx) : rule.plan;

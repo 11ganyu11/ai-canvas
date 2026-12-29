@@ -25,7 +25,8 @@ import { buildBeautifySpecs, recenterAnchors } from '../canvas/tidy';
 import { GUIDE_LAYOUT, guideLayoutSpecs, recoverTidiedGuide } from '../canvas/guide-layout';
 import { prepareGuideProject } from './initial-workspace';
 import { fitBounds, screenToWorld, visibleWorldRect, zoomAt } from '../canvas/viewport';
-import { clearDoc, type DocBackend } from '../canvas/persistence';
+import { clearDoc, type DocBackend, type SaveStatus } from '../canvas/persistence';
+import { clearDraft } from '../canvas/recovery';
 import {
   PROJECTS_KEY,
   docKeyFor,
@@ -47,7 +48,8 @@ import { loadChatState, removeChatState, type PersistedChatState } from './chat-
 import { SYNC_CHANNEL, createTabSync } from '../canvas/sync';
 import { roomFromSearch, syncUrlFromSearch } from '../canvas/http-sync';
 import { joinRoom } from '../canvas/room-join';
-import { copyPngToClipboard, exportJson, exportPng, exportSvg, importJson, pickJsonFile } from './file-ops';
+import { copyPngToClipboard, exportJson, exportPng, exportSvg, exportProject, importCanvas, pickJsonFile } from './file-ops';
+import { appendProjects, collectProject, prepareProjectImport, PROJECT_FORMAT } from '../canvas/project-bundle';
 import { subsetDoc } from '../canvas/export';
 import { searchElementIds } from '../canvas/text-search';
 import {
@@ -312,7 +314,7 @@ export function App({
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 800, height: 600 });
-  const [saved, setSaved] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
   /**
    * 画布体检提示 —— 不经过模型，自己算、自己弹。
    *
@@ -1233,7 +1235,8 @@ export function App({
     try {
       if (kind === 'json') {
         exportJson(doc);
-        setFileNote(`已导出 JSON${scopeNote} —— 换台机器导回来还是这张图`);
+        setFileNote(doc.elements.some(el => el.type !== 'connector' && el.linkProjectId)
+          ? '单张 JSON 不含关联画布。需要一起带走时，请选「导出完整项目」。' : `已导出 JSON${scopeNote}`);
       } else if (kind === 'svg') {
         exportSvg(doc);
         setFileNote(`已导出 SVG${scopeNote} —— 矢量图，放进文档和 PPT 都不糊`);
@@ -1248,13 +1251,44 @@ export function App({
     }
   }
 
-  function runImport(): void {
+  async function runProjectExport(): Promise<void> {
     setFileMenu(false);
-    void pickJsonFile().then((text) => {
-      if (text === null) return;
-      const result = importJson(store, text);
-      setFileNote(result.message);
-    });
+    try {
+      const bundle = await collectProject(backend, projects, currentProjectId, store.getDoc());
+      exportProject(bundle);
+      setFileNote(`已导出完整项目，共 ${bundle.projects.length} 张画布，保留目录和节点关联。`);
+    } catch (error) {
+      setFileNote(error instanceof Error ? error.message : '完整项目导出失败。');
+    }
+  }
+
+  async function runImport(): Promise<void> {
+    if (switchingProject) return;
+    setFileMenu(false);
+    const text = await pickJsonFile();
+    if (text === null || autosaveRef.current?.key !== currentProjectId) return;
+    let raw: unknown;
+    try { raw = JSON.parse(text); } catch {
+      setFileNote('无法读取 JSON 文件，请检查文件格式。');
+      return;
+    }
+    if (!raw || typeof raw !== 'object' || !('format' in raw) || raw.format !== PROJECT_FORMAT) {
+      setFileNote(importCanvas(store, raw).message);
+      return;
+    }
+    setSwitchingProject(true);
+    try {
+      const { copies, root } = prepareProjectImport(raw, projects);
+      if (!await saveBeforeSwitch()) return;
+      await addCanvases(copies);
+      if (!await saveBeforeSwitch()) return;
+      openNewCanvas(root.meta.id, root.doc);
+      setFileNote(`已导入 ${copies.length} 张画布，原有画布保留。当前打开「${root.meta.name}」。`);
+    } catch (error) {
+      setFileNote(error instanceof Error ? error.message : '完整项目导入失败。');
+    } finally {
+      setSwitchingProject(false);
+    }
   }
 
   /** 那句提示自己消失，不用用户去关。 */
@@ -1490,18 +1524,18 @@ export function App({
     return () => observer.disconnect();
   }, []);
 
-  // 自动保存：改动停下来 300ms 之后落盘。卸载时 stop()，它会把挂着的最后一次补上。
-  //
-  // key 跟着当前项目走：deps 里带上 currentProjectId，切项目时旧的 stop 先跑
-  // （把挂着的那一笔补进**旧**项目的 key），再挂一个新的盯新 key。
-  // 自动保存挂一次就够了：换项目只是换它盯的 key（setKey 会先把旧的一笔补上）。
-  // 早先「切项目 = 拆了重挂」，于是任何一条忘记重挂的路径都会让保存永久停摆 ——
-  // 删除一个非当前项目正好踩中（见 src/ui/doc-autosave.ts 的注释）。
+  // 保存状态以事务为准。离开页面时同步保留未提交的画布，刷新后自动补写。
   useEffect(() => {
-    const hub = createDocAutosave(store, backend);
+    const hub = createDocAutosave(store, backend, { onStatus: setSaveStatus });
     hub.setKey(currentProjectId);
     autosaveRef.current = hub;
+    const preserve = () => hub.preserve();
+    const onVisibility = () => { if (document.visibilityState === 'hidden') preserve(); };
+    window.addEventListener('pagehide', preserve);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      window.removeEventListener('pagehide', preserve);
+      document.removeEventListener('visibilitychange', onVisibility);
       hub.stop();
       if (autosaveRef.current === hub) autosaveRef.current = null;
     };
@@ -1644,6 +1678,7 @@ export function App({
     }
     // 演示视频里需要「回到干净状态重来一遍」，连当前项目的文档/日志/对话与清单一起清掉。
     autosaveRef.current?.stop();
+    for (const item of projects) clearDraft(item.id);
     void Promise.all([
       clearDoc(backend),
       backend.remove(docKeyFor(currentProjectId)).catch(() => {}),
@@ -1652,20 +1687,6 @@ export function App({
       backend.remove(PROJECTS_KEY).catch(() => {}),
     ]).then(() => window.location.reload());
   }
-
-  // 「已保存」的小提示：订阅一次，改动后闪一下。
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const unsubscribe = store.subscribe(() => {
-      setSaved(false);
-      if (timer !== undefined) clearTimeout(timer);
-      timer = setTimeout(() => setSaved(true), 420);
-    });
-    return () => {
-      unsubscribe();
-      if (timer !== undefined) clearTimeout(timer);
-    };
-  }, [store]);
 
   const centerScreen = { x: size.width / 2, y: size.height / 2 };
 
@@ -1731,7 +1752,7 @@ export function App({
     const sentence = healthNotice.detail === '' ? healthNotice.headline : `${healthNotice.headline}；${healthNotice.detail}`;
     setChatDraft({
       projectId: currentProjectId,
-      text: `画布体检发现：${sentence}。先看一眼这几处，再修掉；改哪几个、怎么改你自己判断。`,
+        text: modelConfig.useMock ? '画布体检' : `画布体检发现：${sentence}。先看一眼这几处，再修掉；改哪几个、怎么改你自己判断。`,
       token: Date.now(),
     });
     setHealthMenu(false);
@@ -1740,28 +1761,48 @@ export function App({
 
   /* ------------------------------------------------------------ 项目 ---- */
 
-  /**
-   * 切项目。
-   *
-   * 顺序是有讲究的：**先停自动保存、先把当前这张落盘，再换 store 里的文档**。
-   * 反过来的话，那个 300ms 的定时器会在换完之后醒来，把新项目的图写进
-   * 旧项目的 key —— 两张画布就串了，而且串得毫无痕迹。
-   */
+  async function saveBeforeSwitch(): Promise<boolean> {
+    if (await autosaveRef.current?.flush() !== false) return true;
+    setFileNote('当前画布保存失败，已留在原画布。请重试或下载备份。');
+    return false;
+  }
+
+  // 新建和导入共用一次事务。补上旧画布还在等 600ms 定时器更新的元素计数。
+  async function addCanvases(entries: { meta: ProjectMeta; doc: CanvasDoc }[]): Promise<void> {
+    const count = store.getDoc().elements.length;
+    const list = projects.map(item => item.id === currentProjectId && item.elementCount !== count
+      ? { ...item, elementCount: count } : item);
+    setProjects(await appendProjects(backend, list, entries));
+  }
+
+  function openNewCanvas(id: string, initial: CanvasDoc): void {
+    autosaveRef.current?.stop();
+    store.replaceDoc(initial, []);
+    autosaveRef.current?.setKey(id);
+    setConnectFrom(null);
+    setActivePopover(null);
+    pasteCountRef.current = 0;
+    setCurrentChat(null);
+    setCurrentProjectId(id);
+    setNavTrail([]);
+    saveCurrentProjectId(id);
+  }
+
   async function switchProject(
     id: string,
-    options: { keepTrail?: boolean; focusElementId?: ElementId; showGuide?: boolean } = {},
+    options: { trail?: typeof navTrail; focusElementId?: ElementId; showGuide?: boolean } = {},
   ): Promise<void> {
     if (id === currentProjectId || switchingProject) return;
     const target = projects.find((item) => item.id === id);
     if (target === undefined) return;
     setSwitchingProject(true);
     try {
-      autosaveRef.current?.stop();
-      const leavingCount = store.listElements().length;
       const leavingId = currentProjectId;
-      await writeProject(backend, leavingId, store.getDoc(), store.getLog());
       const loaded = await prepareGuideProject(backend, target, await readProject(backend, target));
       const loadedChat = await loadChatState(backend, id);
+      if (!await saveBeforeSwitch()) return;
+      const leavingCount = store.listElements().length;
+      autosaveRef.current?.stop();
       const alignedDoc =
         loaded.doc.title === target.name ? loaded.doc : { ...loaded.doc, title: target.name };
       store.replaceDoc(alignedDoc, loaded.log);
@@ -1773,7 +1814,7 @@ export function App({
       setCurrentChat(loadedChat);
       setCurrentProjectId(id);
       saveCurrentProjectId(id);
-      if (!options.keepTrail) setNavTrail(trailFromParentChain(projects, id));
+      setNavTrail(options.trail ?? trailFromParentChain(projects, id));
       // 切换查看项目不改 updatedAt、也不重排列表顺序；仅同步可能变化的元素数量。
       const next = projects.map((item) => {
         if (item.id === leavingId && item.elementCount !== leavingCount) {
@@ -1831,8 +1872,9 @@ export function App({
       setFileNote('关联的画布已被删除，请在选中属性栏中解除或重新关联。');
       return;
     }
-    setNavTrail((prev) => pushNavCrumb(prev, currentProjectId, targetProjectId, sourceElementId));
-    await switchProject(targetProjectId, { keepTrail: true });
+    await switchProject(targetProjectId, {
+      trail: pushNavCrumb(navTrail, currentProjectId, targetProjectId, sourceElementId),
+    });
   }
 
   /** 点击画布左上角面包屑的某一祖先层，跳回对应上级画布并聚焦源节点。 */
@@ -1840,9 +1882,8 @@ export function App({
     if (switchingProject) return;
     const res = popNavTo(navTrail, index);
     if (res === null) return;
-    setNavTrail(res.nextTrail);
     await switchProject(res.target.projectId, {
-      keepTrail: true,
+      trail: res.nextTrail,
       focusElementId: res.target.elementId,
     });
   }
@@ -1870,33 +1911,15 @@ export function App({
       };
       const empty = createEmptyDoc(`doc-${newId}`, name);
 
-      // 先把父画布上的节点关联写进 store 并落盘，确保返回父画布时链接已持久化。
+      if (!await saveBeforeSwitch()) return;
+      await addCanvases([{ meta, doc: empty }]);
       store.updateElements([{ id: source.id, patch: { linkProjectId: newId } }], 'user');
-      await writeProject(backend, newId, empty, []);
-      autosaveRef.current?.stop();
-      const leavingCount = store.listElements().length;
-      await writeProject(backend, leavingId, store.getDoc(), store.getLog());
-
-      store.replaceDoc(empty, []);
-      autosaveRef.current?.setKey(newId);
-      setConnectFrom(null);
-      setActivePopover(null);
-      setNavTrail((prev) => pushNavCrumb(prev, leavingId, newId, source.id));
-
-      const next = [
-        ...projects.map((item) =>
-          item.id === leavingId && item.elementCount !== leavingCount
-            ? { ...item, elementCount: leavingCount }
-            : item,
-        ),
-        meta,
-      ];
-      setProjects(next);
-      setCurrentChat(null);
-      setCurrentProjectId(newId);
-      saveCurrentProjectId(newId);
-      await writeIndex(backend, next, newId);
+      if (!await saveBeforeSwitch()) return;
+      openNewCanvas(newId, empty);
+      setNavTrail(pushNavCrumb(navTrail, leavingId, newId, source.id));
       setFileNote(`已创建并关联子画布「${name}」，点击左上角可随时返回上级画布。`);
+    } catch (error) {
+      setFileNote(error instanceof Error ? error.message : '创建子画布失败。');
     } finally {
       setSwitchingProject(false);
     }
@@ -1932,28 +1955,13 @@ export function App({
       };
       // 先落盘：刷新之后这个「空项目」也得在，否则用户建完什么都没画就走了，
       // 回来发现项目列表里没有它。
-      await writeProject(backend, id, initial, []);
-      autosaveRef.current?.stop();
-      const leavingCount = store.listElements().length;
-      await writeProject(backend, currentProjectId, store.getDoc(), store.getLog());
-      store.replaceDoc(initial, []);
-      autosaveRef.current?.setKey(id);
-      setConnectFrom(null);
-      const next = [
-        meta,
-        ...projects.map((item) =>
-          item.id === currentProjectId && item.elementCount !== leavingCount
-            ? { ...item, elementCount: leavingCount }
-            : item,
-        ),
-      ];
-      setProjects(next);
-      setCurrentChat(null);
-      setCurrentProjectId(id);
-      setNavTrail([]);
-      saveCurrentProjectId(id);
-      await writeIndex(backend, next, id);
+      if (!await saveBeforeSwitch()) return;
+      await addCanvases([{ meta, doc: initial }]);
+      if (!await saveBeforeSwitch()) return;
+      openNewCanvas(id, initial);
       setFileNote(asGuide ? null : `新建了「${name}」。这块画布是空的，画点东西或者直接跟 Agent 说。`);
+    } catch (error) {
+      setFileNote(error instanceof Error ? error.message : '新建画布失败。');
     } finally {
       setSwitchingProject(false);
     }
@@ -1994,6 +2002,7 @@ export function App({
       // 早先这里先 stop 再 return，保存就永久停了。
       if (id !== currentProjectId) {
         await backend.remove(docKeyFor(id));
+        clearDraft(id);
         await backend.remove(logKeyFor(id));
         await removeChatState(backend, id);
         setProjects(remaining);
@@ -2005,6 +2014,7 @@ export function App({
 
       autosaveRef.current?.stop();
       await backend.remove(docKeyFor(id));
+      clearDraft(id);
       await backend.remove(logKeyFor(id));
       await removeChatState(backend, id);
 
@@ -2167,7 +2177,15 @@ export function App({
                 <button type="button" onClick={() => runExport('png')}>导出 PNG（图片）</button>
                 <button type="button" onClick={() => runExport('svg')}>导出 SVG（矢量）</button>
                 <button type="button" onClick={() => runExport('json')}>导出 JSON（数据）</button>
-                <button type="button" onClick={runImport}>导入 JSON…</button>
+                <div className="file-project">
+                  <button type="button" disabled={switchingProject} onClick={() => void runProjectExport()}
+                    aria-label="导出完整项目（JSON）" aria-describedby="project-export-info">
+                    导出完整项目（JSON）
+                    <small id="project-export-info">含总图、子画布及关联画布</small>
+                  </button>
+                  <button type="button" disabled={switchingProject} onClick={() => void runImport()}
+                    title="完整项目会新建副本，单张画布导入可撤销">导入 JSON…</button>
+                </div>
               </div>
             )}
           </div>
@@ -2241,15 +2259,22 @@ export function App({
                       {tidyLabel}
                     </button>
                     <button type="button" className="is-primary" onClick={askToFixHealth}>
-                      让 AI 修
+                      {modelConfig.useMock ? '查看体检卡片' : '让 AI 修'}
                     </button>
                   </div>
                 </div>
               )}
             </div>
           )}
-          <span className="save-badge" data-saved={saved}>
-            {saved ? '已保存到本地' : restoredFrom === 'stored' ? '本地已恢复' : '本地画布'}
+          <span className="save-badge" data-saved={saveStatus === 'saved'} data-status={saveStatus} role="status">
+            {saveStatus === 'error' ? <>
+              保存失败
+              {backend.volatile
+                ? <span> · 请先备份再刷新</span>
+                : <button type="button" onClick={() => void autosaveRef.current?.flush()}>重试</button>}
+              <button type="button" onClick={() => exportJson(store.getDoc())} title="下载当前画布的 JSON 文件">下载备份</button>
+            </> : saveStatus === 'saving' ? '正在保存…' : saveStatus === 'saved' ? '已保存到本地'
+              : restoredFrom === 'stored' ? '本地已恢复' : '本地画布'}
           </span>
           <span className="header-stat">
             {doc.elements.length} 元素 · 选 {selection.length}

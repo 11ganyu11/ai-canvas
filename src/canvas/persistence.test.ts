@@ -217,8 +217,8 @@ describe('后端出错时不能把界面带走', () => {
     expect(result.reason).toMatch(/IndexedDB/u);
   });
 
-  it('写不了 → saveDoc 静默失败（调用方是自动保存，不该炸界面）', async () => {
-    await expect(saveDoc(brokenBackend(), docWith('x'))).resolves.toBeUndefined();
+  it('写不了 → saveDoc 报告失败但不抛异常', async () => {
+    await expect(saveDoc(brokenBackend(), docWith('x'))).resolves.toBe(false);
   });
 
   it('删不了 → clearDoc 也静默失败', async () => {

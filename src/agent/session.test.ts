@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { createCanvasStore } from '../canvas/store';
+import { createEmptyDoc } from '../types/canvas';
 import type { CanvasDoc, CanvasElement, CanvasStoreApi, ElementId, GeometricElement } from '../types/canvas';
 import { createContextBuilder } from './context/builder';
 import type {
@@ -27,6 +28,26 @@ import { createAgentSession, type AgentSession } from './session';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '../..');
+
+describe('离线助手多轮操作', () => {
+  it('只补缺少的否分支，保留已完成的判断节点，重复执行无改动且可撤销', async () => {
+    const store = createCanvasStore({ doc: createEmptyDoc() });
+    const { session } = harness({ store, mode: 'auto_with_rollback' });
+    await collect(session, '帮我画个流程图');
+    await collect(session, '给每个判断节点补上「否」分支，别让流程走一半就断了');
+    expect(store.listElements()).toHaveLength(7);
+    await collect(session, '再画个流程图');
+    const first = store.getDoc();
+    await collect(session, '补上否分支');
+    const after = store.getDoc();
+    expect(after.elements).toHaveLength(14);
+    expect(after.elements.filter(e => e.type === 'connector' && e.label === '否')).toHaveLength(2);
+    await collect(session, '补上否分支');
+    expect(store.getDoc()).toBe(after);
+    store.undo();
+    expect(store.listElements()).toEqual(first.elements);
+  });
+});
 
 function fixtureDoc(): CanvasDoc {
   return JSON.parse(readFileSync(resolve(repoRoot, 'fixtures/sample-canvas.json'), 'utf8')) as CanvasDoc;
@@ -783,7 +804,7 @@ describe('执行历史', () => {
 
     const plan = session.getHistory()[0]!.plan;
     expect(plan).toBeDefined();
-    expect(plan!.map((s) => s.text)).toEqual(['搭主干：开始 / 判断 / 结束', '用连线串起来', '把判断分支标上']);
+    expect(plan!.map((s) => s.text)).toEqual(['搭主干：开始 / 判断 / 结束', '用连线串起来', '标出「是」分支']);
   });
 
   it('两次 send 的历史累积成两条，消息也接着往后长', async () => {

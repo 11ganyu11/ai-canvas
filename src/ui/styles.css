@@ -1631,6 +1631,22 @@ button.ghost:hover:not(:disabled) {
   color: var(--ok);
 }
 
+.save-badge[data-status='error'] {
+  background: var(--danger-weak);
+  color: var(--danger);
+  white-space: nowrap;
+}
+
+.save-badge button {
+  padding: 0 0 0 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* 「实时同步」小标。绿色的点在前面，一眼看出这是「活着」的状态而不是按钮。 */
 .sync-badge {
   display: inline-flex;
@@ -3107,6 +3123,9 @@ button.ghost:hover:not(:disabled) {
 .file-menu button:hover {
   background: var(--surface-2);
 }
+
+.file-project { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.file-project small { display: block; color: var(--text-3); margin-top: 3px; font-size: 11px; }
 
 /* 导出结果的一句话提示：贴着工具栏下面出，不打断任何操作 */
 .file-note {
